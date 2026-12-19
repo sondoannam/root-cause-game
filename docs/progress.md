@@ -23,7 +23,7 @@ verified and how, what is next.
 ## 2026-12-19: local walk
 
 - Core: `Pos`/`Dir`, `Map` (text maps), `Game::apply(Action) -> Vec<Event>`,
-  entities in a slotmap. New `ui` crate (decision 0002 amendment): `GameView`,
+  entities in a slotmap. New `ui` crate (decision 0006): `GameView`,
   palette with truecolor/256/16 fallback, shared keymap. `tui` runs it.
 - Verified `p0-walk-local`: insta snapshots of TestBackend before and after a
   move; real run in tmux 80x24: moved, resized to 50x12 and 30x8, quit clean.

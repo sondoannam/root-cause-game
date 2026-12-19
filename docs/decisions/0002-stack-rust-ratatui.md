@@ -59,12 +59,3 @@ Tradeoffs:
 - Borrow checker friction with shared game state. Mitigation: refer to
   entities by id, route every change through commands and events.
 - Ratzilla is young (0.3.x). Phase 0 proves it works before we depend on it.
-
-## Amendments
-
-- 2026-12-19 (agent, `p0-walk-local`): added a sixth crate, `ui`: the shared
-  Ratatui widgets, palette and keymap, built on `ratatui` without its
-  crossterm feature. `tui`, `ssh` and `web` each keep only their event loop
-  and backend, so the screen is written once (this is how the roadmap's
-  "web reuses the terminal UI" is met). Ratzilla 0.3.1 uses Ratatui 0.30, the
-  same version.
