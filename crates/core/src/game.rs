@@ -552,7 +552,14 @@ impl Game {
                 5 => (Kind::Heisenbug, Ai::Heisen, spot),
                 6 => (Kind::OffByOne, Ai::Lunge, spot),
                 7 => (Kind::FlakyTest, Ai::Flaky { here: true }, spot),
-                10 => (Kind::ForkBomb, Ai::Fork { fuse: FORK_FUSE }, spot),
+                10 => (
+                    Kind::ForkBomb,
+                    Ai::Fork {
+                        fuse: FORK_FUSE,
+                        spot: None,
+                    },
+                    spot,
+                ),
                 11 => (Kind::ZombieProcess, Ai::Zombie { defunct: None }, spot),
                 roll => {
                     let kind = if roll == 8 {
@@ -781,9 +788,18 @@ impl Game {
                     actions_left: *left,
                 },
             }),
+            // At the cap it only defends itself: no countdown to show.
+            Ai::Fork { .. } if self.fork_bombs() >= MAX_FORK_BOMBS => {
+                hits_player.then(|| attack(player))
+            }
+            // Copying wins over hitting, so standing next to it doesn't stop it.
+            Ai::Fork { fuse: 1, spot } => Some(Intent {
+                target: spot.unwrap_or(e.pos),
+                kind: IntentKind::Fork { actions_left: 1 },
+            }),
             Ai::Fork { .. } | Ai::Zombie { .. } if hits_player => Some(attack(player)),
-            Ai::Fork { fuse } => Some(Intent {
-                target: self.fork_spot(e.pos).unwrap_or(e.pos),
+            Ai::Fork { fuse, .. } => Some(Intent {
+                target: e.pos,
                 kind: IntentKind::Fork {
                     actions_left: *fuse,
                 },
@@ -1312,6 +1328,15 @@ impl Game {
                 if let Some(victim) = self.entity_at(target) {
                     self.attack(id, victim, events);
                 }
+                // A Fork Bomb's fuse burns while it fights, too.
+                if let Some(&Entity {
+                    ai: Ai::Fork { fuse, .. },
+                    ..
+                }) = self.entities.get(id)
+                    && self.fork_bombs() < MAX_FORK_BOMBS
+                {
+                    self.fork(id, fuse, events);
+                }
             }
             IntentKind::Step => {
                 if self.entity_at(target).is_some() || !self.map.tile(target).is_walkable() {
@@ -1354,7 +1379,7 @@ impl Game {
             | IntentKind::Frozen
             | IntentKind::Absent
             | IntentKind::Deadlocked => {}
-            IntentKind::Fork { actions_left } => self.fork(id, actions_left, target, events),
+            IntentKind::Fork { actions_left } => self.fork(id, actions_left, events),
             IntentKind::Rise { actions_left } => self.rise(id, actions_left, events),
             IntentKind::Charge { actions_left } => {
                 let target = if actions_left <= 1 {
@@ -1396,24 +1421,47 @@ impl Game {
             .find(|p| self.is_free(*p))
     }
 
-    /// One action of a Fork Bomb's fuse; at the end it copies itself onto
-    /// `spot`, unless the depth is full of them.
-    fn fork(&mut self, id: EntityId, left: u8, spot: Pos, events: &mut Vec<Event>) {
-        let next = left.saturating_sub(1);
-        if next > 0 {
-            self.entities[id].ai = Ai::Fork { fuse: next };
-            return;
-        }
-        self.entities[id].ai = Ai::Fork { fuse: FORK_FUSE };
-        let bombs = self
-            .entities
+    /// How many Fork Bombs are on this depth.
+    fn fork_bombs(&self) -> usize {
+        self.entities
             .values()
             .filter(|e| e.kind == Kind::ForkBomb)
-            .count();
-        if bombs >= MAX_FORK_BOMBS || spot == self.entities[id].pos || !self.is_free(spot) {
+            .count()
+    }
+
+    /// One action of a Fork Bomb's fuse. With one action left it picks the
+    /// tile for its copy, so the copy appears where it was shown; at the end
+    /// it copies itself there if the tile is still free.
+    fn fork(&mut self, id: EntityId, left: u8, events: &mut Vec<Event>) {
+        let pos = self.entities[id].pos;
+        let next = left.saturating_sub(1);
+        if next > 0 {
+            let spot = (next == 1).then(|| self.fork_spot(pos)).flatten();
+            self.entities[id].ai = Ai::Fork { fuse: next, spot };
             return;
         }
-        let mut copy = Entity::new(Kind::ForkBomb, spot, Ai::Fork { fuse: FORK_FUSE });
+        let spot = match self.entities[id].ai {
+            Ai::Fork { spot, .. } => spot,
+            _ => None,
+        };
+        self.entities[id].ai = Ai::Fork {
+            fuse: FORK_FUSE,
+            spot: None,
+        };
+        let Some(spot) = spot.filter(|p| self.is_free(*p)) else {
+            return;
+        };
+        if self.fork_bombs() >= MAX_FORK_BOMBS {
+            return;
+        }
+        let mut copy = Entity::new(
+            Kind::ForkBomb,
+            spot,
+            Ai::Fork {
+                fuse: FORK_FUSE,
+                spot: None,
+            },
+        );
         // The copy waits a turn, so it never acts in the turn it appears.
         copy.energy = -ACTION_COST;
         self.entities.insert(copy);
@@ -1817,8 +1865,19 @@ impl Game {
     /// onto a free tile.
     fn chase_step(&self, id: EntityId) -> Option<Pos> {
         let from = self.entities[id].pos;
-        self.player_field()
+        let player = self.player;
+        // Distances that count other bugs as walls, so it walks around a
+        // crowd instead of waiting behind it.
+        let field = DijkstraMap::compute(&self.map, &[(self.player_pos(), 0)], |p| {
+            self.map.tile(p).is_walkable()
+                && self
+                    .entity_at(p)
+                    .is_none_or(|other| other == player || other == id)
+        });
+        field
             .downhill(from, |p| self.is_free(p))
+            // No way round (a corridor): close up behind whoever is in front.
+            .or_else(|| self.player_field().downhill(from, |p| self.is_free(p)))
             .map(|d| from.step(d))
     }
 
@@ -3323,7 +3382,10 @@ mod tests {
             &mut game,
             Kind::ForkBomb,
             Pos::new(7, 2),
-            Ai::Fork { fuse: FORK_FUSE },
+            Ai::Fork {
+                fuse: FORK_FUSE,
+                spot: None,
+            },
         );
         let count = |g: &Game| {
             g.entities()
@@ -3422,5 +3484,90 @@ mod tests {
             game.apply(Action::Wait);
         }
         assert!(game.entity(zombie).is_some_and(Entity::is_defunct));
+    }
+
+    fn bomb(game: &mut Game, x: i32, y: i32, fuse: u8) -> EntityId {
+        add(
+            game,
+            Kind::ForkBomb,
+            Pos::new(x, y),
+            Ai::Fork { fuse, spot: None },
+        )
+    }
+
+    #[test]
+    fn a_fork_bomb_keeps_counting_and_forks_while_the_player_is_next_to_it() {
+        let (map, start) = Map::parse(HALL).unwrap();
+        let mut game = Game::new(1, map, start);
+        game.entities[game.player].hp = 1_000;
+        let b = bomb(&mut game, 2, 1, FORK_FUSE);
+        let mut forked = false;
+        for _ in 0..FORK_FUSE {
+            forked |= game
+                .apply(Action::Wait)
+                .iter()
+                .any(|e| matches!(e, Event::Forked { entity, .. } if *entity == b));
+        }
+        assert!(forked);
+    }
+
+    #[test]
+    fn a_fork_bomb_puts_its_copy_where_it_said() {
+        let (map, start) = Map::parse(HALL).unwrap();
+        let mut game = Game::new(1, map, start);
+        let a = bomb(&mut game, 6, 2, 2);
+        let b = bomb(&mut game, 8, 2, 2);
+        game.apply(Action::Wait);
+        let (ta, tb) = (game.intent(a).unwrap(), game.intent(b).unwrap());
+        assert_eq!(ta.kind, IntentKind::Fork { actions_left: 1 });
+        let events = game.apply(Action::Wait);
+        for (id, shown) in [(a, ta.target), (b, tb.target)] {
+            if let Some(Event::Forked { at, .. }) = events
+                .iter()
+                .find(|e| matches!(e, Event::Forked { entity, .. } if *entity == id))
+            {
+                assert_eq!(*at, shown, "the copy lands on the marked tile");
+            }
+        }
+    }
+
+    #[test]
+    fn a_fork_bomb_at_the_cap_shows_no_countdown() {
+        let (map, start) = Map::parse(HALL).unwrap();
+        let mut game = Game::new(1, map, start);
+        let ids: Vec<EntityId> = (0..MAX_FORK_BOMBS)
+            .map(|i| bomb(&mut game, 3 + i32::try_from(i % 6).unwrap(), 3, 1))
+            .collect();
+        assert_eq!(game.intent(ids[0]), None);
+    }
+
+    #[test]
+    fn chasers_walk_round_a_crowd_instead_of_waiting_behind_it() {
+        let (map, start) = Map::parse(
+            "\
+##########
+#........#
+#@.......#
+#........#
+#........#
+##########",
+        )
+        .unwrap();
+        let mut game = Game::new(1, map, start);
+        game.entities[game.player].hp = 1_000;
+        for y in 1..=3 {
+            block(&mut game, 6, y);
+        }
+        let zombie = add(
+            &mut game,
+            Kind::ZombieProcess,
+            Pos::new(7, 2),
+            Ai::Zombie { defunct: None },
+        );
+        for _ in 0..8 {
+            game.apply(Action::Wait);
+        }
+        let at = game.entity(zombie).unwrap().pos;
+        assert_eq!(at.chebyshev(game.player_pos()), 1, "got round to {at:?}");
     }
 }

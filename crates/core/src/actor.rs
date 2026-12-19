@@ -222,6 +222,8 @@ pub enum Ai {
     Fork {
         /// Actions left before it copies itself.
         fuse: u8,
+        /// Where the copy goes, chosen and shown one action ahead.
+        spot: Option<Pos>,
     },
     /// Chases the player while alive; once killed, `defunct` counts the
     /// actions until it rises.
