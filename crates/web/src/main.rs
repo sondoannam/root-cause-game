@@ -26,6 +26,7 @@ mod browser {
             "ArrowLeft" => Key::Left,
             "ArrowRight" => Key::Right,
             "Escape" => Key::Esc,
+            "Enter" => Key::Enter,
             _ => {
                 let mut chars = key.chars();
                 match (chars.next(), chars.next()) {

@@ -1,6 +1,6 @@
 //! A session: the run, its log, and what keys do when the run is over.
 
-use root_cause_core::{Action, Game, ItemKind};
+use root_cause_core::{Action, Game, ItemKind, Kind, Pos};
 
 use crate::input::{Command, Key, command_for};
 use crate::log::MessageLog;
@@ -17,6 +17,13 @@ pub enum Mode {
         /// The slot being used.
         slot: usize,
     },
+    /// Moving a cursor to pick where to throw the item in a slot.
+    Target {
+        /// The slot being thrown.
+        slot: usize,
+        /// The tile aimed at.
+        cursor: Pos,
+    },
 }
 
 /// What the inventory menu is for.
@@ -26,6 +33,8 @@ pub enum MenuPurpose {
     Use,
     /// Drop the chosen item.
     Drop,
+    /// Throw the chosen item.
+    Throw,
     /// Explain the chosen package to the rubber duck in slot `duck`.
     Identify {
         /// Slot of the rubber duck.
@@ -108,6 +117,12 @@ impl Play {
                 };
                 match purpose {
                     MenuPurpose::Drop => self.act(Action::Drop { slot }),
+                    MenuPurpose::Throw => {
+                        self.mode = Mode::Target {
+                            slot,
+                            cursor: self.first_target(),
+                        };
+                    }
                     MenuPurpose::Identify { duck } => {
                         self.act(Action::Identify { duck, target: slot })
                     }
@@ -118,6 +133,24 @@ impl Play {
                         self.mode = Mode::Aim { slot };
                     }
                     MenuPurpose::Use => self.act(Action::Use { slot, dir: None }),
+                }
+                Flow::Continue
+            }
+            Mode::Target { slot, cursor } => {
+                match key {
+                    Key::Enter | Key::Char('t' | 'f') => {
+                        self.mode = Mode::Play;
+                        self.act(Action::Throw { slot, at: cursor });
+                    }
+                    Key::Esc => self.mode = Mode::Play,
+                    _ => {
+                        if let Some(Command::Act(Action::Move(dir))) = command_for(key) {
+                            let next = cursor.step(dir);
+                            if self.game.map().contains(next) {
+                                self.mode = Mode::Target { slot, cursor: next };
+                            }
+                        }
+                    }
                 }
                 Flow::Continue
             }
@@ -132,6 +165,22 @@ impl Play {
                 Flow::Continue
             }
         }
+    }
+
+    /// Where the throw cursor starts: the nearest bug in sight, else the
+    /// tile in front of the player.
+    fn first_target(&self) -> Pos {
+        let me = self.game.player_pos();
+        self.game
+            .entities()
+            .filter(|(id, e)| {
+                *id != self.game.player()
+                    && e.kind != Kind::LeakedBlock
+                    && self.game.visible().is_visible(e.pos)
+            })
+            .map(|(_, e)| e.pos)
+            .min_by_key(|p| p.chebyshev(me))
+            .unwrap_or(me)
     }
 
     fn act(&mut self, action: Action) {
@@ -160,11 +209,13 @@ impl Play {
                 self.act(action);
                 Flow::Continue
             }
-            Command::OpenUse | Command::OpenDrop if self.game.is_over() => {
+            Command::OpenUse | Command::OpenDrop | Command::OpenThrow if self.game.is_over() => {
                 *self = Self::new(fresh_seed());
                 Flow::Continue
             }
-            Command::OpenUse | Command::OpenDrop if self.game.inventory().is_empty() => {
+            Command::OpenUse | Command::OpenDrop | Command::OpenThrow
+                if self.game.inventory().is_empty() =>
+            {
                 self.log.push("You carry nothing.".into(), false);
                 Flow::Continue
             }
@@ -174,6 +225,10 @@ impl Play {
             }
             Command::OpenDrop => {
                 self.mode = Mode::Menu(MenuPurpose::Drop);
+                Flow::Continue
+            }
+            Command::OpenThrow => {
+                self.mode = Mode::Menu(MenuPurpose::Throw);
                 Flow::Continue
             }
         }
@@ -405,6 +460,61 @@ mod tests {
         };
         assert!(play.game().is_identified(kind));
         assert!(play.log().recent(1)[0].text.contains(kind.name()));
+    }
+
+    #[test]
+    fn throwing_picks_an_item_then_moves_a_cursor_then_throws() {
+        let mut play = Play::new(5);
+        let target = play.game().items().next().expect("depth 1 has items").0;
+        if !walk_to(&mut play, target) {
+            return;
+        }
+        play.key(Key::Char('g'), || unreachable!());
+        let start = play.game().player_pos();
+        play.key(Key::Char('t'), || unreachable!());
+        assert_eq!(play.mode(), Mode::Menu(MenuPurpose::Throw));
+        play.key(Key::Char('a'), || unreachable!());
+        assert!(matches!(play.mode(), Mode::Target { slot: 0, .. }));
+        // Steer the cursor east along an open line, then throw.
+        let game = play.game();
+        let steps = (1..=8)
+            .take_while(|n| {
+                let p = Pos::new(start.x + n, start.y);
+                game.map().tile(p).is_walkable() && game.visible().is_visible(p)
+            })
+            .count();
+        if steps == 0 {
+            return;
+        }
+        play.mode = Mode::Target {
+            slot: 0,
+            cursor: start,
+        };
+        for _ in 0..steps {
+            play.key(Key::Char('l'), || unreachable!());
+        }
+        play.key(Key::Enter, || unreachable!());
+        assert_eq!(play.mode(), Mode::Play);
+        assert!(play.game().inventory().is_empty(), "thrown");
+    }
+
+    #[test]
+    fn esc_backs_out_of_targeting() {
+        let mut play = Play::new(1);
+        play.mode = Mode::Target {
+            slot: 0,
+            cursor: play.game().player_pos(),
+        };
+        play.key(Key::Char('l'), || unreachable!());
+        let Mode::Target { cursor, .. } = play.mode() else {
+            panic!()
+        };
+        assert_eq!(
+            cursor,
+            play.game().player_pos().step(root_cause_core::Dir::E)
+        );
+        play.key(Key::Esc, || unreachable!());
+        assert_eq!(play.mode(), Mode::Play);
     }
 
     #[test]

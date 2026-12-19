@@ -14,7 +14,7 @@ use crate::fov::{self, Visibility};
 use crate::geom::{Dir, Pos};
 use crate::items::{
     COFFEE_HEAL, INVENTORY_SLOTS, ItemKind, LOG_SIGHT_BONUS, LOG_TURNS, MALWARE_DAMAGE,
-    PackageKind, SPEED_TURNS, SUDO_TURNS,
+    PackageKind, SPEED_TURNS, SUDO_TURNS, THROW_RANGE,
 };
 use crate::map::{Map, MapParseError, Tile};
 use crate::mapgen::{self, Level};
@@ -34,6 +34,10 @@ pub struct Entity {
     pub pos: Pos,
     /// Hit points left; it dies at zero.
     pub hp: i32,
+    /// Turns left acting twice as fast.
+    pub haste: u32,
+    /// Turns left acting half as fast.
+    pub slow: u32,
     energy: i32,
     ai: Ai,
 }
@@ -44,6 +48,8 @@ impl Entity {
             kind,
             pos,
             hp: kind.stats().max_hp,
+            haste: 0,
+            slow: 0,
             energy: 0,
             ai,
         }
@@ -72,6 +78,13 @@ pub enum Action {
     Drop {
         /// Inventory slot, from 0.
         slot: usize,
+    },
+    /// Throw the item in a slot at a tile in sight.
+    Throw {
+        /// Inventory slot, from 0.
+        slot: usize,
+        /// The tile aimed at.
+        at: Pos,
     },
     /// Explain the package in `target` to the rubber duck in `duck`.
     Identify {
@@ -150,6 +163,20 @@ pub enum Event {
     PickedUp {
         /// What.
         item: ItemKind,
+    },
+    /// The player threw something that did not break.
+    Thrown {
+        /// What.
+        item: ItemKind,
+        /// Where it came to rest.
+        to: Pos,
+    },
+    /// A thrown package broke and took effect around a tile.
+    Shattered {
+        /// The package.
+        package: PackageKind,
+        /// Where it broke.
+        at: Pos,
     },
     /// The player put something down.
     Dropped {
@@ -253,6 +280,8 @@ pub enum Refusal {
     NotAPackage,
     /// That package is already known.
     AlreadyKnown,
+    /// The throw target is out of sight, too far, or the player's own tile.
+    OutOfRange,
     /// The item needs another item as its target; use `Identify`.
     NeedsTarget,
 }
@@ -314,8 +343,6 @@ pub struct Game {
     inventory: Vec<ItemKind>,
     sudo_turns: u32,
     log_turns: u32,
-    haste_turns: u32,
-    slow_turns: u32,
     package_codes: [u16; 6],
     identified: [bool; 6],
 }
@@ -344,8 +371,6 @@ impl Game {
             inventory: Vec::new(),
             sudo_turns: 0,
             log_turns: 0,
-            haste_turns: 0,
-            slow_turns: 0,
             package_codes: package_codes(seed),
             identified: [false; 6],
         };
@@ -588,8 +613,10 @@ impl Game {
         self.run_bugs(&mut events);
         self.sudo_turns = self.sudo_turns.saturating_sub(1);
         self.log_turns = self.log_turns.saturating_sub(1);
-        self.haste_turns = self.haste_turns.saturating_sub(1);
-        self.slow_turns = self.slow_turns.saturating_sub(1);
+        for e in self.entities.values_mut() {
+            e.haste = e.haste.saturating_sub(1);
+            e.slow = e.slow.saturating_sub(1);
+        }
         self.update_sight();
         // The turn counts even when it ends the run, so the death screen and
         // the status line agree.
@@ -636,6 +663,7 @@ impl Game {
             Action::Drop { slot } => return self.drop_item(slot, events),
             Action::Use { slot, dir } => return self.use_item(slot, dir, events),
             Action::Identify { duck, target } => return self.identify(duck, target, events),
+            Action::Throw { slot, at } => return self.throw(slot, at, events),
         }
         true
     }
@@ -691,7 +719,8 @@ impl Game {
             ItemKind::Package(package) => {
                 self.inventory.remove(slot);
                 events.push(Event::Used { item });
-                self.install(package, events);
+                let me = self.player_pos();
+                self.install(package, &[self.player], me, self.player, events);
                 if !self.identified[package.index()] {
                     self.identified[package.index()] = true;
                     events.push(Event::Identified { package });
@@ -740,65 +769,146 @@ impl Game {
         true
     }
 
-    /// Applies an installed package to the player.
-    fn install(&mut self, package: PackageKind, events: &mut Vec<Event>) {
-        let player = self.player;
-        match package {
-            PackageKind::Hotfix => {
-                self.entities[player].hp = Kind::Player.stats().max_hp;
+    /// Applies `package` to `targets`; a summoned bug appears next to
+    /// `origin`. `by` is who installed or threw it, for kill credit.
+    fn install(
+        &mut self,
+        package: PackageKind,
+        targets: &[EntityId],
+        origin: Pos,
+        by: EntityId,
+        events: &mut Vec<Event>,
+    ) {
+        for &id in targets {
+            if !self.entities.contains_key(id) {
+                continue;
             }
-            PackageKind::Rollback => {
-                let free: Vec<Pos> = (0..self.map.height())
-                    .flat_map(|y| (0..self.map.width()).map(move |x| Pos::new(x, y)))
-                    .filter(|p| self.is_free(*p))
-                    .collect();
-                let n = u32::try_from(free.len()).unwrap_or(0);
-                if n > 0 {
-                    let to = free[self.rng.stream(Stream::Combat).below(n) as usize];
-                    let from = self.entities[player].pos;
-                    self.entities[player].pos = to;
-                    events.push(Event::Moved {
-                        entity: player,
-                        from,
-                        to,
-                    });
+            match package {
+                PackageKind::Hotfix => {
+                    let e = &mut self.entities[id];
+                    e.hp = e.kind.stats().max_hp;
                 }
-            }
-            PackageKind::CronJob => self.haste_turns = SPEED_TURNS,
-            PackageKind::Cryptominer => self.slow_turns = SPEED_TURNS,
-            PackageKind::Malware => {
-                let p = &mut self.entities[player];
-                p.hp = (p.hp - MALWARE_DAMAGE).max(1);
-            }
-            PackageKind::DependencyConfusion => {
-                let me = self.player_pos();
-                if let Some(pos) = Dir::ALL
-                    .iter()
-                    .map(|d| me.step(*d))
-                    .find(|p| self.is_free(*p))
-                {
-                    let mut bug = Entity::new(
-                        Kind::NullPointer,
-                        pos,
-                        Ai::Blink {
-                            charge: 0,
-                            target: None,
-                        },
-                    );
-                    // It skips its first turn, so its hit is shown before it
-                    // lands (pillar 2).
-                    bug.energy = -ACTION_COST;
-                    self.entities.insert(bug);
+                PackageKind::Rollback => {
+                    let free: Vec<Pos> = (0..self.map.height())
+                        .flat_map(|y| (0..self.map.width()).map(move |x| Pos::new(x, y)))
+                        .filter(|p| self.is_free(*p))
+                        .collect();
+                    let n = u32::try_from(free.len()).unwrap_or(0);
+                    if n > 0 {
+                        let to = free[self.rng.stream(Stream::Combat).below(n) as usize];
+                        let from = self.entities[id].pos;
+                        self.entities[id].pos = to;
+                        events.push(Event::Moved {
+                            entity: id,
+                            from,
+                            to,
+                        });
+                    }
                 }
+                PackageKind::CronJob => self.entities[id].haste = SPEED_TURNS,
+                PackageKind::Cryptominer => self.entities[id].slow = SPEED_TURNS,
+                PackageKind::Malware => {
+                    if id == self.player {
+                        let p = &mut self.entities[id];
+                        p.hp = (p.hp - MALWARE_DAMAGE).max(1);
+                    } else {
+                        self.deal_damage(by, id, MALWARE_DAMAGE, events);
+                    }
+                }
+                PackageKind::DependencyConfusion => {}
+            }
+        }
+        if package == PackageKind::DependencyConfusion {
+            let spot = Dir::ALL
+                .iter()
+                .map(|d| origin.step(*d))
+                .find(|p| self.is_free(*p));
+            if let Some(pos) = spot {
+                let mut bug = Entity::new(
+                    Kind::NullPointer,
+                    pos,
+                    Ai::Blink {
+                        charge: 0,
+                        target: None,
+                    },
+                );
+                // It skips its first turn, so its hit is shown before it
+                // lands (pillar 2).
+                bug.energy = -ACTION_COST;
+                self.entities.insert(bug);
             }
         }
     }
 
-    /// The player's energy per tick: 200 under a cron job, 50 under a
-    /// cryptominer, 100 otherwise (both at once cancel out).
-    fn player_speed(&self) -> i32 {
-        let base = Kind::Player.stats().speed;
-        match (self.haste_turns > 0, self.slow_turns > 0) {
+    /// Throws the item in `slot` towards `at`. It flies along a straight
+    /// line, stops at a wall or at the first creature, and lands; a package
+    /// shatters and works on everyone within one tile.
+    fn throw(&mut self, slot: usize, at: Pos, events: &mut Vec<Event>) -> bool {
+        let Some(&item) = self.inventory.get(slot) else {
+            return Self::refuse(events, Refusal::NoSuchItem);
+        };
+        let from = self.player_pos();
+        if at == from || from.chebyshev(at) > THROW_RANGE || !self.visible.is_visible(at) {
+            return Self::refuse(events, Refusal::OutOfRange);
+        }
+        let mut landing = from;
+        let mut hit = None;
+        for cell in from.line_to(at) {
+            if !self.map.tile(cell).is_walkable() {
+                break;
+            }
+            if let Some(id) = self.entity_at(cell) {
+                hit = Some((id, cell));
+                break;
+            }
+            landing = cell;
+        }
+        self.inventory.remove(slot);
+        let player = self.player;
+        match item {
+            ItemKind::Package(package) => {
+                let center = hit.map_or(landing, |(_, cell)| cell);
+                events.push(Event::Shattered {
+                    package,
+                    at: center,
+                });
+                let targets: Vec<EntityId> = self
+                    .entities
+                    .iter()
+                    .filter(|(_, e)| e.pos.chebyshev(center) <= 1)
+                    .map(|(id, _)| id)
+                    .collect();
+                self.install(package, &targets, center, player, events);
+                if self.visible.is_visible(center) && !self.identified[package.index()] {
+                    self.identified[package.index()] = true;
+                    events.push(Event::Identified { package });
+                }
+            }
+            _ => {
+                if let Some((id, _)) = hit {
+                    self.deal_damage(player, id, 1, events);
+                }
+                let spot = std::iter::once(landing)
+                    .chain(Dir::ALL.iter().map(|d| landing.step(*d)))
+                    .find(|p| self.map.tile(*p).is_walkable() && !self.items.contains_key(p));
+                if let Some(spot) = spot {
+                    self.items.insert(spot, item);
+                }
+                events.push(Event::Thrown {
+                    item,
+                    to: spot.unwrap_or(landing),
+                });
+            }
+        }
+        true
+    }
+
+    /// Energy per tick: doubled by haste (a cron job), halved by slow (a
+    /// cryptominer); both at once cancel out.
+    fn speed_of(&self, id: EntityId) -> i32 {
+        let e = &self.entities[id];
+        let base = e.kind.stats().speed;
+        match (e.haste > 0, e.slow > 0) {
             (true, false) => base * 2,
             (false, true) => base / 2,
             _ => base,
@@ -840,13 +950,13 @@ impl Game {
     }
 
     /// Turns left on a cron job, 0 when off.
-    pub const fn haste_turns(&self) -> u32 {
-        self.haste_turns
+    pub fn haste_turns(&self) -> u32 {
+        self.entities[self.player].haste
     }
 
     /// Turns left on a cryptominer, 0 when off.
-    pub const fn slow_turns(&self) -> u32 {
-        self.slow_turns
+    pub fn slow_turns(&self) -> u32 {
+        self.entities[self.player].slow
     }
 
     /// Scatters a few items over the rooms of `level`, never on the start or
@@ -926,11 +1036,7 @@ impl Game {
             // deterministic without sorting.
             let ids: Vec<EntityId> = self.entities.keys().collect();
             for &id in &ids {
-                let speed = if id == self.player {
-                    self.player_speed()
-                } else {
-                    self.entities[id].kind.stats().speed
-                };
+                let speed = self.speed_of(id);
                 self.entities[id].energy += speed;
             }
             for id in ids {
@@ -1104,9 +1210,7 @@ impl Game {
 
     /// `attacker` hits `target` for a roll of its damage range.
     fn attack(&mut self, attacker: EntityId, target: EntityId, events: &mut Vec<Event>) {
-        let attacker_kind = self.entities[attacker].kind;
-        let target_kind = self.entities[target].kind;
-        let stats = attacker_kind.stats();
+        let stats = self.entities[attacker].kind.stats();
         let mut damage = self
             .rng
             .stream(Stream::Combat)
@@ -1114,6 +1218,19 @@ impl Game {
         if attacker == self.player && self.sudo_turns > 0 {
             damage *= 2;
         }
+        self.deal_damage(attacker, target, damage, events);
+    }
+
+    /// `target` loses `damage` hit points, credited to `attacker`.
+    fn deal_damage(
+        &mut self,
+        attacker: EntityId,
+        target: EntityId,
+        damage: i32,
+        events: &mut Vec<Event>,
+    ) {
+        let attacker_kind = self.entities[attacker].kind;
+        let target_kind = self.entities[target].kind;
         let t = &mut self.entities[target];
         t.hp -= damage;
         let dead = t.hp <= 0;
@@ -1947,6 +2064,144 @@ mod tests {
             game.inventory(),
             [ItemKind::Coffee, pkg(PackageKind::Malware)]
         );
+    }
+
+    const FIELD: &str = "\
+############
+#@.........#
+#..........#
+#......#...#
+############";
+
+    fn field_game() -> Game {
+        let (map, start) = Map::parse(FIELD).unwrap();
+        Game::new(1, map, start)
+    }
+
+    #[test]
+    fn a_thrown_tool_flies_to_the_target_and_lands() {
+        let mut game = field_game();
+        let slot = give(&mut game, ItemKind::Coffee);
+        let at = Pos::new(5, 1);
+        let events = game.apply(Action::Throw { slot, at });
+        assert_eq!(
+            events[0],
+            Event::Thrown {
+                item: ItemKind::Coffee,
+                to: at
+            }
+        );
+        assert_eq!(game.items().collect::<Vec<_>>(), [(at, ItemKind::Coffee)]);
+        assert!(game.inventory().is_empty());
+    }
+
+    #[test]
+    fn a_thrown_tool_stops_at_the_first_bug_and_bonks_it() {
+        let mut game = field_game();
+        let bug = add(
+            &mut game,
+            Kind::MemoryLeak,
+            Pos::new(4, 1),
+            Ai::Leak { next: None },
+        );
+        let slot = give(&mut game, ItemKind::RmRf);
+        let events = game.apply(Action::Throw {
+            slot,
+            at: Pos::new(8, 1),
+        });
+        assert!(events.iter().any(|e| matches!(
+            e,
+            Event::Attacked { target, damage: 1, .. } if *target == bug
+        )));
+        assert_eq!(
+            game.items().collect::<Vec<_>>(),
+            [(Pos::new(3, 1), ItemKind::RmRf)],
+            "lands in front of the bug"
+        );
+    }
+
+    #[test]
+    fn throws_out_of_sight_or_range_are_refused() {
+        let mut game = field_game();
+        let slot = give(&mut game, ItemKind::Coffee);
+        for at in [game.player_pos(), Pos::new(10, 3), Pos::new(30, 30)] {
+            let far = game.player_pos().chebyshev(at) > THROW_RANGE || at == game.player_pos();
+            if far || !game.visible().is_visible(at) {
+                assert_eq!(
+                    game.apply(Action::Throw { slot, at }),
+                    vec![Event::ItemRefused {
+                        reason: Refusal::OutOfRange
+                    }]
+                );
+            }
+        }
+        assert_eq!(game.inventory().len(), 1);
+    }
+
+    #[test]
+    fn a_thrown_package_shatters_on_the_first_bug_and_hits_its_neighbours() {
+        let mut game = field_game();
+        let a = add(
+            &mut game,
+            Kind::NullPointer,
+            Pos::new(5, 1),
+            Ai::Blink {
+                charge: 0,
+                target: None,
+            },
+        );
+        let b = add(
+            &mut game,
+            Kind::NullPointer,
+            Pos::new(6, 2),
+            Ai::Blink {
+                charge: 0,
+                target: None,
+            },
+        );
+        let far = add(
+            &mut game,
+            Kind::NullPointer,
+            Pos::new(9, 1),
+            Ai::Blink {
+                charge: 0,
+                target: None,
+            },
+        );
+        let slot = give(&mut game, pkg(PackageKind::Malware));
+        let events = game.apply(Action::Throw {
+            slot,
+            at: Pos::new(9, 1),
+        });
+        assert!(events.contains(&Event::Shattered {
+            package: PackageKind::Malware,
+            at: Pos::new(5, 1)
+        }));
+        assert!(game.entity(a).is_none(), "4 HP, 5 damage");
+        assert!(game.entity(b).is_none());
+        assert!(game.entity(far).is_some(), "out of the blast");
+        assert!(game.is_identified(PackageKind::Malware), "seen breaking");
+        assert_eq!(game.player_hp(), (20, 20));
+    }
+
+    #[test]
+    fn a_thrown_cryptominer_slows_the_bugs_it_hits() {
+        let (mut game, bug) = with_loop(ARENA, &[(4, 1), (5, 1), (5, 2), (4, 2)]);
+        let slot = give(&mut game, pkg(PackageKind::Cryptominer));
+        game.apply(Action::Throw {
+            slot,
+            at: Pos::new(4, 1),
+        });
+        assert!(game.entity(bug).unwrap().slow > 0);
+        let moves: usize = (0..4)
+            .map(|_| {
+                game.apply(Action::Wait)
+                    .iter()
+                    .filter(|e| matches!(e, Event::Moved { entity, .. } if *entity == bug))
+                    .count()
+            })
+            .sum();
+        assert_eq!(moves, 2, "half speed");
     }
 
     #[test]

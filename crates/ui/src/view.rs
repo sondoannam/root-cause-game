@@ -100,7 +100,17 @@ impl<'a> GameView<'a> {
         if self.game.slow_turns() > 0 {
             buffs.push_str(&format!(" slow {} ", self.game.slow_turns()));
         }
-        let hints = if let Mode::Aim { slot } = self.mode {
+        let hints = if let Mode::Target { slot, .. } = self.mode {
+            let name = self
+                .game
+                .inventory()
+                .get(slot)
+                .map_or_else(|| "item".into(), |i| self.game.item_name(*i));
+            Span::styled(
+                format!(" throw {name}: move the cursor, Enter throws, Esc cancels"),
+                Style::new().fg(p.player).add_modifier(Modifier::BOLD),
+            )
+        } else if let Mode::Aim { slot } = self.mode {
             let name = self
                 .game
                 .inventory()
@@ -117,12 +127,12 @@ impl<'a> GameView<'a> {
             )
         } else if self.quit_hint {
             Span::styled(
-                " hjkl/arrows move  > descend  . wait  g get  i use  d drop  q quit",
+                " hjkl/arrows move  > descend  . wait  g get  i use  t throw  d drop  q quit",
                 Style::new().fg(p.dim),
             )
         } else {
             Span::styled(
-                " hjkl/arrows move  > descend  . wait  g get  i use  d drop",
+                " hjkl/arrows move  > descend  . wait  g get  i use  t throw  d drop",
                 Style::new().fg(p.dim),
             )
         };
@@ -271,6 +281,22 @@ impl<'a> GameView<'a> {
             };
             buf[cell].set_symbol(glyph).set_style(style);
         }
+        if let Mode::Target { cursor, .. } = self.mode {
+            // The flight path, then the cursor itself, inverted.
+            for cell in player.line_to(cursor) {
+                let Some(screen) = to_screen(cell) else {
+                    continue;
+                };
+                if cell == cursor {
+                    let c = &mut buf[screen];
+                    c.set_style(c.style().add_modifier(Modifier::REVERSED));
+                } else if buf[screen].symbol() == "." {
+                    buf[screen]
+                        .set_symbol("*")
+                        .set_style(Style::new().fg(p.item));
+                }
+            }
+        }
     }
 
     /// The end of a run: a stack trace of how the player died, or the exit
@@ -353,6 +379,7 @@ impl<'a> GameView<'a> {
         let title = match purpose {
             MenuPurpose::Use => "Use which item? Esc cancels",
             MenuPurpose::Drop => "Drop which item? Esc cancels",
+            MenuPurpose::Throw => "Throw which item? Esc cancels",
             MenuPurpose::Identify { .. } => "Explain which package to the duck? Esc cancels",
         };
         let width = area.width.min(52);
