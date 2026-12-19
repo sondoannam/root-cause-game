@@ -73,7 +73,7 @@ One pull request per step, each playable:
 ## Progress
 
 - [x] Map generation.
-- [ ] Field of view.
+- [x] Field of view.
 - [ ] Scheduler and combat.
 - [ ] Three bugs with telegraphs.
 - [ ] Depths, death screen, restart, bot.
