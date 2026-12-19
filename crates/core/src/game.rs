@@ -8,7 +8,9 @@ use std::collections::BTreeMap;
 use slotmap::{SlotMap, new_key_type};
 
 pub use crate::actor::{ACTION_COST, Ai, Intent, IntentKind, Kind, Stats};
-use crate::actor::{BLINK_CHARGE, BLINK_RADIUS, MAX_LEAK_BLOCKS};
+use crate::actor::{
+    BLINK_CHARGE, BLINK_RADIUS, FORK_FUSE, MAX_FORK_BOMBS, MAX_LEAK_BLOCKS, ZOMBIE_RISE,
+};
 use crate::dijkstra::DijkstraMap;
 use crate::field::{FIRE_DAMAGE, FIRE_MAX_TURNS, FIRE_MIN_TURNS, FLOOD_TURNS, FOG_MAX, Fields};
 use crate::fov::{self, Visibility};
@@ -50,7 +52,15 @@ pub struct Entity {
 impl Entity {
     /// Whether it is on the map right now: a Flaky Test sometimes isn't.
     pub const fn is_present(&self) -> bool {
-        !matches!(self.ai, Ai::Flaky { here: false })
+        !matches!(
+            self.ai,
+            Ai::Flaky { here: false } | Ai::Zombie { defunct: Some(_) }
+        )
+    }
+
+    /// Whether it is a Zombie Process lying dead, waiting to rise.
+    pub const fn is_defunct(&self) -> bool {
+        matches!(self.ai, Ai::Zombie { defunct: Some(_) })
     }
 
     fn new(kind: Kind, pos: Pos, ai: Ai) -> Self {
@@ -105,6 +115,8 @@ pub enum Action {
         /// Slot of the package.
         target: usize,
     },
+    /// Reap every defunct Zombie Process underfoot or next to the player.
+    Reap,
 }
 
 /// Something that happened, for front ends to show.
@@ -147,6 +159,28 @@ pub enum Event {
         kind: Kind,
         /// What killed it.
         killer: Cause,
+    },
+    /// A Fork Bomb copied itself.
+    Forked {
+        /// The original.
+        entity: EntityId,
+        /// Where the copy appeared.
+        at: Pos,
+    },
+    /// A Zombie Process died, but lies defunct until it rises or is reaped.
+    Defunct {
+        /// The zombie.
+        entity: EntityId,
+    },
+    /// A defunct Zombie Process got up again.
+    Rose {
+        /// The zombie.
+        entity: EntityId,
+    },
+    /// The player reaped this many defunct Zombie Processes for good.
+    Reaped {
+        /// How many.
+        count: u32,
     },
     /// A Race Condition's twin died, and it now runs twice as fast.
     Sped {
@@ -349,9 +383,11 @@ pub enum Refusal {
     OutOfRange,
     /// The item needs another item as its target; use `Identify`.
     NeedsTarget,
+    /// No defunct Zombie Process within reach.
+    NothingToReap,
 }
 
-/// Six distinct hex codes per run, one per package kind, drawn from their
+/// Distinct hex codes per run, one per package kind, drawn from their
 /// own stream copy so they never shift the map or the fights.
 fn package_codes(seed: u64) -> [u16; PackageKind::COUNT] {
     let mut rng = RunRng::new(seed);
@@ -479,7 +515,7 @@ impl Game {
             1 => 4,
             2 => 5,
             3 => 8,
-            _ => 10,
+            _ => 12,
         };
         for i in 0..wanted {
             let rng = self.rng.stream(Stream::Mapgen);
@@ -516,6 +552,8 @@ impl Game {
                 5 => (Kind::Heisenbug, Ai::Heisen, spot),
                 6 => (Kind::OffByOne, Ai::Lunge, spot),
                 7 => (Kind::FlakyTest, Ai::Flaky { here: true }, spot),
+                10 => (Kind::ForkBomb, Ai::Fork { fuse: FORK_FUSE }, spot),
+                11 => (Kind::ZombieProcess, Ai::Zombie { defunct: None }, spot),
                 roll => {
                     let kind = if roll == 8 {
                         Kind::RaceCondition
@@ -735,6 +773,25 @@ impl Game {
                 kind: IntentKind::Step,
             }),
             Ai::Lunge => self.lunge_intent(id),
+            Ai::Zombie {
+                defunct: Some(left),
+            } => Some(Intent {
+                target: e.pos,
+                kind: IntentKind::Rise {
+                    actions_left: *left,
+                },
+            }),
+            Ai::Fork { .. } | Ai::Zombie { .. } if hits_player => Some(attack(player)),
+            Ai::Fork { fuse } => Some(Intent {
+                target: self.fork_spot(e.pos).unwrap_or(e.pos),
+                kind: IntentKind::Fork {
+                    actions_left: *fuse,
+                },
+            }),
+            Ai::Zombie { defunct: None } => self.chase_step(id).map(|target| Intent {
+                target,
+                kind: IntentKind::Step,
+            }),
             Ai::Pair { partner }
                 if e.kind == Kind::Deadlock
                     && self
@@ -842,6 +899,7 @@ impl Game {
                 self.descend(events);
             }
             Action::PickUp => return self.pick_up(events),
+            Action::Reap => return self.reap(events),
             Action::Drop { slot } => return self.drop_item(slot, events),
             Action::Use { slot, dir } => return self.use_item(slot, dir, events),
             Action::Identify { duck, target } => return self.identify(duck, target, events),
@@ -1296,6 +1354,8 @@ impl Game {
             | IntentKind::Frozen
             | IntentKind::Absent
             | IntentKind::Deadlocked => {}
+            IntentKind::Fork { actions_left } => self.fork(id, actions_left, target, events),
+            IntentKind::Rise { actions_left } => self.rise(id, actions_left, events),
             IntentKind::Charge { actions_left } => {
                 let target = if actions_left <= 1 {
                     self.pick_blink(id)
@@ -1327,6 +1387,73 @@ impl Game {
     /// Where the NullPointer `id` blinks: next to the player if it sees them,
     /// else a free tile it sees within [`BLINK_RADIUS`]. `None` if no tile is
     /// free.
+    /// Where a Fork Bomb at `at` would put its copy: the first free tile
+    /// around it, clockwise from north.
+    fn fork_spot(&self, at: Pos) -> Option<Pos> {
+        Dir::ALL
+            .iter()
+            .map(|d| at.step(*d))
+            .find(|p| self.is_free(*p))
+    }
+
+    /// One action of a Fork Bomb's fuse; at the end it copies itself onto
+    /// `spot`, unless the depth is full of them.
+    fn fork(&mut self, id: EntityId, left: u8, spot: Pos, events: &mut Vec<Event>) {
+        let next = left.saturating_sub(1);
+        if next > 0 {
+            self.entities[id].ai = Ai::Fork { fuse: next };
+            return;
+        }
+        self.entities[id].ai = Ai::Fork { fuse: FORK_FUSE };
+        let bombs = self
+            .entities
+            .values()
+            .filter(|e| e.kind == Kind::ForkBomb)
+            .count();
+        if bombs >= MAX_FORK_BOMBS || spot == self.entities[id].pos || !self.is_free(spot) {
+            return;
+        }
+        let mut copy = Entity::new(Kind::ForkBomb, spot, Ai::Fork { fuse: FORK_FUSE });
+        // The copy waits a turn, so it never acts in the turn it appears.
+        copy.energy = -ACTION_COST;
+        self.entities.insert(copy);
+        events.push(Event::Forked {
+            entity: id,
+            at: spot,
+        });
+    }
+
+    /// One action of a defunct Zombie Process; at the end it gets up, unless
+    /// someone is standing on it.
+    fn rise(&mut self, id: EntityId, left: u8, events: &mut Vec<Event>) {
+        let next = left.saturating_sub(1);
+        let pos = self.entities[id].pos;
+        if next > 0 || self.entity_at(pos).is_some() {
+            self.entities[id].ai = Ai::Zombie {
+                defunct: Some(next.max(1)),
+            };
+            return;
+        }
+        let e = &mut self.entities[id];
+        e.ai = Ai::Zombie { defunct: None };
+        e.hp = e.kind.stats().max_hp;
+        events.push(Event::Rose { entity: id });
+    }
+
+    /// Reaps every defunct Zombie Process within one tile, for good.
+    fn reap(&mut self, events: &mut Vec<Event>) -> bool {
+        let me = self.player_pos();
+        let before = self.entities.len();
+        self.entities
+            .retain(|_, e| !(e.is_defunct() && e.pos.chebyshev(me) <= 1));
+        let count = u32::try_from(before - self.entities.len()).unwrap_or(u32::MAX);
+        if count == 0 {
+            return Self::refuse(events, Refusal::NothingToReap);
+        }
+        events.push(Event::Reaped { count });
+        true
+    }
+
     /// After each of its actions, a Flaky Test is there or not, at random.
     /// It can't come back onto a tile someone else is standing on.
     fn reroll_flaky(&mut self, id: EntityId) {
@@ -1564,6 +1691,17 @@ impl Game {
         }
         if by_player && target_kind != Kind::LeakedBlock {
             self.record(FrameKind::Killed { kind: target_kind });
+        }
+        if target_kind == Kind::ZombieProcess {
+            // Not gone: defunct, until it rises or the player reaps it.
+            let e = &mut self.entities[target];
+            e.hp = 0;
+            e.asleep = false;
+            e.ai = Ai::Zombie {
+                defunct: Some(ZOMBIE_RISE),
+            };
+            events.push(Event::Defunct { entity: target });
+            return;
         }
         let pair = match self.entities[target].ai {
             Ai::Pair { partner } => Some(partner),
@@ -3175,5 +3313,114 @@ mod tests {
             }
         }
         assert!(found > 0);
+    }
+
+    #[test]
+    fn a_fork_bomb_copies_itself_when_its_fuse_runs_out() {
+        let (map, start) = Map::parse(HALL).unwrap();
+        let mut game = Game::new(1, map, start);
+        let bomb = add(
+            &mut game,
+            Kind::ForkBomb,
+            Pos::new(7, 2),
+            Ai::Fork { fuse: FORK_FUSE },
+        );
+        let count = |g: &Game| {
+            g.entities()
+                .filter(|(_, e)| e.kind == Kind::ForkBomb)
+                .count()
+        };
+        for turn in 1..FORK_FUSE {
+            game.apply(Action::Wait);
+            assert_eq!(count(&game), 1, "turn {turn}");
+        }
+        assert_eq!(
+            game.intent(bomb).map(|i| i.kind),
+            Some(IntentKind::Fork { actions_left: 1 })
+        );
+        let spot = game.intent(bomb).unwrap().target;
+        let events = game.apply(Action::Wait);
+        assert!(events.contains(&Event::Forked {
+            entity: bomb,
+            at: spot
+        }));
+        assert_eq!(count(&game), 2);
+        // Left alone they fill the depth, up to the cap.
+        for _ in 0..60 {
+            game.apply(Action::Wait);
+        }
+        assert_eq!(count(&game), MAX_FORK_BOMBS);
+    }
+
+    #[test]
+    fn a_killed_zombie_rises_unless_reaped() {
+        let (map, start) = Map::parse(HALL).unwrap();
+        let mut game = Game::new(1, map, start);
+        game.entities[game.player].hp = 1_000;
+        let zombie = add(
+            &mut game,
+            Kind::ZombieProcess,
+            Pos::new(2, 1),
+            Ai::Zombie { defunct: None },
+        );
+        game.entities[zombie].hp = 1;
+        let events = game.apply(Action::Move(Dir::E));
+        assert!(events.contains(&Event::Defunct { entity: zombie }));
+        let z = game.entity(zombie).unwrap();
+        assert!(z.is_defunct() && !z.is_present());
+        // Nothing to reap from too far away, and the refusal costs no turn.
+        teleport_player(&mut game, Pos::new(6, 3));
+        let turn = game.turn();
+        assert_eq!(
+            game.apply(Action::Reap),
+            vec![Event::ItemRefused {
+                reason: Refusal::NothingToReap
+            }]
+        );
+        assert_eq!(game.turn(), turn);
+        // Left alone, it gets up with full health.
+        let mut rose = false;
+        for _ in 0..ZOMBIE_RISE {
+            rose |= game
+                .apply(Action::Wait)
+                .contains(&Event::Rose { entity: zombie });
+        }
+        assert!(rose);
+        assert_eq!(game.entity(zombie).map(|e| e.hp), Some(5));
+    }
+
+    #[test]
+    fn reaping_a_defunct_zombie_ends_it() {
+        let (map, start) = Map::parse(HALL).unwrap();
+        let mut game = Game::new(1, map, start);
+        let zombie = add(
+            &mut game,
+            Kind::ZombieProcess,
+            Pos::new(2, 1),
+            Ai::Zombie { defunct: None },
+        );
+        game.entities[zombie].hp = 1;
+        game.apply(Action::Move(Dir::E));
+        let events = game.apply(Action::Reap);
+        assert!(events.contains(&Event::Reaped { count: 1 }));
+        assert!(game.entity(zombie).is_none());
+    }
+
+    #[test]
+    fn a_defunct_zombie_can_be_walked_over_and_waits_to_rise() {
+        let (map, start) = Map::parse(HALL).unwrap();
+        let mut game = Game::new(1, map, start);
+        let zombie = add(
+            &mut game,
+            Kind::ZombieProcess,
+            Pos::new(2, 1),
+            Ai::Zombie { defunct: Some(1) },
+        );
+        game.apply(Action::Move(Dir::E));
+        assert_eq!(game.player_pos(), Pos::new(2, 1));
+        for _ in 0..3 {
+            game.apply(Action::Wait);
+        }
+        assert!(game.entity(zombie).is_some_and(Entity::is_defunct));
     }
 }

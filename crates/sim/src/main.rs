@@ -50,6 +50,13 @@ fn choose(game: &Game) -> Action {
     {
         return Action::Use { slot, dir: None };
     }
+    // Reap a defunct Zombie Process before it gets up.
+    if game
+        .entities()
+        .any(|(_, e)| e.is_defunct() && e.pos.chebyshev(me) <= 1)
+    {
+        return Action::Reap;
+    }
     // Pick up whatever lies underfoot.
     if game.items().any(|(p, _)| p == me) && game.inventory().len() < 10 {
         return Action::PickUp;

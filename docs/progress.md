@@ -3,6 +3,12 @@
 One entry per session, newest first, five lines at most: what changed, what was
 verified and how, what is next.
 
+## 2026-12-19: phase 2, Fork Bomb and Zombie Process; phase 2 built
+
+- Fork Bomb copies itself every 5 actions (cap 6); Zombie Process rises unless
+  reaped with `r`. All seven phase 2 features pass their verify steps.
+- Verified: a test per mechanic; bot 76/100, no stalls. Next: owner playtest.
+
 ## 2026-12-19: phase 2, Race Condition and Deadlock
 
 - Pairs from depth 4: Race Condition twins (the survivor speeds up for good),

@@ -605,6 +605,8 @@ const fn type_name(kind: Kind) -> &'static str {
         Kind::FlakyTest => "FlakyTest",
         Kind::RaceCondition => "RaceCondition",
         Kind::Deadlock => "Deadlock",
+        Kind::ForkBomb => "ForkBomb",
+        Kind::ZombieProcess => "ZombieProcess",
     }
 }
 
@@ -619,6 +621,8 @@ const fn verb(kind: Kind) -> &'static str {
         Kind::FlakyTest => "assert",
         Kind::RaceCondition => "race",
         Kind::Deadlock => "acquire",
+        Kind::ForkBomb => "fork",
+        Kind::ZombieProcess => "bite",
         Kind::Player | Kind::LeakedBlock => "hit",
     }
 }
@@ -648,6 +652,8 @@ const fn glyph_of(kind: Kind) -> &'static str {
         Kind::FlakyTest => "F",
         Kind::RaceCondition => "R",
         Kind::Deadlock => "D",
+        Kind::ForkBomb => "B",
+        Kind::ZombieProcess => "Z",
     }
 }
 
@@ -659,11 +665,14 @@ const fn marker(kind: IntentKind) -> Option<&'static str> {
         IntentKind::Attack => Some("!"),
         IntentKind::Blink => Some("*"),
         IntentKind::Grow => Some("~"),
+        IntentKind::Fork { actions_left: 1 } => Some("f"),
         IntentKind::Charge { .. }
         | IntentKind::Sleep
         | IntentKind::Frozen
         | IntentKind::Absent
-        | IntentKind::Deadlocked => None,
+        | IntentKind::Deadlocked
+        | IntentKind::Rise { .. }
+        | IntentKind::Fork { .. } => None,
     }
 }
 
@@ -694,6 +703,11 @@ fn describe(intent: Option<Intent>, player: Pos, game: &Game) -> (String, bool) 
         IntentKind::Frozen => ("frozen while you watch".into(), false),
         IntentKind::Absent => ("not there right now".into(), false),
         IntentKind::Deadlocked => ("deadlocked with its pair".into(), false),
+        IntentKind::Fork { actions_left: 1 } => ("forks into f next".into(), false),
+        IntentKind::Fork { actions_left } => (format!("forks in {actions_left}"), false),
+        IntentKind::Rise { actions_left } => {
+            (format!("defunct, rises in {actions_left} (r reaps)"), false)
+        }
     }
 }
 

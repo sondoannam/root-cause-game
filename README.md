@@ -16,7 +16,7 @@ cargo run -p root-cause-tui            # or: cargo run -p root-cause-tui -- --se
 
 Move with `hjkl` (`yubn` diagonals), the arrow keys or the number row; `.`
 waits, `>` takes the stairs, `g` picks up, `i` uses an item, `t` throws one,
-`d` drops one, `q` quits. Walk into a bug to hit it. Take the
+`d` drops one, `r` reaps a defunct Zombie Process next to you, `q` quits. Walk into a bug to hit it. Take the
 stairs on depth 5 to win. Every bug shows its next move on the map (`+` step,
 `!` hit, `*` blink, `~` leak) and, on screens 70 columns or wider, in a
 sidebar. Some rooms have legacy floor (`:`), which burns: production fire

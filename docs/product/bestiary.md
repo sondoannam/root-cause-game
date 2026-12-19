@@ -11,11 +11,11 @@ it.
 | Memory Leak | Grows by one tile each turn; slow but blocks corridors | map, movement | built (p1-core-loop) |
 | Heisenbug | Only moves while outside the player's field of view | FOV | built (p2-bestiary-10) |
 | Race Condition | Two copies act on the same tick; killing one empowers the other | scheduler | built (p2-bestiary-10) |
-| Fork Bomb | Duplicates itself if not handled within a few turns | spawning | idea |
+| Fork Bomb | Duplicates itself if not handled within a few turns | spawning | built (p2-bestiary-10) |
 | Off-by-one | Always strikes one tile off its telegraphed target | telegraph | built (p2-bestiary-10) |
 | Deadlock | Comes in pairs; adjacent pair freezes both | AI, positioning | built (p2-bestiary-10) |
 | Flaky Test | Each turn has a 50% chance to exist | RNG, targeting | built (p2-bestiary-10) |
-| Zombie Process | Rises after death until reaped with a dedicated action | actions | idea |
+| Zombie Process | Rises after death until reaped with a dedicated action | actions | built (p2-bestiary-10) |
 | Legacy Code | Cannot be killed; avoid it or refactor it with a rare item | items | idea |
 
 ## As built in phase 1
@@ -31,7 +31,7 @@ it.
 
 ## As built in phase 2
 
-The first three appear from depth 3, the pairs from depth 4. Any bug may
+The first three appear from depth 3, the rest from depth 4. Any bug may
 start a depth asleep (`z`).
 
 - Heisenbug `H`: walks the shortest way towards the player while the player
@@ -50,6 +50,13 @@ start a depth asleep (`z`).
 - Deadlock `D`: a pair that starts in opposite corners of a room and chases
   hard. While the two stand next to each other neither can act, until one
   dies. Lead them into a corridor and they lock up behind each other.
+- Fork Bomb `B`: sits still and copies itself onto a free tile next to it
+  every five actions (`f` marks the tile one action ahead), up to six on a
+  depth. 3 HP: kill it early.
+- Zombie Process `Z`: chases the player. Killed, it lies defunct (drawn faint,
+  walkable) and gets up with full health five actions later, unless the player
+  reaps it with `r` from the tile or next to it. It can't rise while someone
+  stands on it.
 
 Telegraph glyphs (pillar 4: a glyph, never color alone): `+` step, `!` hit,
 `*` blink, `~` leak. A bug about to hit the player turns the `@` inside out

@@ -57,6 +57,7 @@ pub fn command_for(key: Key) -> Option<Command> {
         Key::Char('.' | '5') => Some(Act(Action::Wait)),
         Key::Char('>') => Some(Act(Action::Descend)),
         Key::Char('g' | ',') => Some(Act(Action::PickUp)),
+        Key::Char('r') => Some(Act(Action::Reap)),
         Key::Char('i' | 'a') => Some(Command::OpenUse),
         Key::Char('d') => Some(Command::OpenDrop),
         Key::Char('t') => Some(Command::OpenThrow),
