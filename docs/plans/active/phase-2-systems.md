@@ -4,9 +4,7 @@ Date: 2026-12-19
 
 ## Status
 
-Blocked: the features below need the owner's approval before they go into
-`features.json` (its rules). The engine work in step 1 needs no new feature
-and can start.
+Active. The owner approved all seven features on 2026-12-19.
 
 ## Outcome
 
@@ -14,7 +12,7 @@ Situations nobody designed: the player lures a NullPointer into a production
 fire, floods a corridor to slow a Memory Leak, or throws an unknown package
 and learns the hard way that it was malicious.
 
-## Features (proposed, for the owner)
+## Features
 
 | id | What | Verify |
 | --- | --- | --- |
@@ -77,7 +75,7 @@ One pull request per step, each playable:
 
 ## Progress
 
-- [ ] Owner approves the feature list.
+- [x] Owner approves the feature list.
 - [ ] Dijkstra maps.
 - [ ] Items.
 - [ ] Packages.
