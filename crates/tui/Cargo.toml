@@ -13,7 +13,9 @@ name = "root-cause"
 path = "src/main.rs"
 
 [dependencies]
+ratatui = "0.30"
 root-cause-core.workspace = true
+root-cause-ui.workspace = true
 
 [lints]
 workspace = true

@@ -65,7 +65,7 @@
         "A test renders the map to Ratatui's TestBackend and snapshots the buffer before and after a move",
         "Manual run in a real terminal recorded in docs/progress.md"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "p0-walk-ssh",

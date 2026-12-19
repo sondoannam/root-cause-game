@@ -7,7 +7,16 @@ are not looking at it, a Race Condition acts twice, a Memory Leak keeps growing.
 
 Status: pre-alpha. Phase 0 sets up the agent harness and the foundations.
 
-## Planned stack
+## Play (phase 0)
+
+```sh
+cargo run -p root-cause-tui            # or: --seed 7
+```
+
+Move with `hjkl` (`yubn` diagonals), the arrow keys or the number row; `.`
+waits, `q` quits. For now you walk an `@` around a static map.
+
+## Stack
 
 Rust with Ratatui and crossterm for the terminal, russh to play over SSH, and
 Ratzilla for a web build. The reasoning is in

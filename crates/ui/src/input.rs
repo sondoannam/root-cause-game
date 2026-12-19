@@ -1,0 +1,86 @@
+//! Keys, independent of where they came from.
+
+use root_cause_core::{Action, Dir};
+
+/// A key press, already decoded by the front end.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Key {
+    /// A printable character.
+    Char(char),
+    /// Arrow up.
+    Up,
+    /// Arrow down.
+    Down,
+    /// Arrow left.
+    Left,
+    /// Arrow right.
+    Right,
+    /// Escape.
+    Esc,
+    /// Ctrl+C.
+    CtrlC,
+}
+
+/// What a key asks the front end to do.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Command {
+    /// Hand this action to the game.
+    Act(Action),
+    /// Leave the game.
+    Quit,
+}
+
+/// The default keymap: vi-keys (`hjkl` plus `yubn` for diagonals), arrows,
+/// the number row as a numpad, `.` or `5` to wait, `q`, Esc or Ctrl+C to quit.
+pub fn command_for(key: Key) -> Option<Command> {
+    use Command::{Act, Quit};
+    let dir = |d| Some(Act(Action::Move(d)));
+    match key {
+        Key::Up | Key::Char('k' | '8') => dir(Dir::N),
+        Key::Down | Key::Char('j' | '2') => dir(Dir::S),
+        Key::Left | Key::Char('h' | '4') => dir(Dir::W),
+        Key::Right | Key::Char('l' | '6') => dir(Dir::E),
+        Key::Char('y' | '7') => dir(Dir::NW),
+        Key::Char('u' | '9') => dir(Dir::NE),
+        Key::Char('b' | '1') => dir(Dir::SW),
+        Key::Char('n' | '3') => dir(Dir::SE),
+        Key::Char('.' | '5') => Some(Act(Action::Wait)),
+        Key::Char('q') | Key::Esc | Key::CtrlC => Some(Quit),
+        Key::Char(_) => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn vi_keys_and_arrows_agree() {
+        assert_eq!(command_for(Key::Char('k')), command_for(Key::Up));
+        assert_eq!(command_for(Key::Char('j')), command_for(Key::Down));
+        assert_eq!(command_for(Key::Char('h')), command_for(Key::Left));
+        assert_eq!(command_for(Key::Char('l')), command_for(Key::Right));
+    }
+
+    #[test]
+    fn every_direction_has_a_vi_key() {
+        let mut dirs: Vec<Dir> = "hjklyubn"
+            .chars()
+            .filter_map(|c| match command_for(Key::Char(c)) {
+                Some(Command::Act(Action::Move(d))) => Some(d),
+                _ => None,
+            })
+            .collect();
+        dirs.sort();
+        let mut all = Dir::ALL.to_vec();
+        all.sort();
+        assert_eq!(dirs, all);
+    }
+
+    #[test]
+    fn quit_and_unknown() {
+        assert_eq!(command_for(Key::Char('q')), Some(Command::Quit));
+        assert_eq!(command_for(Key::CtrlC), Some(Command::Quit));
+        assert_eq!(command_for(Key::Char('z')), None);
+    }
+}

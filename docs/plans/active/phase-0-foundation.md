@@ -53,7 +53,7 @@ Out of scope:
 - [x] Harness (PR #1, merged).
 - [x] Workspace and CI (PR #2; clippy-failure proof on throwaway PR #3).
 - [x] RNG and determinism guard (PR #4; golden green on all three OS).
-- [ ] Local walk.
+- [x] Local walk (`cargo run -p root-cause-tui`).
 - [ ] SSH walk.
 - [ ] Web walk.
 - [ ] Render budget.

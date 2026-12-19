@@ -1,8 +1,118 @@
-//! Local terminal front end. The playable loop lands with `p0-walk-local`.
+//! Local terminal front end: `root-cause [--seed N]`.
 
-fn main() {
-    println!(
-        "Root Cause (rules v{}): the terminal front end is not built yet.",
-        root_cause_core::RULES_VERSION
+use std::io;
+
+use ratatui::DefaultTerminal;
+use ratatui::crossterm::event::{self, Event, KeyCode, KeyEvent, KeyModifiers};
+use root_cause_core::Game;
+use root_cause_ui::{ColorMode, Command, GameView, Key, Palette, command_for};
+
+fn main() -> io::Result<()> {
+    let seed = parse_seed(std::env::args().skip(1)).unwrap_or_else(|message| {
+        eprintln!("{message}");
+        std::process::exit(2);
+    });
+    let mode = ColorMode::detect(
+        std::env::var("COLORTERM").ok().as_deref(),
+        std::env::var("TERM").ok().as_deref(),
     );
+    let game = Game::sandbox(seed).map_err(|e| io::Error::other(format!("{e:?}")))?;
+    ratatui::run(|terminal| run(terminal, game, Palette::new(mode)))
+}
+
+fn run(terminal: &mut DefaultTerminal, mut game: Game, palette: Palette) -> io::Result<()> {
+    loop {
+        terminal.draw(|frame| frame.render_widget(GameView::new(&game, palette), frame.area()))?;
+        // Resize events need no handling beyond the redraw at the top of the loop.
+        let Event::Key(key) = event::read()? else {
+            continue;
+        };
+        if !key.is_press() {
+            continue;
+        }
+        let Some(key) = decode(key) else { continue };
+        match command_for(key) {
+            Some(Command::Act(action)) => {
+                game.apply(action);
+            }
+            Some(Command::Quit) => return Ok(()),
+            None => {}
+        }
+    }
+}
+
+/// crossterm's key event, as the shared [`Key`].
+fn decode(key: KeyEvent) -> Option<Key> {
+    if key.modifiers.contains(KeyModifiers::CONTROL) {
+        return (key.code == KeyCode::Char('c')).then_some(Key::CtrlC);
+    }
+    Some(match key.code {
+        KeyCode::Char(c) => Key::Char(c),
+        KeyCode::Up => Key::Up,
+        KeyCode::Down => Key::Down,
+        KeyCode::Left => Key::Left,
+        KeyCode::Right => Key::Right,
+        KeyCode::Esc => Key::Esc,
+        _ => return None,
+    })
+}
+
+/// `--seed N`; defaults to 42 until runs get random seeds in phase 1.
+fn parse_seed(mut args: impl Iterator<Item = String>) -> Result<u64, String> {
+    let mut seed = 42;
+    while let Some(arg) = args.next() {
+        match arg.as_str() {
+            "--seed" => {
+                let value = args.next().ok_or("--seed needs a number")?;
+                seed = value
+                    .parse()
+                    .map_err(|_| format!("--seed: not a number: {value}"))?;
+            }
+            "-h" | "--help" => {
+                return Err("usage: root-cause [--seed N]\nkeys: hjkl/yubn or arrows move, . waits, q quits".into());
+            }
+            other => return Err(format!("unknown argument: {other} (try --help)")),
+        }
+    }
+    Ok(seed)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn args(list: &[&str]) -> impl Iterator<Item = String> {
+        list.iter()
+            .map(|s| (*s).to_string())
+            .collect::<Vec<_>>()
+            .into_iter()
+    }
+
+    #[test]
+    fn seed_argument() {
+        assert_eq!(parse_seed(args(&[])), Ok(42));
+        assert_eq!(parse_seed(args(&["--seed", "7"])), Ok(7));
+        assert!(parse_seed(args(&["--seed"])).is_err());
+        assert!(parse_seed(args(&["--seed", "x"])).is_err());
+        assert!(parse_seed(args(&["--nope"])).is_err());
+    }
+
+    #[test]
+    fn decodes_keys() {
+        let k = |code, mods| KeyEvent::new(code, mods);
+        assert_eq!(
+            decode(k(KeyCode::Char('h'), KeyModifiers::NONE)),
+            Some(Key::Char('h'))
+        );
+        assert_eq!(
+            decode(k(KeyCode::Left, KeyModifiers::NONE)),
+            Some(Key::Left)
+        );
+        assert_eq!(
+            decode(k(KeyCode::Char('c'), KeyModifiers::CONTROL)),
+            Some(Key::CtrlC)
+        );
+        assert_eq!(decode(k(KeyCode::Char('x'), KeyModifiers::CONTROL)), None);
+        assert_eq!(decode(k(KeyCode::F(1), KeyModifiers::NONE)), None);
+    }
 }
