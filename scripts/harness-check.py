@@ -147,7 +147,7 @@ def check_features() -> None:
         if not isinstance(feature, dict):
             fail(f"feature #{index} must be an object.")
             continue
-        raw_id = feature.get("id", f"#{index}")
+        raw_id = feature.get("id")
         label = raw_id if isinstance(raw_id, str) else f"#{index}"
         missing = FEATURE_KEYS - feature.keys()
         if missing:
