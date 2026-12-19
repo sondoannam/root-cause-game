@@ -7,8 +7,8 @@ verified and how, what is next.
 
 - `core::rng`: four ChaCha8 streams (mapgen, combat, AI, cosmetic) on one key
   from SplitMix64; our own unbiased `below`, `range_inclusive`, `chance`.
-- Golden test pins 16 values per stream for seed 42; `p0-rng` passes once CI
-  shows it green on all three OS. Guard proven: HashMap, f64, env::var and
+- Golden test pins 16 values per stream for seed 42; green on Linux, macOS
+  and Windows CI (PR #4), so `p0-rng` passes. Guard proven: HashMap, f64, env::var and
   seed_from_u64 in core each fail clippy citing decision 0004.
 - Next: `p0-walk-local`.
 

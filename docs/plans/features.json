@@ -43,7 +43,7 @@
         "A golden test pins the first 16 values of each stream for seed 42",
         "The golden test passes on all three CI operating systems"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "p0-determinism-guard",
