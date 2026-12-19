@@ -175,7 +175,7 @@
         "A bug out of earshot stays asleep",
         "A thrown item wakes bugs near where it lands"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "p2-bestiary-10",

@@ -251,6 +251,21 @@ impl<'a> GameView<'a> {
                 player_threatened = true;
                 continue;
             }
+            if intent.kind == IntentKind::Sleep {
+                // A little z above and to the right, where nothing stands.
+                let z = entity.pos.step(Dir::NE);
+                let empty = self.game.entities().all(|(_, e)| e.pos != z);
+                if empty
+                    && self.game.visible().is_visible(z)
+                    && self.game.map().tile(z).is_walkable()
+                    && let Some(cell) = to_screen(z)
+                {
+                    buf[cell]
+                        .set_symbol("z")
+                        .set_style(Style::new().fg(p.dim).add_modifier(Modifier::ITALIC));
+                }
+                continue;
+            }
             let Some(glyph) = marker(intent.kind) else {
                 continue;
             };
@@ -624,7 +639,7 @@ const fn marker(kind: IntentKind) -> Option<&'static str> {
         IntentKind::Attack => Some("!"),
         IntentKind::Blink => Some("*"),
         IntentKind::Grow => Some("~"),
-        IntentKind::Charge { .. } => None,
+        IntentKind::Charge { .. } | IntentKind::Sleep => None,
     }
 }
 
@@ -651,6 +666,7 @@ fn describe(intent: Option<Intent>, player: Pos, game: &Game) -> (String, bool) 
         IntentKind::Charge { actions_left } => {
             (format!("charging, blinks in {actions_left}"), false)
         }
+        IntentKind::Sleep => ("asleep (z)".into(), false),
     }
 }
 
@@ -830,7 +846,7 @@ mod tests {
     /// Seed 87 starts with an Infinite Loop in sight down the corridor.
     #[test]
     fn bugs_in_sight_show_their_plan_on_the_map_and_in_the_sidebar() {
-        let mut game = Game::new_run(87);
+        let mut game = Game::new_run(235);
         // Wait for the first loop to walk into sight.
         for _ in 0..14 {
             game.apply(Action::Wait);

@@ -154,6 +154,8 @@ pub enum IntentKind {
         /// Actions left before it picks where to blink.
         actions_left: u8,
     },
+    /// Asleep; `target` is its own tile. It does nothing until woken.
+    Sleep,
 }
 
 impl Ai {

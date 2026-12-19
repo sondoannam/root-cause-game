@@ -3,6 +3,12 @@
 One entry per session, newest first, five lines at most: what changed, what was
 verified and how, what is next.
 
+## 2026-12-19: phase 2, noise and stealth
+
+- Noise carries steps around walls; half the bugs start asleep (`z`) and wake
+  to footsteps within 2, fights, landings or hits. NullPointers hunt noises.
+- Verified: core tests (earshot, walls, landing, hunting), z snapshot; bot 97/100.
+
 ## 2026-12-19: phase 2, fire, fog and flood
 
 - Per-tile fire, fog and flood fields updated once a turn; legacy floor burns.
