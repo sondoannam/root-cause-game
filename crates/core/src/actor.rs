@@ -1,8 +1,16 @@
 //! Who is on the map: kinds, their numbers, and how bugs decide what to do.
 
+use crate::game::EntityId;
 use crate::geom::Pos;
 use crate::mapgen::Rect;
 use crate::rng::GameRng;
+
+/// Actions a NullPointer charges before it blinks.
+pub const BLINK_CHARGE: u8 = 3;
+/// Most blocks one Memory Leak can hold at once.
+pub const MAX_LEAK_BLOCKS: usize = 8;
+/// How far a NullPointer that cannot see the player blinks.
+pub const BLINK_RADIUS: i32 = 5;
 
 /// Energy an actor spends on one action. An actor with speed 100 acts once
 /// per player turn; speed 50 acts every other turn (Nystrom's energy system).
@@ -16,6 +24,14 @@ pub enum Kind {
     /// Walks a fixed cycle around a room and hits whatever stands on its next
     /// tile, other bugs included (bestiary).
     InfiniteLoop,
+    /// Charges, then blinks next to the player if it sees them, or somewhere
+    /// near if it does not; hits when adjacent.
+    NullPointer,
+    /// Slow. Each action it leaks one block of memory towards the player;
+    /// blocks wall off corridors until the leak is killed.
+    MemoryLeak,
+    /// A block a Memory Leak left behind. Does nothing but take up a tile.
+    LeakedBlock,
 }
 
 /// The numbers behind a kind.
@@ -48,6 +64,24 @@ impl Kind {
                 attack_max: 3,
                 speed: 100,
             },
+            Kind::NullPointer => Stats {
+                max_hp: 4,
+                attack_min: 3,
+                attack_max: 4,
+                speed: 100,
+            },
+            Kind::MemoryLeak => Stats {
+                max_hp: 8,
+                attack_min: 1,
+                attack_max: 2,
+                speed: 50,
+            },
+            Kind::LeakedBlock => Stats {
+                max_hp: 3,
+                attack_min: 0,
+                attack_max: 0,
+                speed: 0,
+            },
         }
     }
 
@@ -56,6 +90,9 @@ impl Kind {
         match self {
             Kind::Player => "you",
             Kind::InfiniteLoop => "Infinite Loop",
+            Kind::NullPointer => "NullPointer",
+            Kind::MemoryLeak => "Memory Leak",
+            Kind::LeakedBlock => "leaked block",
         }
     }
 }
@@ -71,6 +108,51 @@ pub enum Ai {
         cycle: Vec<Pos>,
         /// Index of the current tile.
         at: usize,
+    },
+    /// Charges up, then blinks to `target`, announced one action ahead.
+    Blink {
+        /// Actions charged so far; it picks a target at [`BLINK_CHARGE`].
+        charge: u8,
+        /// Where it lands on its next action.
+        target: Option<Pos>,
+    },
+    /// Grows a block onto `next` on its next action.
+    Leak {
+        /// The tile it fills next, chosen one action ahead.
+        next: Option<Pos>,
+    },
+    /// Part of the Memory Leak `owner`; freed when the owner dies.
+    Block {
+        /// The leak that made it.
+        owner: EntityId,
+    },
+}
+
+/// What a bug will do on its next action, so front ends can show it before it
+/// happens (pillar 4: never by color alone).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Intent {
+    /// The tile it acts on.
+    pub target: Pos,
+    /// What it does there.
+    pub kind: IntentKind,
+}
+
+/// See [`Intent`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum IntentKind {
+    /// Steps onto the tile.
+    Step,
+    /// Hits whoever stands there.
+    Attack,
+    /// Teleports there.
+    Blink,
+    /// Fills it with a leaked block.
+    Grow,
+    /// Builds up to a blink; `target` is its own tile.
+    Charge {
+        /// Actions left before it picks where to blink.
+        actions_left: u8,
     },
 }
 
@@ -95,20 +177,19 @@ impl Ai {
         Some(Ai::Loop { cycle, at })
     }
 
-    /// The tile this actor means to step onto or strike next, if it has a
-    /// plan. Front ends show it so a bug never surprises the player.
-    pub fn intent(&self) -> Option<Pos> {
+    /// The next tile of a loop's cycle.
+    pub fn loop_next(&self) -> Option<Pos> {
         match self {
-            Ai::Player => None,
             Ai::Loop { cycle, at } => cycle.get((at + 1) % cycle.len()).copied(),
+            _ => None,
         }
     }
 
-    /// Where this actor stands, according to its plan.
-    pub fn current(&self) -> Option<Pos> {
+    /// The tile a loop stands on, according to its cycle.
+    pub fn loop_current(&self) -> Option<Pos> {
         match self {
-            Ai::Player => None,
             Ai::Loop { cycle, at } => cycle.get(*at).copied(),
+            _ => None,
         }
     }
 }

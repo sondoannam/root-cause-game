@@ -3,6 +3,15 @@
 One entry per session, newest first, five lines at most: what changed, what was
 verified and how, what is next.
 
+## 2026-12-19: phase 1, three bugs and telegraphs
+
+- NullPointer (charge, announced blink, hit) and Memory Leak (speed 50,
+  grows blocks towards the player, blocks freed on death). `Game::intent`
+  gives every bug's next action; the view marks it with a glyph per plan and
+  a sidebar names it in words. Bug-on-bug fights out of sight stay unlogged.
+- Verified: unit tests per bug, sidebar snapshot (seed 87), tmux: seed 464
+  NullPointer charges, announces `*`, blinks, hits. Next: depths, death screen, bot.
+
 ## 2026-12-19: phase 1, turns and combat
 
 - Energy scheduler (Nystrom, cost 100), integer HP, bump combat rolled on the

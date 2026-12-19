@@ -5,7 +5,7 @@ use ratatui::layout::{Alignment, Rect};
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Paragraph, Widget, Wrap};
-use root_cause_core::{Game, Kind, Pos, Tile};
+use root_cause_core::{Game, Intent, IntentKind, Kind, Pos, Tile};
 
 use crate::log::MessageLog;
 use crate::palette::Palette;
@@ -16,6 +16,10 @@ pub const MIN_WIDTH: u16 = 40;
 pub const MIN_HEIGHT: u16 = 10;
 /// Rows of the message log under the map.
 pub const LOG_ROWS: u16 = 2;
+/// Columns of the bug sidebar, divider included.
+pub const SIDEBAR_WIDTH: u16 = 26;
+/// Narrower screens leave the sidebar out; the map markers stay.
+pub const SIDEBAR_MIN_WIDTH: u16 = 70;
 
 /// Draws the map, the entities on it, the latest messages and a status line.
 #[derive(Debug)]
@@ -162,24 +166,158 @@ impl<'a> GameView<'a> {
                 }
             }
         }
+        let to_screen = |pos: Pos| {
+            let (sx, sy) = (pos.x - origin.x, pos.y - origin.y);
+            let (Ok(sx), Ok(sy)) = (u16::try_from(sx), u16::try_from(sy)) else {
+                return None;
+            };
+            (sx < area.width && sy < area.height).then_some((area.x + sx, area.y + sy))
+        };
+        let player = self.game.player_pos();
+        let mut player_threatened = false;
+        // Telegraphs first, so an entity standing on a marked tile still
+        // shows. Each kind of plan has its own glyph, not just a color.
+        for (id, entity) in self.game.entities() {
+            if !self.game.visible().is_visible(entity.pos) {
+                continue;
+            }
+            let Some(intent) = self.game.intent(id) else {
+                continue;
+            };
+            if intent.kind == IntentKind::Attack && intent.target == player {
+                player_threatened = true;
+                continue;
+            }
+            let Some(glyph) = marker(intent.kind) else {
+                continue;
+            };
+            if !self.game.visible().is_visible(intent.target) {
+                continue;
+            }
+            if let Some(cell) = to_screen(intent.target) {
+                buf[cell]
+                    .set_symbol(glyph)
+                    .set_style(Style::new().fg(p.danger).add_modifier(Modifier::BOLD));
+            }
+        }
         for (_, entity) in self.game.entities() {
             if !self.game.visible().is_visible(entity.pos) {
                 continue;
             }
-            let (sx, sy) = (entity.pos.x - origin.x, entity.pos.y - origin.y);
-            let (Ok(sx), Ok(sy)) = (u16::try_from(sx), u16::try_from(sy)) else {
+            let Some(cell) = to_screen(entity.pos) else {
                 continue;
             };
-            if sx >= area.width || sy >= area.height {
-                continue;
-            }
+            let bold = Style::new().add_modifier(Modifier::BOLD);
             let (glyph, style) = match entity.kind {
-                Kind::Player => ("@", Style::new().fg(p.player).add_modifier(Modifier::BOLD)),
-                Kind::InfiniteLoop => ("O", Style::new().fg(p.bug).add_modifier(Modifier::BOLD)),
+                // A bug about to hit the player turns the @ inside out.
+                Kind::Player if player_threatened => (
+                    "@",
+                    bold.fg(p.player)
+                        .bg(p.danger)
+                        .add_modifier(Modifier::REVERSED),
+                ),
+                Kind::Player => ("@", bold.fg(p.player)),
+                Kind::LeakedBlock => ("%", Style::new().fg(p.bug)),
+                kind => (glyph_of(kind), bold.fg(p.bug)),
             };
-            buf[(area.x + sx, area.y + sy)]
-                .set_symbol(glyph)
-                .set_style(style);
+            buf[cell].set_symbol(glyph).set_style(style);
+        }
+    }
+
+    fn render_sidebar(&self, area: Rect, buf: &mut Buffer) {
+        let p = self.palette;
+        for y in area.top()..area.bottom() {
+            buf[(area.x, y)].set_symbol("│").set_fg(p.dim);
+        }
+        let inner = Rect {
+            x: area.x + 2,
+            width: area.width.saturating_sub(2),
+            ..area
+        };
+        let player = self.game.player_pos();
+        let mut bugs: Vec<_> = self
+            .game
+            .entities()
+            .filter(|(_, e)| {
+                !matches!(e.kind, Kind::Player | Kind::LeakedBlock)
+                    && self.game.visible().is_visible(e.pos)
+            })
+            .collect();
+        bugs.sort_by_key(|(_, e)| e.pos.chebyshev(player));
+        let mut lines = vec![Line::styled(
+            "In sight",
+            Style::new().fg(p.status).add_modifier(Modifier::BOLD),
+        )];
+        if bugs.is_empty() {
+            lines.push(Line::styled("no bugs", Style::new().fg(p.dim)));
+        }
+        for (id, bug) in bugs {
+            let max = bug.kind.stats().max_hp;
+            lines.push(Line::from(vec![
+                Span::styled(
+                    format!("{} ", glyph_of(bug.kind)),
+                    Style::new().fg(p.bug).add_modifier(Modifier::BOLD),
+                ),
+                Span::styled(bug.kind.name(), Style::new().fg(p.status)),
+                Span::styled(format!(" {}/{max}", bug.hp), Style::new().fg(p.dim)),
+            ]));
+            let (text, danger) = describe(self.game.intent(id), player, self.game);
+            let style = if danger {
+                Style::new().fg(p.danger).add_modifier(Modifier::BOLD)
+            } else {
+                Style::new().fg(p.dim)
+            };
+            lines.push(Line::styled(format!("  {text}"), style));
+        }
+        Paragraph::new(lines).render(inner, buf);
+    }
+}
+
+/// The map glyph of a bug.
+const fn glyph_of(kind: Kind) -> &'static str {
+    match kind {
+        Kind::Player => "@",
+        Kind::InfiniteLoop => "O",
+        Kind::NullPointer => "N",
+        Kind::MemoryLeak => "M",
+        Kind::LeakedBlock => "%",
+    }
+}
+
+/// The glyph that marks the tile a plan touches; `None` for plans with no
+/// tile to mark.
+const fn marker(kind: IntentKind) -> Option<&'static str> {
+    match kind {
+        IntentKind::Step => Some("+"),
+        IntentKind::Attack => Some("!"),
+        IntentKind::Blink => Some("*"),
+        IntentKind::Grow => Some("~"),
+        IntentKind::Charge { .. } => None,
+    }
+}
+
+/// A bug's plan in words, and whether it hurts the player.
+fn describe(intent: Option<Intent>, player: Pos, game: &Game) -> (String, bool) {
+    let Some(intent) = intent else {
+        return ("idle".into(), false);
+    };
+    match intent.kind {
+        IntentKind::Attack if intent.target == player => ("HITS YOU next".into(), true),
+        IntentKind::Attack => {
+            let victim = game
+                .entities()
+                .find(|(_, e)| e.pos == intent.target)
+                .map_or("something", |(_, e)| e.kind.name());
+            (format!("hits {victim} (!)"), false)
+        }
+        IntentKind::Step => ("steps to +".into(), false),
+        IntentKind::Blink if intent.target.chebyshev(player) == 1 => {
+            ("blinks next to you (*)".into(), true)
+        }
+        IntentKind::Blink => ("blinks to *".into(), false),
+        IntentKind::Grow => ("leaks into ~".into(), false),
+        IntentKind::Charge { actions_left } => {
+            (format!("charging, blinks in {actions_left}"), false)
         }
     }
 }
@@ -190,8 +328,15 @@ impl Widget for GameView<'_> {
             self.render_too_small(area, buf);
             return;
         }
+        let play_height = area.height - 1 - LOG_ROWS;
+        let sidebar = area.width >= SIDEBAR_MIN_WIDTH;
         let map_area = Rect {
-            height: area.height - 1 - LOG_ROWS,
+            height: play_height,
+            width: if sidebar {
+                area.width - SIDEBAR_WIDTH
+            } else {
+                area.width
+            },
             ..area
         };
         let log_area = Rect {
@@ -205,6 +350,14 @@ impl Widget for GameView<'_> {
             ..area
         };
         self.render_map(map_area, buf);
+        if sidebar {
+            let sidebar_area = Rect {
+                x: area.x + map_area.width,
+                width: SIDEBAR_WIDTH,
+                ..map_area
+            };
+            self.render_sidebar(sidebar_area, buf);
+        }
         self.render_log(log_area, buf);
         self.render_status(status_area, buf);
     }
@@ -292,6 +445,28 @@ mod tests {
             last.contains(". wait") && !last.contains("quit"),
             "{last:?}"
         );
+    }
+
+    fn rows(terminal: &Terminal<TestBackend>) -> Vec<String> {
+        let buf = terminal.backend().buffer();
+        (0..buf.area.height)
+            .map(|y| (0..buf.area.width).map(|x| buf[(x, y)].symbol()).collect())
+            .collect()
+    }
+
+    /// Seed 87 starts with an Infinite Loop in sight down the corridor.
+    #[test]
+    fn bugs_in_sight_show_their_plan_on_the_map_and_in_the_sidebar() {
+        let game = Game::new_run(87);
+        let wide = draw(&game, 100, 30);
+        assert_snapshot!("bug_in_sight_with_sidebar", wide.backend());
+        let text = rows(&wide).join("\n");
+        assert!(text.contains("O Infinite Loop 6/6"), "{text}");
+        assert!(text.contains("steps to +"), "{text}");
+        // Narrow screens drop the sidebar but keep the marker.
+        let narrow = rows(&draw(&game, 60, 20)).join("\n");
+        assert!(!narrow.contains("In sight"));
+        assert!(narrow.contains('O') && narrow.contains('+'), "{narrow}");
     }
 
     #[test]

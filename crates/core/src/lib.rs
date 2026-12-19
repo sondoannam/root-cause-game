@@ -16,7 +16,7 @@ pub mod map;
 pub mod mapgen;
 pub mod rng;
 
-pub use game::{Action, Entity, EntityId, Event, Game, Kind};
+pub use game::{Action, Entity, EntityId, Event, Game, Intent, IntentKind, Kind};
 pub use geom::{Dir, Pos};
 pub use map::{Map, Tile};
 

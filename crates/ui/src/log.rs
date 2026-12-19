@@ -61,6 +61,7 @@ impl MessageLog {
     /// Adds a line for each event worth reading about.
     pub fn record(&mut self, game: &Game, events: &[Event]) {
         let player = game.player();
+        let seen = |pos| game.visible().is_visible(pos);
         for event in events {
             match *event {
                 Event::Attacked {
@@ -70,6 +71,11 @@ impl MessageLog {
                     target_kind,
                     damage,
                 } => {
+                    let involves_player = attacker == player || target == player;
+                    let pos = game.entity(attacker).or(game.entity(target)).map(|e| e.pos);
+                    if !involves_player && !pos.is_some_and(seen) {
+                        continue;
+                    }
                     let text = if attacker == player {
                         format!("You hit the {} for {damage}.", target_kind.name())
                     } else if target == player {
@@ -84,17 +90,32 @@ impl MessageLog {
                     self.push(text, target == player);
                 }
                 Event::Died { kind, killer, .. } => {
+                    if kind == Kind::LeakedBlock {
+                        continue;
+                    }
                     if kind == Kind::Player {
                         self.push(format!("You crash. The {} got you.", killer.name()), true);
                     } else {
                         self.push(format!("The {} is terminated.", kind.name()), false);
                     }
                 }
+                Event::Blinked { from, to, .. } => {
+                    if seen(from) || seen(to) {
+                        self.push("The NullPointer blinks.".into(), false);
+                    }
+                }
+                Event::Freed { blocks } if blocks > 0 => {
+                    self.push(format!("{blocks} leaked blocks are freed."), false);
+                }
                 Event::Descended { depth } => {
                     self.push(format!("You descend to depth {depth}."), false);
                 }
                 Event::NoStairsHere => self.push("There are no stairs here.".into(), false),
-                Event::Moved { .. } | Event::Bumped { .. } | Event::TurnEnded { .. } => {}
+                Event::Moved { .. }
+                | Event::Bumped { .. }
+                | Event::Leaked { .. }
+                | Event::Freed { .. }
+                | Event::TurnEnded { .. } => {}
             }
         }
     }

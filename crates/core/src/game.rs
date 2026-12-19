@@ -5,7 +5,8 @@
 
 use slotmap::{SlotMap, new_key_type};
 
-pub use crate::actor::{ACTION_COST, Ai, Kind, Stats};
+pub use crate::actor::{ACTION_COST, Ai, Intent, IntentKind, Kind, Stats};
+use crate::actor::{BLINK_CHARGE, BLINK_RADIUS, MAX_LEAK_BLOCKS};
 use crate::fov::{self, Visibility};
 use crate::geom::{Dir, Pos};
 use crate::map::{Map, MapParseError, Tile};
@@ -39,11 +40,6 @@ impl Entity {
             energy: 0,
             ai,
         }
-    }
-
-    /// The tile it means to step onto or strike on its next action.
-    pub fn intent(&self) -> Option<Pos> {
-        self.ai.intent()
     }
 }
 
@@ -98,6 +94,27 @@ pub enum Event {
         kind: Kind,
         /// What killed it.
         killer: Kind,
+    },
+    /// A NullPointer jumped across the map.
+    Blinked {
+        /// Who blinked.
+        entity: EntityId,
+        /// Where from.
+        from: Pos,
+        /// Where to.
+        to: Pos,
+    },
+    /// A Memory Leak filled a tile with a block.
+    Leaked {
+        /// The leak.
+        entity: EntityId,
+        /// The new block's tile.
+        at: Pos,
+    },
+    /// A Memory Leak died and its blocks went with it.
+    Freed {
+        /// How many blocks vanished.
+        blocks: u32,
     },
     /// The player went down to a new depth.
     Descended {
@@ -191,22 +208,40 @@ impl Game {
     }
 
     /// Puts bugs in the rooms of `level`, never in the first room, where the
-    /// player starts. Deeper levels get more.
+    /// player starts. Deeper levels get more, and Memory Leaks from depth 2.
     fn spawn_bugs(&mut self, level: &Level) {
-        let rng = self.rng.stream(Stream::Mapgen);
         let mut rooms: Vec<_> = level.rooms.iter().skip(1).copied().collect();
         let wanted = (1 + self.depth as usize).min(rooms.len());
+        let kinds = if self.depth >= 2 { 5 } else { 4 };
         for i in 0..wanted {
+            let rng = self.rng.stream(Stream::Mapgen);
             // Partial Fisher-Yates: rooms[..=i] are the picks so far.
             let left = u32::try_from(rooms.len() - i).unwrap_or(u32::MAX);
             let j = i + rng.below(left) as usize;
             rooms.swap(i, j);
-            let Some(ai) = Ai::loop_around(rooms[i], rng) else {
-                continue;
+            let room = rooms[i];
+            let (kind, ai, pos) = match rng.below(kinds) {
+                0 | 1 => {
+                    let Some(ai) = Ai::loop_around(room, rng) else {
+                        continue;
+                    };
+                    let Some(pos) = ai.loop_current() else {
+                        continue;
+                    };
+                    (Kind::InfiniteLoop, ai, pos)
+                }
+                2 | 3 => {
+                    let charge = u8::try_from(rng.below(u32::from(BLINK_CHARGE))).unwrap_or(0);
+                    let ai = Ai::Blink {
+                        charge,
+                        target: None,
+                    };
+                    (Kind::NullPointer, ai, room.center())
+                }
+                _ => (Kind::MemoryLeak, Ai::Leak { next: None }, room.center()),
             };
-            let Some(pos) = ai.current() else { continue };
-            self.entities
-                .insert(Entity::new(Kind::InfiniteLoop, pos, ai));
+            let id = self.entities.insert(Entity::new(kind, pos, ai));
+            self.plan_leak(id);
         }
     }
 
@@ -265,6 +300,54 @@ impl Game {
     pub fn player_hp(&self) -> (i32, i32) {
         let p = &self.entities[self.player];
         (p.hp, p.kind.stats().max_hp)
+    }
+
+    /// What the bug `id` will do on its next action, if it has a plan.
+    pub fn intent(&self, id: EntityId) -> Option<Intent> {
+        let e = self.entities.get(id)?;
+        let player = self.player_pos();
+        let hits_player = e.pos.chebyshev(player) == 1;
+        let attack = |target| Intent {
+            target,
+            kind: IntentKind::Attack,
+        };
+        match &e.ai {
+            Ai::Player | Ai::Block { .. } => None,
+            Ai::Loop { .. } => {
+                let target = e.ai.loop_next()?;
+                Some(if self.entity_at(target).is_some() {
+                    attack(target)
+                } else {
+                    Intent {
+                        target,
+                        kind: IntentKind::Step,
+                    }
+                })
+            }
+            Ai::Blink { charge, target } => Some(match target {
+                Some(t) => Intent {
+                    target: *t,
+                    kind: IntentKind::Blink,
+                },
+                None if hits_player => attack(player),
+                None => Intent {
+                    target: e.pos,
+                    kind: IntentKind::Charge {
+                        actions_left: BLINK_CHARGE.saturating_sub(*charge),
+                    },
+                },
+            }),
+            Ai::Leak { next } => {
+                if hits_player {
+                    Some(attack(player))
+                } else {
+                    next.map(|target| Intent {
+                        target,
+                        kind: IntentKind::Grow,
+                    })
+                }
+            }
+        }
     }
 
     /// The entity with `id`, if it still exists.
@@ -382,27 +465,142 @@ impl Game {
     }
 
     fn bug_acts(&mut self, id: EntityId, events: &mut Vec<Event>) {
-        let Some(next) = self.entities[id].intent() else {
+        let Some(intent) = self.intent(id) else {
             return;
         };
-        if let Some(target) = self.entity_at(next) {
-            self.attack(id, target, events);
+        let target = intent.target;
+        match intent.kind {
+            IntentKind::Attack => {
+                if let Some(victim) = self.entity_at(target) {
+                    self.attack(id, victim, events);
+                }
+            }
+            IntentKind::Step => {
+                if self.entity_at(target).is_some() || !self.map.tile(target).is_walkable() {
+                    return;
+                }
+                let e = &mut self.entities[id];
+                let from = e.pos;
+                e.pos = target;
+                if let Ai::Loop { cycle, at } = &mut e.ai {
+                    *at = (*at + 1) % cycle.len();
+                }
+                events.push(Event::Moved {
+                    entity: id,
+                    from,
+                    to: target,
+                });
+            }
+            IntentKind::Blink => {
+                let free = self.entity_at(target).is_none();
+                let e = &mut self.entities[id];
+                e.ai = Ai::Blink {
+                    charge: 0,
+                    target: None,
+                };
+                if free {
+                    let from = e.pos;
+                    e.pos = target;
+                    events.push(Event::Blinked {
+                        entity: id,
+                        from,
+                        to: target,
+                    });
+                }
+            }
+            IntentKind::Charge { actions_left } => {
+                let target = if actions_left <= 1 {
+                    self.pick_blink(id)
+                } else {
+                    None
+                };
+                if let Ai::Blink { charge, target: t } = &mut self.entities[id].ai {
+                    *charge = charge.saturating_add(1);
+                    *t = target;
+                }
+            }
+            IntentKind::Grow => {
+                if self.entity_at(target).is_none() && self.map.tile(target).is_walkable() {
+                    self.entities.insert(Entity::new(
+                        Kind::LeakedBlock,
+                        target,
+                        Ai::Block { owner: id },
+                    ));
+                    events.push(Event::Leaked {
+                        entity: id,
+                        at: target,
+                    });
+                }
+                self.plan_leak(id);
+            }
+        }
+    }
+
+    /// Where the NullPointer `id` blinks: next to the player if it sees them,
+    /// else a free tile it sees within [`BLINK_RADIUS`]. `None` if no tile is
+    /// free.
+    fn pick_blink(&mut self, id: EntityId) -> Option<Pos> {
+        let from = self.entities[id].pos;
+        let player = self.player_pos();
+        // Sight is symmetric, so the player seeing it means it sees the player.
+        let candidates: Vec<Pos> = if self.visible.is_visible(from) {
+            crate::geom::Dir::ALL
+                .iter()
+                .map(|d| player.step(*d))
+                .filter(|p| self.is_free(*p))
+                .collect()
+        } else {
+            fov::compute(&self.map, from, BLINK_RADIUS)
+                .iter()
+                .filter(|p| *p != from && self.is_free(*p))
+                .collect()
+        };
+        let n = u32::try_from(candidates.len()).ok().filter(|n| *n > 0)?;
+        let i = self.rng.stream(Stream::Ai).below(n) as usize;
+        candidates.get(i).copied()
+    }
+
+    /// Chooses the tile the Memory Leak `id` fills next: a free tile beside
+    /// it or one of its blocks, closest to the player. Does nothing for other
+    /// kinds.
+    fn plan_leak(&mut self, id: EntityId) {
+        if !matches!(self.entities[id].ai, Ai::Leak { .. }) {
             return;
         }
-        if !self.map.tile(next).is_walkable() {
-            return;
+        let body: Vec<Pos> = self
+            .entities
+            .iter()
+            .filter(|(bid, e)| *bid == id || matches!(e.ai, Ai::Block { owner } if owner == id))
+            .map(|(_, e)| e.pos)
+            .collect();
+        let next = if body.len() > MAX_LEAK_BLOCKS {
+            None
+        } else {
+            let player = self.player_pos();
+            let mut best: Vec<Pos> = Vec::new();
+            for cell in &body {
+                for d in [Dir::N, Dir::E, Dir::S, Dir::W] {
+                    let p = cell.step(d);
+                    if !self.is_free(p) || best.contains(&p) {
+                        continue;
+                    }
+                    match best.first().map(|b| b.chebyshev(player)) {
+                        Some(b) if p.chebyshev(player) > b => {}
+                        Some(b) if p.chebyshev(player) < b => best = vec![p],
+                        _ => best.push(p),
+                    }
+                }
+            }
+            let n = u32::try_from(best.len()).unwrap_or(0);
+            (n > 0).then(|| best[self.rng.stream(Stream::Ai).below(n) as usize])
+        };
+        if let Ai::Leak { next: n } = &mut self.entities[id].ai {
+            *n = next;
         }
-        let e = &mut self.entities[id];
-        let from = e.pos;
-        e.pos = next;
-        if let Ai::Loop { cycle, at } = &mut e.ai {
-            *at = (*at + 1) % cycle.len();
-        }
-        events.push(Event::Moved {
-            entity: id,
-            from,
-            to: next,
-        });
+    }
+
+    fn is_free(&self, pos: Pos) -> bool {
+        self.map.tile(pos).is_walkable() && self.entity_at(pos).is_none()
     }
 
     /// `attacker` hits `target` for a roll of its damage range.
@@ -434,8 +632,15 @@ impl Game {
         });
         if target == self.player {
             self.killer = Some(attacker_kind);
-        } else {
-            self.entities.remove(target);
+            return;
+        }
+        self.entities.remove(target);
+        if target_kind == Kind::MemoryLeak {
+            let before = self.entities.len();
+            self.entities
+                .retain(|_, e| !matches!(e.ai, Ai::Block { owner } if owner == target));
+            let blocks = u32::try_from(before - self.entities.len()).unwrap_or(u32::MAX);
+            events.push(Event::Freed { blocks });
         }
     }
 
@@ -589,7 +794,13 @@ mod tests {
     #[test]
     fn a_loop_walks_its_cycle_one_tile_per_turn() {
         let (mut game, bug) = with_loop(ARENA, &[(4, 1), (5, 1), (5, 2), (4, 2)]);
-        assert_eq!(game.entity(bug).unwrap().intent(), Some(Pos::new(5, 1)));
+        assert_eq!(
+            game.intent(bug),
+            Some(Intent {
+                target: Pos::new(5, 1),
+                kind: IntentKind::Step
+            })
+        );
         let events = game.apply(Action::Wait);
         assert_eq!(
             events,
@@ -697,7 +908,7 @@ mod tests {
     }
 
     #[test]
-    fn generated_levels_have_loops_outside_the_start_room() {
+    fn generated_levels_have_bugs_outside_the_start_room() {
         for seed in 0..100 {
             let game = Game::new_run(seed);
             let bugs: Vec<_> = game
@@ -705,10 +916,12 @@ mod tests {
                 .filter(|(id, _)| *id != game.player())
                 .collect();
             assert!(!bugs.is_empty(), "seed {seed}");
-            for (_, bug) in bugs {
+            for (id, bug) in bugs {
                 assert!(game.map().tile(bug.pos).is_walkable(), "seed {seed}");
                 assert_ne!(bug.pos, game.player_pos(), "seed {seed}");
-                assert!(game.map().tile(bug.intent().unwrap()).is_walkable());
+                if let Some(intent) = game.intent(id) {
+                    assert!(game.map().tile(intent.target).is_walkable(), "seed {seed}");
+                }
             }
         }
     }
@@ -730,6 +943,114 @@ mod tests {
         for seed in 0..20 {
             assert_eq!(play(seed), play(seed));
         }
+    }
+
+    const HALL: &str = "\
+##########
+#@.......#
+#........#
+#........#
+##########";
+
+    fn add(game: &mut Game, kind: Kind, pos: Pos, ai: Ai) -> EntityId {
+        game.entities.insert(Entity::new(kind, pos, ai))
+    }
+
+    #[test]
+    fn a_null_pointer_charges_announces_then_blinks_next_to_a_player_it_sees() {
+        let (map, start) = Map::parse(HALL).unwrap();
+        let mut game = Game::new(9, map, start);
+        let np = add(
+            &mut game,
+            Kind::NullPointer,
+            Pos::new(7, 3),
+            Ai::Blink {
+                charge: 0,
+                target: None,
+            },
+        );
+        let charging = |g: &Game| match g.intent(np).map(|i| i.kind) {
+            Some(IntentKind::Charge { actions_left }) => actions_left,
+            other => panic!("{other:?}"),
+        };
+        assert_eq!(charging(&game), 3);
+        game.apply(Action::Wait);
+        assert_eq!(charging(&game), 2);
+        game.apply(Action::Wait);
+        game.apply(Action::Wait);
+        let intent = game.intent(np).unwrap();
+        assert_eq!(intent.kind, IntentKind::Blink, "announced a turn ahead");
+        assert_eq!(intent.target.chebyshev(game.player_pos()), 1);
+        assert_eq!(game.entity(np).unwrap().pos, Pos::new(7, 3), "not yet");
+        let events = game.apply(Action::Wait);
+        assert!(
+            events
+                .iter()
+                .any(|e| matches!(e, Event::Blinked { to, .. } if *to == intent.target))
+        );
+        assert_eq!(
+            game.intent(np).map(|i| i.kind),
+            Some(IntentKind::Attack),
+            "next to the player, it hits"
+        );
+    }
+
+    #[test]
+    fn a_memory_leak_grows_towards_the_player_and_its_blocks_go_when_it_dies() {
+        let (map, start) = Map::parse(HALL).unwrap();
+        let mut game = Game::new(9, map, start);
+        let leak = add(
+            &mut game,
+            Kind::MemoryLeak,
+            Pos::new(7, 2),
+            Ai::Leak { next: None },
+        );
+        game.plan_leak(leak);
+        let first = game.intent(leak).unwrap();
+        assert_eq!(first.kind, IntentKind::Grow);
+        assert_eq!(first.target, Pos::new(6, 2), "the tile nearest the player");
+        // Speed 50: one growth every two turns.
+        for _ in 0..4 {
+            game.apply(Action::Wait);
+        }
+        let blocks = game
+            .entities()
+            .filter(|(_, e)| e.kind == Kind::LeakedBlock)
+            .count();
+        assert_eq!(blocks, 2);
+        let id = game.player;
+        game.entities[id].pos = Pos::new(8, 2);
+        game.entities[leak].hp = 1;
+        let events = game.apply(Action::Move(Dir::W));
+        assert!(events.contains(&Event::Freed { blocks: 2 }));
+        assert_eq!(game.entities().count(), 1, "only the player is left");
+    }
+
+    #[test]
+    fn leaked_blocks_stop_the_player_until_broken() {
+        let (map, start) = Map::parse("#####\n#@..#\n#####").unwrap();
+        let mut game = Game::new(9, map, start);
+        let leak = add(
+            &mut game,
+            Kind::MemoryLeak,
+            Pos::new(3, 1),
+            Ai::Leak { next: None },
+        );
+        add(
+            &mut game,
+            Kind::LeakedBlock,
+            Pos::new(2, 1),
+            Ai::Block { owner: leak },
+        );
+        let events = game.apply(Action::Move(Dir::E));
+        assert!(matches!(
+            events[0],
+            Event::Attacked {
+                target_kind: Kind::LeakedBlock,
+                ..
+            }
+        ));
+        assert_eq!(game.player_pos(), Pos::new(1, 1));
     }
 
     #[test]
