@@ -324,29 +324,32 @@ mod tests {
 
     #[test]
     fn a_won_run_shows_exit_code_zero() {
-        let mut play = Play::new(2);
-        for _ in 0..5_000 {
-            if play.game().is_over() {
-                break;
+        // A player who walks straight to each staircase wins some seeds.
+        let walk = |seed: u64| {
+            let mut play = Play::new(seed);
+            for _ in 0..5_000 {
+                if play.game().is_over() {
+                    break;
+                }
+                let game = play.game();
+                let map = game.map();
+                let stairs = (0..map.height())
+                    .flat_map(|y| (0..map.width()).map(move |x| Pos::new(x, y)))
+                    .find(|p| map.tile(*p) == root_cause_core::Tile::StairsDown)
+                    .unwrap();
+                let action = if game.player_pos() == stairs {
+                    Action::Descend
+                } else {
+                    step_towards(game, game.player_pos(), stairs).map_or(Action::Wait, Action::Move)
+                };
+                play.handle(Command::Act(action), || unreachable!());
             }
-            let game = play.game();
-            let map = game.map();
-            let stairs = (0..map.height())
-                .flat_map(|y| (0..map.width()).map(move |x| Pos::new(x, y)))
-                .find(|p| map.tile(*p) == root_cause_core::Tile::StairsDown)
-                .unwrap();
-            let action = if game.player_pos() == stairs {
-                Action::Descend
-            } else {
-                step_towards(game, game.player_pos(), stairs).map_or(Action::Wait, Action::Move)
-            };
-            play.handle(Command::Act(action), || unreachable!());
-        }
-        assert_eq!(
-            play.game().outcome(),
-            Some(root_cause_core::Outcome::Won),
-            "seed 2 is a win for a player who knows the way"
-        );
+            play
+        };
+        let play = (0..20)
+            .map(walk)
+            .find(|p| p.game().outcome() == Some(root_cause_core::Outcome::Won))
+            .expect("some seed is a win for a player who knows the way");
         let text: String = {
             let terminal = screen(&play, 80, 24);
             let buf = terminal.backend().buffer();

@@ -99,6 +99,14 @@ impl MessageLog {
                         self.push(format!("The {} is terminated.", kind.name()), false);
                     }
                 }
+                Event::Sped { entity, kind } => {
+                    if game.entity(entity).is_some_and(|e| seen(e.pos)) {
+                        self.push(
+                            format!("The other {} lost the race: it speeds up.", kind.name()),
+                            true,
+                        );
+                    }
+                }
                 Event::Woke { entity, kind } => {
                     if game.entity(entity).is_some_and(|e| seen(e.pos)) {
                         self.push(format!("The {} wakes up.", kind.name()), false);

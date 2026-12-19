@@ -41,6 +41,11 @@ pub enum Kind {
     /// Each action it is there or not, at random; while it isn't, nothing
     /// can hit it and it can't hit anything.
     FlakyTest,
+    /// Comes as twins that chase together; when one dies, the other runs
+    /// twice as fast from then on.
+    RaceCondition,
+    /// Comes in pairs; while the two stand next to each other both are stuck.
+    Deadlock,
 }
 
 /// The numbers behind a kind.
@@ -93,8 +98,8 @@ impl Kind {
             },
             Kind::Heisenbug => Stats {
                 max_hp: 5,
-                attack_min: 2,
-                attack_max: 4,
+                attack_min: 1,
+                attack_max: 3,
                 speed: 100,
             },
             Kind::OffByOne => Stats {
@@ -105,6 +110,18 @@ impl Kind {
             },
             Kind::FlakyTest => Stats {
                 max_hp: 5,
+                attack_min: 2,
+                attack_max: 3,
+                speed: 100,
+            },
+            Kind::RaceCondition => Stats {
+                max_hp: 4,
+                attack_min: 1,
+                attack_max: 2,
+                speed: 100,
+            },
+            Kind::Deadlock => Stats {
+                max_hp: 6,
                 attack_min: 2,
                 attack_max: 3,
                 speed: 100,
@@ -123,6 +140,8 @@ impl Kind {
             Kind::Heisenbug => "Heisenbug",
             Kind::OffByOne => "Off-by-one",
             Kind::FlakyTest => "Flaky Test",
+            Kind::RaceCondition => "Race Condition",
+            Kind::Deadlock => "Deadlock",
         }
     }
 }
@@ -166,6 +185,13 @@ pub enum Ai {
         /// Whether it exists right now.
         here: bool,
     },
+    /// Chases the player; one of a pair. What the pair does differs by
+    /// kind: Race Conditions speed up when the other dies, Deadlocks stick
+    /// while next to each other.
+    Pair {
+        /// The other one.
+        partner: EntityId,
+    },
 }
 
 /// What a bug will do on its next action, so front ends can show it before it
@@ -200,6 +226,8 @@ pub enum IntentKind {
     Frozen,
     /// A Flaky Test that isn't there; `target` is its own tile.
     Absent,
+    /// A Deadlock stuck next to its partner; `target` is its own tile.
+    Deadlocked,
 }
 
 impl Ai {

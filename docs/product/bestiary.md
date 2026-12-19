@@ -10,10 +10,10 @@ it.
 | NullPointer | Blinks to a random tile in sight every few turns | telegraph, FOV | built (p1-core-loop) |
 | Memory Leak | Grows by one tile each turn; slow but blocks corridors | map, movement | built (p1-core-loop) |
 | Heisenbug | Only moves while outside the player's field of view | FOV | built (p2-bestiary-10) |
-| Race Condition | Two copies act on the same tick; killing one empowers the other | scheduler | idea |
+| Race Condition | Two copies act on the same tick; killing one empowers the other | scheduler | built (p2-bestiary-10) |
 | Fork Bomb | Duplicates itself if not handled within a few turns | spawning | idea |
 | Off-by-one | Always strikes one tile off its telegraphed target | telegraph | built (p2-bestiary-10) |
-| Deadlock | Comes in pairs; adjacent pair freezes both | AI, positioning | idea |
+| Deadlock | Comes in pairs; adjacent pair freezes both | AI, positioning | built (p2-bestiary-10) |
 | Flaky Test | Each turn has a 50% chance to exist | RNG, targeting | built (p2-bestiary-10) |
 | Zombie Process | Rises after death until reaped with a dedicated action | actions | idea |
 | Legacy Code | Cannot be killed; avoid it or refactor it with a rare item | items | idea |
@@ -31,7 +31,8 @@ it.
 
 ## As built in phase 2
 
-All of these appear from depth 3. Any bug may start a depth asleep (`z`).
+The first three appear from depth 3, the pairs from depth 4. Any bug may
+start a depth asleep (`z`).
 
 - Heisenbug `H`: walks the shortest way towards the player while the player
   can't see it, and freezes the moment it comes into view ("frozen while you
@@ -43,6 +44,12 @@ All of these appear from depth 3. Any bug may start a depth asleep (`z`).
 - Flaky Test `F`: after each of its actions it is there or not, at random.
   While it isn't, it is drawn faint, can't hit or be hit, and doesn't block;
   it can't come back onto a tile someone is standing on.
+- Race Condition `R`: twins that start side by side and chase together. Kill
+  one and the other runs twice as fast for the rest of the depth, so kill
+  them together (a thrown package hits both) or the weaker one last.
+- Deadlock `D`: a pair that starts in opposite corners of a room and chases
+  hard. While the two stand next to each other neither can act, until one
+  dies. Lead them into a corridor and they lock up behind each other.
 
 Telegraph glyphs (pillar 4: a glyph, never color alone): `+` step, `!` hit,
 `*` blink, `~` leak. A bug about to hit the player turns the `@` inside out

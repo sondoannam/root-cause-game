@@ -3,6 +3,12 @@
 One entry per session, newest first, five lines at most: what changed, what was
 verified and how, what is next.
 
+## 2026-12-19: phase 2, Race Condition and Deadlock
+
+- Pairs from depth 4: Race Condition twins (the survivor speeds up for good),
+  Deadlocks (stuck while next to each other). Softer Heisenbug hits.
+- Verified: a test per mechanic; bot 79/100 with deaths spread over seven kinds.
+
 ## 2026-12-19: phase 2, Heisenbug, Off-by-one, Flaky Test
 
 - Three bugs from depth 3; sight now refreshes before bugs act, so a
