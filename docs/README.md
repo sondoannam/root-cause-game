@@ -40,3 +40,5 @@ decisions and the plan.
 - `scripts/check.sh`: the one command that must pass before a pull request.
 - `scripts/harness-check.py`: validates the harness itself; `check.sh` runs it.
 - `scripts/next-features.py`: the next open features by priority.
+- `scripts/check-core-deps.sh`: fails if `core` gains a UI, network or I/O
+  dependency; `check.sh` and CI run it.

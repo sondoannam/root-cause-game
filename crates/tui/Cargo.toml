@@ -1,0 +1,19 @@
+[package]
+name = "root-cause-tui"
+description = "Local terminal front end for Root Cause (Ratatui + crossterm)."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "root-cause"
+path = "src/main.rs"
+
+[dependencies]
+root-cause-core.workspace = true
+
+[lints]
+workspace = true

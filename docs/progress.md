@@ -3,6 +3,16 @@
 One entry per session, newest first, five lines at most: what changed, what was
 verified and how, what is next.
 
+## 2026-12-19: workspace
+
+- Added the Cargo workspace: `core`, `tui` (binary `root-cause`), `ssh`, `web`,
+  `sim`; MSRV 1.89 (russh 0.66 needs it), `unsafe_code` forbidden.
+- Verified `p0-workspace` by hand: `cargo build --workspace` ok; `cargo tree -p
+  root-cause-core` has no forbidden crate. New `scripts/check-core-deps.sh`
+  (in check.sh and CI) fails if one appears; proven by adding crossterm to core.
+- `p0-ci-rust`: all three OS green on PR #2; throwaway PR #3 with a
+  `needless_return` failed clippy on all three. Next: `p0-rng`, the guard.
+
 ## 2026-12-19: harness
 
 - Added the agent harness: AGENTS.md, CLAUDE.md, docs map, decisions 0001 to

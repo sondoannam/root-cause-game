@@ -50,8 +50,8 @@ Out of scope:
 
 ## Progress
 
-- [x] Harness drafted (pull request open for the owner's review).
-- [ ] Workspace and CI.
+- [x] Harness (PR #1, merged).
+- [x] Workspace and CI (PR #2; clippy-failure proof on throwaway PR #3).
 - [ ] RNG and determinism guard.
 - [ ] Local walk.
 - [ ] SSH walk.

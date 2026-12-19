@@ -1,0 +1,19 @@
+//! Root Cause game rules.
+//!
+//! The core is pure logic: no I/O, no clock, no UI types, and every random
+//! draw comes from an explicitly seeded stream (decision 0004). Front ends in
+//! the other crates send actions in and read events out.
+
+/// Version of the rules, bumped whenever the same seed and commands would
+/// produce a different game. Replays record it.
+pub const RULES_VERSION: u32 = 0;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rules_version_starts_at_zero() {
+        assert_eq!(RULES_VERSION, 0);
+    }
+}
