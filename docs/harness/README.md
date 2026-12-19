@@ -33,8 +33,10 @@ The harness improves only from evidence, one change at a time.
 1. **Capture (every session, cheap).** When something costs an agent time,
    it appends one entry to `friction-log.md` with the `log-friction` skill:
    what happened, the evidence, and a guess at the gap.
-2. **Select (owner-triggered).** `improve-harness` picks a pattern: the same
-   gap twice, or once if it caused wrong work to be claimed done.
+2. **Select (agent-triggered).** `scripts/session-start.sh` says
+   `improve-harness is due` when an open entry repeated ("Seen again") or let
+   unfinished work be claimed done. The agent then runs `improve-harness`
+   before its feature work, in a separate pull request. Nobody has to ask.
 3. **Intervene (one change).** It writes a record from
    `docs/templates/harness-improvement.md` in `improvements/active/` and makes
    the smallest change at the earliest owner. Preference order:
@@ -42,16 +44,19 @@ The harness improves only from evidence, one change at a time.
    2. a clearer route to knowledge that already exists;
    3. a fact in the document that owns it;
    4. last, a new line in `AGENTS.md`.
-4. **Verify (fresh rerun).** A new session on an equivalent task shows whether
-   the change was used and helped. Until then the record says
-   "Pending fresh rerun" and nobody claims improvement.
+4. **Verify (fresh rerun).** The next session, which did not make the change,
+   sees the pending experiment at start, does the rerun task alongside its own
+   work, and records whether the change was used and helped. Until then the
+   record says "Pending fresh rerun" and nobody claims improvement.
 5. **Keep, revise, or remove**, with the evidence recorded.
-6. **Prune (periodically, and after every model upgrade).** `audit-harness`
-   treats each part as an assumption about what the model cannot do alone,
-   classifies each by the evidence it still earns its place, and proposes
-   removal experiments, one part at a time. It removes nothing itself; a
-   proposal stays untested until the owner approves it and a fresh session
-   runs without that part.
+6. **Prune (every 30 days, and when the model changes).** session-start says
+   `audit-harness is due` 30 days after the last audit. The audit treats each
+   part as an assumption about what the model cannot do alone, classifies
+   each by the evidence it still earns its place, writes
+   `docs/harness/audits/<date>-audit.md`, and runs at most one removal as an
+   `improve-harness` experiment, so a later session confirms the removal did
+   not hurt. Checks that encode accepted decisions are never removed by an
+   agent.
 
 Friction entries carry a `Handled by:` state: empty while open, then
 `<record id> (pending rerun)` during an experiment, then `<record id> (kept)`,

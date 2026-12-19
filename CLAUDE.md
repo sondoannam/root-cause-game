@@ -11,8 +11,9 @@ instruction file. Keep the bare `@` line below outside backticks.
   files. Read them; they encode accepted decisions.
 - Skills in `.claude/skills/`:
   - `log-friction`: use whenever something cost you time (see AGENTS.md).
-  - `improve-harness`, `audit-harness`, `encode-invariant`: run only when the
-    user explicitly asks for them.
+  - `improve-harness`, `audit-harness`: run them yourself when
+    `scripts/session-start.sh` says they are due.
+  - `encode-invariant`: when an accepted rule needs a mechanical check.
 - Subagents in `.claude/agents/`:
   - `verifier`: before you set `passes: true` on a feature, ask it to check
     your claim against the verify steps. It is meant to be skeptical.

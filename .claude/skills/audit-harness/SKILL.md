@@ -1,7 +1,6 @@
 ---
 name: audit-harness
-description: Review the whole agent harness for parts that no longer pull their weight, and propose removals. Only when the user explicitly asks, typically after a model upgrade or every few weeks.
-disable-model-invocation: true
+description: Review the whole agent harness for parts that no longer pull their weight, and start removal experiments. Use it yourself, without being asked, when scripts/session-start.sh reports "audit-harness is due" (30 days since the last audit), or when the owner says the model changed.
 ---
 
 # Audit the harness
@@ -19,11 +18,11 @@ looks for weight to remove; it does not add rules.
 3. Classify: load-bearing (evidence it prevents real failures), unproven (no
    evidence either way), or dead (never used, duplicated, or contradicted by
    current behavior).
-4. Propose removing dead parts. For unproven parts, propose a removal
-   experiment: one part at a time, with the representative task a fresh
-   session should run with the part removed.
-5. Never remove a check that encodes an accepted decision; propose it to the
-   owner instead.
-
-Write the findings to `docs/harness/improvements/active/<date>-audit.md` and
-make no other change unless the user approves the removals.
+4. Write the findings to `docs/harness/audits/<date>-audit.md`.
+5. Pick at most one dead or unproven part and run its removal as an
+   `improve-harness` experiment: the intervention is the removal, and a later
+   fresh session decides Keep (removal stays) or Remove (restore the part).
+   One removal at a time, so the effect is attributable.
+6. Never remove a check that encodes an accepted decision in
+   `docs/decisions/`, or the harness self-check itself. List those in the
+   audit for the owner instead.

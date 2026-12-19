@@ -4,7 +4,9 @@ Date: YYYY-MM-DD
 
 ## Status
 
-Active | Awaiting fresh rerun | Completed
+Active
+
+<!-- Then Awaiting fresh rerun, then Completed. -->
 
 ## Friction Evidence
 

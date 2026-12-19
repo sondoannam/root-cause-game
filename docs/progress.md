@@ -10,4 +10,6 @@ verified and how, what is next.
 - Verified: `scripts/check.sh` passes; the harness CI job was green on PR #1.
   Review fixes: typed feature checks, one decision state per record, stable
   friction states, `session-start.sh --strict` fails CI on unusable guidance.
-- Next: owner reviews and merges PR #1; then `p0-workspace`.
+- Owner decision: agents, not the owner, run improve-harness and audit-harness;
+  `scripts/harness-status.py` (called by session-start) says when either is due.
+- Next: `p0-workspace`.

@@ -27,11 +27,14 @@ also get better over time instead of growing into a pile of rules.
    for long-running application development": a skeptical `verifier`
    subagent checks done-claims, a `design-reviewer` subagent checks changes
    against the pillars.
-4. **Self-improvement loop with evidence:** agents log friction cheaply; the
-   owner triggers `improve-harness`, which changes one thing per experiment,
-   prefers mechanical checks over prose, and keeps the change only after a
-   fresh rerun. `audit-harness` removes parts that are no longer load-bearing,
-   especially after a model upgrade.
+4. **Self-improvement loop with evidence, run by the agents:** agents log
+   friction cheaply; when session-start reports a repeated or serious
+   friction, the agent runs `improve-harness`, which changes one thing per
+   experiment in its own pull request, prefers mechanical checks over prose,
+   and keeps the change only after a later fresh session confirms it.
+   `audit-harness` runs every 30 days and removes parts that are no longer
+   load-bearing, one at a time. The owner decided on 2026-12-19 that agents,
+   not the owner, trigger these.
 5. **The harness checks itself** (`scripts/harness-check.py`), so it cannot
    silently rot: entrypoint size budget, skill and agent metadata, working
    links, feature list schema.

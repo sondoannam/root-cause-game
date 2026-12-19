@@ -45,11 +45,11 @@ if command -v python3 >/dev/null 2>&1 && [ -f docs/plans/features.json ]; then
   fi
 fi
 
-if [ -f docs/harness/friction-log.md ]; then
-  open_friction=$(grep -cE '^- Handled by: *(.*\(removed\))? *$' docs/harness/friction-log.md || true)
-  pending_friction=$(grep -cE '^- Handled by: .*\(pending rerun\)' docs/harness/friction-log.md || true)
+if command -v python3 >/dev/null 2>&1; then
   echo
-  echo "Friction entries: ${open_friction:-0} open, ${pending_friction:-0} pending a fresh rerun"
+  if ! python3 scripts/harness-status.py; then
+    status=1
+  fi
 fi
 
 echo

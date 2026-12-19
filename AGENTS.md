@@ -40,5 +40,7 @@ The owner (Sơn) sets direction and approves; agents do most of the building.
 
 If you lose time to missing context, a missing command, an unclear rule, or a
 check that proved the wrong thing, add one entry to `docs/harness/friction-log.md`
-(the `log-friction` skill does this). Do not fix the harness itself unless the
-user asks; the improvement loop is described in `docs/harness/README.md`.
+(the `log-friction` skill does this). Do not patch the harness on the spot.
+When session-start says `improve-harness` or `audit-harness` is due, run it
+before feature work, in its own pull request; the loop is described in
+`docs/harness/README.md`.

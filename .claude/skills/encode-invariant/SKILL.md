@@ -1,7 +1,6 @@
 ---
 name: encode-invariant
-description: Turn an accepted rule (a decision record, the vision, or the owner's explicit instruction) into a mechanical check with positive and negative proof. Only when the user explicitly asks, or when improve-harness calls for it.
-disable-model-invocation: true
+description: Turn an accepted rule (a decision record, the vision, or the owner's explicit instruction) into a mechanical check with positive and negative proof. Use it when improve-harness chooses a mechanical check, when a decision record's follow-up asks for one, or when the owner asks.
 ---
 
 # Encode an invariant

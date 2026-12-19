@@ -12,7 +12,9 @@ environment.
 - Task: what you were doing (feature id if any)
 - What happened: the concrete problem
 - Evidence: command, output excerpt, file, or commit
-- Cost: time lost, retries, or wrong work produced
+- Cost: time lost, retries, or wrong work produced; write "claimed done" if
+  unfinished work was reported as done (that alone makes improve-harness due)
 - Gap: one of the kinds above, and your guess at the earliest owner
-- Handled by: (filled in later with an improvement record, or "won't fix")
+- Handled by: (left empty; improve-harness fills in a record id and state)
+- Seen again: YYYY-MM-DD, task (one line per recurrence while still open)
 -->
