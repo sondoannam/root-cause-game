@@ -1,0 +1,10 @@
+/target
+**/*.rs.bk
+*.pdb
+.DS_Store
+.idea/
+.vscode/
+# local Claude Code settings stay on each machine
+.claude/settings.local.json
+# telemetry and replays written during local play
+/runs/
