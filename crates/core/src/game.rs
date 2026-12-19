@@ -7,6 +7,7 @@ use slotmap::{SlotMap, new_key_type};
 
 pub use crate::actor::{ACTION_COST, Ai, Intent, IntentKind, Kind, Stats};
 use crate::actor::{BLINK_CHARGE, BLINK_RADIUS, MAX_LEAK_BLOCKS};
+use crate::dijkstra::DijkstraMap;
 use crate::fov::{self, Visibility};
 use crate::geom::{Dir, Pos};
 use crate::map::{Map, MapParseError, Tile};
@@ -677,7 +678,7 @@ impl Game {
         let next = if body.len() > MAX_LEAK_BLOCKS {
             None
         } else {
-            let player = self.player_pos();
+            let field = self.player_field();
             let mut best: Vec<Pos> = Vec::new();
             for cell in &body {
                 for d in [Dir::N, Dir::E, Dir::S, Dir::W] {
@@ -685,9 +686,12 @@ impl Game {
                     if !self.is_free(p) || best.contains(&p) {
                         continue;
                     }
-                    match best.first().map(|b| b.chebyshev(player)) {
-                        Some(b) if p.chebyshev(player) > b => {}
-                        Some(b) if p.chebyshev(player) < b => best = vec![p],
+                    // Closest on foot, so it grows along corridors rather
+                    // than at a wall that happens to face the player.
+                    let d = field.get(p);
+                    match best.first().map(|b| field.get(*b)) {
+                        Some(b) if d > b => {}
+                        Some(b) if d < b => best = vec![p],
                         _ => best.push(p),
                     }
                 }
@@ -698,6 +702,14 @@ impl Game {
         if let Ai::Leak { next: n } = &mut self.entities[id].ai {
             *n = next;
         }
+    }
+
+    /// Walking distance to the player from every cell, ignoring who stands
+    /// where.
+    fn player_field(&self) -> DijkstraMap {
+        DijkstraMap::compute(&self.map, &[(self.player_pos(), 0)], |p| {
+            self.map.tile(p).is_walkable()
+        })
     }
 
     fn is_free(&self, pos: Pos) -> bool {

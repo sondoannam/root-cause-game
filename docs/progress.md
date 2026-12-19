@@ -3,6 +3,15 @@
 One entry per session, newest first, five lines at most: what changed, what was
 verified and how, what is next.
 
+## 2026-12-19: phase 2, Dijkstra maps
+
+- `core::dijkstra`: integer distance fields (diagonal = 1) from weighted
+  goals, `downhill` with deterministic ties, and Brogue's flee rule as -6/5.
+  Memory Leaks now grow along the walking route to the player. Tried
+  NullPointers hunting by that field: bot wins fell from 98 to 57, so that
+  waits for the balance pass after the playtest.
+- Verified: unit tests (walls, desire, flee into open space), bot 100 seeds.
+
 ## 2026-12-19: phase 1, full run
 
 - Five depths; the last stairs win ("process exited with code 0"). Death
