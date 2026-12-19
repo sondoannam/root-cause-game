@@ -3,6 +3,15 @@
 One entry per session, newest first, five lines at most: what changed, what was
 verified and how, what is next.
 
+## 2026-12-19: phase 2, throwing
+
+- `t` opens the inventory, then a cursor (starts on the nearest bug in
+  sight) with the flight path drawn; Enter, `t` or `f` throws. Items fly on a
+  Bresenham line, stop at the first creature (1 damage) and land; packages
+  shatter and work on everyone within one tile, and identify if seen.
+- Haste and slow moved onto every entity. Verified: unit tests (landing,
+  bonk, blast radius, slowed bug moves half as often), key tests, tmux.
+
 ## 2026-12-19: phase 2, packages
 
 - Six packages with per-seed hash names (`pkg-0320`): hotfix, rollback, cron

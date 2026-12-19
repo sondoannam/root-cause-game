@@ -52,6 +52,7 @@ fn decode(key: KeyEvent) -> Option<Key> {
         KeyCode::Left => Key::Left,
         KeyCode::Right => Key::Right,
         KeyCode::Esc => Key::Esc,
+        KeyCode::Enter => Key::Enter,
         _ => return None,
     })
 }

@@ -13,7 +13,9 @@ pub const LOG_TURNS: u32 = 50;
 pub const LOG_SIGHT_BONUS: i32 = 4;
 /// Turns a cron job hastes, or a cryptominer slows, the player.
 pub const SPEED_TURNS: u32 = 10;
-/// Damage a malware package does; it never kills on its own.
+/// How far an item can be thrown, in steps.
+pub const THROW_RANGE: i32 = 8;
+/// Damage a malware package does; it never kills whoever installs it.
 pub const MALWARE_DAMAGE: i32 = 5;
 
 /// What an unidentified package really does. Names are shuffled per run, so
@@ -57,15 +59,16 @@ impl PackageKind {
         }
     }
 
-    /// What it does once known, in one line.
+    /// What it does once known, in one line. Installed it works on you;
+    /// thrown, on everyone within one tile of where it breaks.
     pub const fn description(self) -> &'static str {
         match self {
             PackageKind::Hotfix => "restores all HP",
-            PackageKind::Rollback => "teleports you somewhere on this depth",
-            PackageKind::CronJob => "you act twice per turn for 10 turns",
-            PackageKind::Malware => "malicious: 5 damage",
-            PackageKind::Cryptominer => "malicious: you act every other turn for 10 turns",
-            PackageKind::DependencyConfusion => "malicious: a NullPointer appears next to you",
+            PackageKind::Rollback => "teleports whoever it touches",
+            PackageKind::CronJob => "double speed for 10 turns",
+            PackageKind::Malware => "malicious: 5 damage (never kills whoever installs it)",
+            PackageKind::Cryptominer => "malicious: half speed for 10 turns",
+            PackageKind::DependencyConfusion => "malicious: summons a NullPointer",
         }
     }
 

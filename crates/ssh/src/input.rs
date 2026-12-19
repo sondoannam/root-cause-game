@@ -53,6 +53,15 @@ fn decode_complete(bytes: &[u8]) -> (Vec<Key>, usize) {
                 keys.push(Key::CtrlC);
                 i += 1;
             }
+            b'\r' | b'\n' => {
+                // Some clients send CR LF for one press of Enter.
+                keys.push(Key::Enter);
+                i += if bytes[i] == b'\r' && bytes.get(i + 1) == Some(&b'\n') {
+                    2
+                } else {
+                    1
+                };
+            }
             0x1b => match escape(&bytes[i..]) {
                 Some((key, used)) => {
                     keys.extend(key);
@@ -127,7 +136,8 @@ mod tests {
             vec![Key::Char('h'), Key::Char('j'), Key::Char('k')]
         );
         assert_eq!(decode(&[0x03]), vec![Key::CtrlC]);
-        assert_eq!(decode(b"\r\n"), vec![]);
+        assert_eq!(decode(b"\r"), vec![Key::Enter]);
+        assert_eq!(decode(b"\r\n"), vec![Key::Enter], "CR LF is one press");
     }
 
     #[test]

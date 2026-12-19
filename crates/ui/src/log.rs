@@ -110,6 +110,12 @@ impl MessageLog {
                 Event::PickedUp { item } => {
                     self.push(format!("You pick up the {}.", game.item_name(item)), false);
                 }
+                Event::Thrown { item, .. } => {
+                    self.push(format!("You throw the {}.", game.item_name(item)), false);
+                }
+                Event::Shattered { package, .. } => {
+                    self.push(format!("{} shatters.", game.package_code(package)), false);
+                }
                 Event::Dropped { item } => {
                     self.push(format!("You drop the {}.", game.item_name(item)), false);
                 }
@@ -178,6 +184,7 @@ const fn refused(reason: Refusal) -> &'static str {
         Refusal::NotAPackage => "The rubber duck only listens to packages.",
         Refusal::AlreadyKnown => "You already know what that package does.",
         Refusal::NeedsTarget => "Pick a package to explain to the duck.",
+        Refusal::OutOfRange => "You can only throw at a tile you see, up to 8 steps away.",
     }
 }
 

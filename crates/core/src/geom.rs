@@ -21,6 +21,29 @@ impl Pos {
         Self::new(self.x + dx, self.y + dy)
     }
 
+    /// The cells on a straight line from here to `to` (Bresenham), not
+    /// counting this one and ending at `to`.
+    pub fn line_to(self, to: Pos) -> Vec<Pos> {
+        let (dx, dy) = ((to.x - self.x).abs(), -(to.y - self.y).abs());
+        let (sx, sy) = ((to.x - self.x).signum(), (to.y - self.y).signum());
+        let mut err = dx + dy;
+        let (mut x, mut y) = (self.x, self.y);
+        let mut cells = Vec::new();
+        while (x, y) != (to.x, to.y) {
+            let e2 = 2 * err;
+            if e2 >= dy {
+                err += dy;
+                x += sx;
+            }
+            if e2 <= dx {
+                err += dx;
+                y += sy;
+            }
+            cells.push(Pos::new(x, y));
+        }
+        cells
+    }
+
     /// Steps between two cells when diagonal steps count as one (king moves).
     pub const fn chebyshev(self, other: Pos) -> i32 {
         let dx = (self.x - other.x).abs();
@@ -81,6 +104,28 @@ impl Dir {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn lines_step_one_cell_at_a_time_and_end_on_target() {
+        let from = Pos::new(2, 3);
+        for to in [
+            Pos::new(9, 3),
+            Pos::new(2, -4),
+            Pos::new(7, 5),
+            Pos::new(-3, 0),
+            Pos::new(3, 9),
+        ] {
+            let line = from.line_to(to);
+            assert_eq!(line.last(), Some(&to));
+            assert_eq!(line.len() as i32, from.chebyshev(to));
+            let mut prev = from;
+            for p in line {
+                assert_eq!(prev.chebyshev(p), 1);
+                prev = p;
+            }
+        }
+        assert!(from.line_to(from).is_empty());
+    }
 
     #[test]
     fn opposite_steps_cancel() {
