@@ -87,7 +87,7 @@
         "The web crate builds for wasm32-unknown-unknown",
         "A headless browser screenshot after one move is attached to the pull request"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "p0-render-budget",

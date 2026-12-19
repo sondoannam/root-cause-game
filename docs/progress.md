@@ -5,12 +5,11 @@ verified and how, what is next.
 
 ## 2026-12-19: web walk
 
-- `web` crate: Ratzilla 0.3 DOM backend drives the same `GameView` and keymap
-  (ratzilla only on wasm32, so native workspace builds stay light).
-- `scripts/build-web.sh` makes `dist/web` (392 KB). New CI job `web` builds
-  it and runs `scripts/web-smoke.cjs` in headless Chrome: press `l`, check `@`
-  moved, upload screenshots. No browser here (downloads disabled), so the
-  screenshot proof comes from CI; `p0-walk-web` flips when that job is green.
+- `web` crate: Ratzilla 0.3 DOM backend, shared `GameView`; keys read on the
+  window (Ratzilla drops its grid key handler on resize). `scripts/build-web.sh`.
+- Verified `p0-walk-web`: wasm32 build and clippy in CI; headless Chrome
+  (`scripts/web-smoke.cjs`, CI run 50468641750): `l` moved `@` (53,11) to
+  (54,11), turn 1 shown, keys still work after a resize; screenshots uploaded.
 
 ## 2026-12-19: SSH walk
 
