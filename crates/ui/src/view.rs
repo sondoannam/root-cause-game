@@ -296,6 +296,11 @@ impl<'a> GameView<'a> {
                 ),
                 Kind::Player => ("@", bold.fg(p.player)),
                 Kind::LeakedBlock => ("%", Style::new().fg(p.bug)),
+                // A Flaky Test that isn't there is a faint outline.
+                kind if !entity.is_present() => (
+                    glyph_of(kind),
+                    Style::new().fg(p.dim).add_modifier(Modifier::DIM),
+                ),
                 kind => (glyph_of(kind), bold.fg(p.bug)),
             };
             buf[cell].set_symbol(glyph).set_style(style);
@@ -595,6 +600,9 @@ const fn type_name(kind: Kind) -> &'static str {
         Kind::NullPointer => "NullPointer",
         Kind::MemoryLeak => "MemoryLeak",
         Kind::LeakedBlock => "LeakedBlock",
+        Kind::Heisenbug => "Heisenbug",
+        Kind::OffByOne => "OffByOne",
+        Kind::FlakyTest => "FlakyTest",
     }
 }
 
@@ -604,6 +612,9 @@ const fn verb(kind: Kind) -> &'static str {
         Kind::InfiniteLoop => "iterate",
         Kind::NullPointer => "dereference",
         Kind::MemoryLeak => "alloc",
+        Kind::Heisenbug => "observe",
+        Kind::OffByOne => "index",
+        Kind::FlakyTest => "assert",
         Kind::Player | Kind::LeakedBlock => "hit",
     }
 }
@@ -628,6 +639,9 @@ const fn glyph_of(kind: Kind) -> &'static str {
         Kind::NullPointer => "N",
         Kind::MemoryLeak => "M",
         Kind::LeakedBlock => "%",
+        Kind::Heisenbug => "H",
+        Kind::OffByOne => "1",
+        Kind::FlakyTest => "F",
     }
 }
 
@@ -639,7 +653,9 @@ const fn marker(kind: IntentKind) -> Option<&'static str> {
         IntentKind::Attack => Some("!"),
         IntentKind::Blink => Some("*"),
         IntentKind::Grow => Some("~"),
-        IntentKind::Charge { .. } | IntentKind::Sleep => None,
+        IntentKind::Charge { .. } | IntentKind::Sleep | IntentKind::Frozen | IntentKind::Absent => {
+            None
+        }
     }
 }
 
@@ -667,6 +683,8 @@ fn describe(intent: Option<Intent>, player: Pos, game: &Game) -> (String, bool) 
             (format!("charging, blinks in {actions_left}"), false)
         }
         IntentKind::Sleep => ("asleep (z)".into(), false),
+        IntentKind::Frozen => ("frozen while you watch".into(), false),
+        IntentKind::Absent => ("not there right now".into(), false),
     }
 }
 

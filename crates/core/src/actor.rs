@@ -32,6 +32,15 @@ pub enum Kind {
     MemoryLeak,
     /// A block a Memory Leak left behind. Does nothing but take up a tile.
     LeakedBlock,
+    /// Moves towards the player only while the player can't see it; freezes
+    /// when watched. Hits when adjacent.
+    Heisenbug,
+    /// Strikes one tile too far: it hits the tile two steps away in a
+    /// straight line, never the one next to it, and backs off to get there.
+    OffByOne,
+    /// Each action it is there or not, at random; while it isn't, nothing
+    /// can hit it and it can't hit anything.
+    FlakyTest,
 }
 
 /// The numbers behind a kind.
@@ -82,6 +91,24 @@ impl Kind {
                 attack_max: 0,
                 speed: 0,
             },
+            Kind::Heisenbug => Stats {
+                max_hp: 5,
+                attack_min: 2,
+                attack_max: 4,
+                speed: 100,
+            },
+            Kind::OffByOne => Stats {
+                max_hp: 6,
+                attack_min: 2,
+                attack_max: 4,
+                speed: 100,
+            },
+            Kind::FlakyTest => Stats {
+                max_hp: 5,
+                attack_min: 2,
+                attack_max: 3,
+                speed: 100,
+            },
         }
     }
 
@@ -93,6 +120,9 @@ impl Kind {
             Kind::NullPointer => "NullPointer",
             Kind::MemoryLeak => "Memory Leak",
             Kind::LeakedBlock => "leaked block",
+            Kind::Heisenbug => "Heisenbug",
+            Kind::OffByOne => "Off-by-one",
+            Kind::FlakyTest => "Flaky Test",
         }
     }
 }
@@ -126,6 +156,16 @@ pub enum Ai {
         /// The leak that made it.
         owner: EntityId,
     },
+    /// Walks towards the player while unseen; hits when adjacent.
+    Heisen,
+    /// Keeps two tiles from the player in a straight line and lunges.
+    Lunge,
+    /// Chases and hits while `here`; rolls whether it's there after each
+    /// action.
+    Flaky {
+        /// Whether it exists right now.
+        here: bool,
+    },
 }
 
 /// What a bug will do on its next action, so front ends can show it before it
@@ -156,6 +196,10 @@ pub enum IntentKind {
     },
     /// Asleep; `target` is its own tile. It does nothing until woken.
     Sleep,
+    /// A Heisenbug being watched; `target` is its own tile.
+    Frozen,
+    /// A Flaky Test that isn't there; `target` is its own tile.
+    Absent,
 }
 
 impl Ai {
