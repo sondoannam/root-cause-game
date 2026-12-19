@@ -8,6 +8,8 @@
 /// produce a different game. Replays record it.
 pub const RULES_VERSION: u32 = 0;
 
+pub mod rng;
+
 #[cfg(test)]
 mod tests {
     use super::*;

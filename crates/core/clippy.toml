@@ -1,0 +1,21 @@
+# Determinism guard for the core crate (decision 0004, feature
+# p0-determinism-guard). Clippy reads this file only for crates/core.
+# CI runs clippy with warnings denied, so each hit fails the build.
+
+disallowed-types = [
+  { path = "std::collections::HashMap", reason = "decision 0004: iteration order is not deterministic; use BTreeMap or IndexMap" },
+  { path = "std::collections::HashSet", reason = "decision 0004: iteration order is not deterministic; use BTreeSet or IndexSet" },
+  { path = "std::collections::hash_map::RandomState", reason = "decision 0004: seeded from OS entropy" },
+  { path = "std::time::Instant", reason = "decision 0004: no clock in the rules" },
+  { path = "std::time::SystemTime", reason = "decision 0004: no clock in the rules" },
+  { path = "f32", reason = "decision 0004: no floating point in the rules; use integers or fixed point" },
+  { path = "f64", reason = "decision 0004: no floating point in the rules; use integers or fixed point" },
+]
+
+disallowed-methods = [
+  { path = "std::env::var", reason = "decision 0004: no environment in the rules" },
+  { path = "std::env::vars", reason = "decision 0004: no environment in the rules" },
+  { path = "rand_core::SeedableRng::seed_from_u64", reason = "decision 0004: derive keys with rng::expand_seed so they cannot change with a rand_core release" },
+  { path = "rand_core::SeedableRng::from_rng", reason = "decision 0004: seeds come from the run seed, never another RNG or OS entropy" },
+  { path = "rand_core::SeedableRng::try_from_rng", reason = "decision 0004: seeds come from the run seed, never another RNG or OS entropy" },
+]

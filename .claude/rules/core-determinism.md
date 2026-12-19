@@ -18,5 +18,10 @@ platform and build. In `crates/core`:
   animation, and telemetry only read events.
 - Refer to entities by id, never by long-lived reference.
 
+The guard: `crates/core/clippy.toml` (disallowed types and methods, each
+citing this decision) and `scripts/check-core-deps.sh` (no `rand`,
+`getrandom`, UI or I/O crate; no local `allow` of the guard). Draw numbers
+only through `rng::GameRng`, which pins its own sampling.
+
 If a task seems to need an exception, stop and ask; decision 0004 is the
 authority, not convenience.
