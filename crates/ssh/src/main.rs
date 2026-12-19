@@ -1,8 +1,54 @@
-//! Placeholder binary; see docs/plans/features.json for the feature that fills it.
+//! `root-cause-ssh [--listen ADDR] [--host-key PATH] [--seed N]`
 
-fn main() {
-    println!(
-        "Root Cause ssh front end (rules v{}): not built yet.",
-        root_cause_core::RULES_VERSION
+use std::net::SocketAddr;
+use std::path::PathBuf;
+
+use root_cause_ssh::{GameServer, config, load_or_create_host_key};
+use russh::server::Server;
+
+struct Args {
+    listen: SocketAddr,
+    host_key: PathBuf,
+    seed: u64,
+}
+
+fn parse(mut args: impl Iterator<Item = String>) -> Result<Args, String> {
+    let mut out = Args {
+        listen: SocketAddr::from(([127, 0, 0, 1], 2222)),
+        host_key: PathBuf::from(".root-cause/ssh_host_ed25519_key"),
+        seed: 42,
+    };
+    while let Some(arg) = args.next() {
+        let mut value = || args.next().ok_or(format!("{arg} needs a value"));
+        match arg.as_str() {
+            "--listen" => out.listen = value()?.parse().map_err(|e| format!("--listen: {e}"))?,
+            "--host-key" => out.host_key = PathBuf::from(value()?),
+            "--seed" => out.seed = value()?.parse().map_err(|e| format!("--seed: {e}"))?,
+            "-h" | "--help" => {
+                return Err("usage: root-cause-ssh [--listen 127.0.0.1:2222] \
+                            [--host-key PATH] [--seed N]"
+                    .into());
+            }
+            other => return Err(format!("unknown argument: {other} (try --help)")),
+        }
+    }
+    Ok(out)
+}
+
+#[tokio::main]
+async fn main() -> std::io::Result<()> {
+    let args = parse(std::env::args().skip(1)).unwrap_or_else(|message| {
+        eprintln!("{message}");
+        std::process::exit(2);
+    });
+    let key = load_or_create_host_key(&args.host_key)?;
+    eprintln!(
+        "Root Cause SSH server on {} (ssh -p {} {})",
+        args.listen,
+        args.listen.port(),
+        args.listen.ip()
     );
+    GameServer::new(args.seed)
+        .run_on_address(config(key), args.listen)
+        .await
 }

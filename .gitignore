@@ -8,3 +8,7 @@
 .claude/settings.local.json
 # telemetry and replays written during local play
 /runs/
+# SSH host key created by root-cause-ssh
+/.root-cause/
+/dist/
+/web-smoke/

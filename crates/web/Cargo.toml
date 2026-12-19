@@ -11,5 +11,13 @@ publish.workspace = true
 [dependencies]
 root-cause-core.workspace = true
 
+# Ratzilla only builds for the browser; on other targets the binary just says
+# how to build it, so `cargo build --workspace` stays fast and portable.
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+ratzilla = "0.3"
+wasm-bindgen = "0.2.130"
+web-sys = { version = "0.3.107", features = ["Window", "Document", "EventTarget", "KeyboardEvent"] }
+root-cause-ui.workspace = true
+
 [lints]
 workspace = true

@@ -49,3 +49,38 @@ jobs:
       - name: Core has no UI, network or I/O dependency
         if: runner.os == 'Linux'
         run: bash scripts/check-core-deps.sh
+
+  web:
+    name: web (wasm + headless browser)
+    needs: harness
+    if: needs.harness.outputs.has_cargo == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+      - name: Install wasm-bindgen-cli at the Cargo.lock version
+        run: |
+          v="$(awk '/^name = "wasm-bindgen"$/{getline; gsub(/version = |"/,""); print; exit}' Cargo.lock)"
+          curl -sSfL "https://github.com/rustwasm/wasm-bindgen/releases/download/${v}/wasm-bindgen-${v}-x86_64-unknown-linux-musl.tar.gz" \
+            | sudo tar -xz --strip-components=1 -C /usr/local/bin "wasm-bindgen-${v}-x86_64-unknown-linux-musl/wasm-bindgen"
+          wasm-bindgen --version
+      - name: Clippy for the browser target
+        run: cargo clippy -p root-cause-web --target wasm32-unknown-unknown --locked -- -D warnings
+      - name: Build the site
+        run: bash scripts/build-web.sh
+      - name: Headless browser smoke test
+        run: |
+          npm install --no-save --prefix "$RUNNER_TEMP/pw" playwright-core@1
+          python3 -m http.server -d dist/web 8080 >/dev/null 2>&1 &
+          sleep 1
+          CHROME_PATH="$(command -v google-chrome || command -v chromium)" \
+            NODE_PATH="$RUNNER_TEMP/pw/node_modules" node scripts/web-smoke.cjs http://127.0.0.1:8080/ web-smoke
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: web-smoke-screenshots
+          path: web-smoke/

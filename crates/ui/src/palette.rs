@@ -1,0 +1,105 @@
+//! Colors, with fallbacks for terminals that cannot show truecolor.
+
+use ratatui::style::Color;
+
+/// How many colors the output can show.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum ColorMode {
+    /// 24-bit RGB.
+    #[default]
+    TrueColor,
+    /// The xterm 256-color palette.
+    Ansi256,
+    /// The 16 basic ANSI colors.
+    Ansi16,
+}
+
+impl ColorMode {
+    /// A best guess from the `COLORTERM` and `TERM` values a terminal
+    /// advertises. Front ends read the environment; this only interprets it.
+    pub fn detect(colorterm: Option<&str>, term: Option<&str>) -> Self {
+        let colorterm = colorterm.unwrap_or_default().to_ascii_lowercase();
+        if colorterm.contains("truecolor") || colorterm.contains("24bit") {
+            return ColorMode::TrueColor;
+        }
+        if term.unwrap_or_default().contains("256color") {
+            return ColorMode::Ansi256;
+        }
+        ColorMode::Ansi16
+    }
+}
+
+/// The colors the game uses, resolved for one [`ColorMode`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Palette {
+    /// The player glyph.
+    pub player: Color,
+    /// Walls.
+    pub wall: Color,
+    /// Floor dots.
+    pub floor: Color,
+    /// Status line text.
+    pub status: Color,
+    /// Hints and less important text.
+    pub dim: Color,
+}
+
+impl Palette {
+    /// The palette for `mode`.
+    pub const fn new(mode: ColorMode) -> Self {
+        match mode {
+            ColorMode::TrueColor => Self {
+                player: Color::Rgb(255, 214, 102),
+                wall: Color::Rgb(118, 132, 150),
+                floor: Color::Rgb(58, 66, 78),
+                status: Color::Rgb(210, 220, 230),
+                dim: Color::Rgb(120, 130, 140),
+            },
+            ColorMode::Ansi256 => Self {
+                player: Color::Indexed(221),
+                wall: Color::Indexed(103),
+                floor: Color::Indexed(238),
+                status: Color::Indexed(253),
+                dim: Color::Indexed(244),
+            },
+            ColorMode::Ansi16 => Self {
+                player: Color::LightYellow,
+                wall: Color::Gray,
+                floor: Color::DarkGray,
+                status: Color::White,
+                dim: Color::DarkGray,
+            },
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn detect_prefers_colorterm_then_term() {
+        assert_eq!(
+            ColorMode::detect(Some("truecolor"), None),
+            ColorMode::TrueColor
+        );
+        assert_eq!(
+            ColorMode::detect(Some("24bit"), Some("xterm")),
+            ColorMode::TrueColor
+        );
+        assert_eq!(
+            ColorMode::detect(None, Some("xterm-256color")),
+            ColorMode::Ansi256
+        );
+        assert_eq!(ColorMode::detect(None, Some("xterm")), ColorMode::Ansi16);
+        assert_eq!(ColorMode::detect(None, None), ColorMode::Ansi16);
+    }
+
+    #[test]
+    fn ansi16_uses_only_basic_colors() {
+        let p = Palette::new(ColorMode::Ansi16);
+        for c in [p.player, p.wall, p.floor, p.status, p.dim] {
+            assert!(!matches!(c, Color::Rgb(..) | Color::Indexed(_)), "{c:?}");
+        }
+    }
+}

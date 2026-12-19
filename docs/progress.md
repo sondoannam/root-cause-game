@@ -3,6 +3,31 @@
 One entry per session, newest first, five lines at most: what changed, what was
 verified and how, what is next.
 
+## 2026-12-19: web walk
+
+- `web` crate: Ratzilla 0.3 DOM backend, shared `GameView`; keys read on the
+  window (Ratzilla drops its grid key handler on resize). `scripts/build-web.sh`.
+- Verified `p0-walk-web`: wasm32 build and clippy in CI; headless Chrome
+  (`scripts/web-smoke.cjs`, CI run 50468641750): `l` moved `@` (53,11) to
+  (54,11), turn 1 shown, keys still work after a resize; screenshots uploaded.
+
+## 2026-12-19: SSH walk
+
+- `ssh` crate: russh 0.66 (ring backend), one `Connection` handler and game
+  per connection, no login, byte-to-key decoder, host key kept on disk.
+- Verified `p0-walk-ssh`: OpenSSH 9.6 `ssh -p 2222` in tmux: game shown,
+  moved, resized, `q` closed cleanly; loopback e2e test in CI. Latency via
+  `scripts/ssh-latency.py`, 300 keys, release: median 4.0 ms, p95 5.0 ms.
+
+## 2026-12-19: local walk
+
+- Core: `Pos`/`Dir`, `Map` (text maps), `Game::apply(Action) -> Vec<Event>`,
+  entities in a slotmap. New `ui` crate (decision 0006): `GameView`,
+  palette with truecolor/256/16 fallback, shared keymap. `tui` runs it.
+- Verified `p0-walk-local`: insta snapshots of TestBackend before and after a
+  move; real run in tmux 80x24: moved, resized to 50x12 and 30x8, quit clean.
+- Next: `p0-walk-ssh`.
+
 ## 2026-12-19: RNG and determinism guard
 
 - `core::rng`: four ChaCha8 streams (mapgen, combat, AI, cosmetic) on one key

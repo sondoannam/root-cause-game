@@ -9,7 +9,15 @@ repository.workspace = true
 publish.workspace = true
 
 [dependencies]
+rand = { version = "0.10", features = ["thread_rng"] }
+ratatui = "0.30"
 root-cause-core.workspace = true
+root-cause-ui.workspace = true
+russh = { version = "0.66", default-features = false, features = ["ring", "flate2", "kex-ecdh", "cipher-aes-ctr", "cipher-aes-gcm"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "sync", "time", "io-util"] }
 
 [lints]
 workspace = true
+
+[dev-dependencies]
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "time"] }

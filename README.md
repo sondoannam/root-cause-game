@@ -7,7 +7,30 @@ are not looking at it, a Race Condition acts twice, a Memory Leak keeps growing.
 
 Status: pre-alpha. Phase 0 sets up the agent harness and the foundations.
 
-## Planned stack
+## Play (phase 0)
+
+```sh
+cargo run -p root-cause-tui            # or: cargo run -p root-cause-tui -- --seed 7
+```
+
+Move with `hjkl` (`yubn` diagonals), the arrow keys or the number row; `.`
+waits, `q` quits. For now you walk an `@` around a static map.
+
+Over SSH, with nothing installed on the player's side:
+
+```sh
+cargo run -p root-cause-ssh            # listens on 127.0.0.1:2222
+ssh -p 2222 127.0.0.1                  # in another terminal
+```
+
+In a browser (needs the `wasm32-unknown-unknown` target and
+`wasm-bindgen-cli`; the script says which version):
+
+```sh
+scripts/build-web.sh && python3 -m http.server -d dist/web 8080
+```
+
+## Stack
 
 Rust with Ratatui and crossterm for the terminal, russh to play over SSH, and
 Ratzilla for a web build. The reasoning is in

@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/core", "crates/tui", "crates/ssh", "crates/web", "crates/sim"]
+members = ["crates/core", "crates/ui", "crates/tui", "crates/ssh", "crates/web", "crates/sim"]
 
 [workspace.package]
 version = "0.0.0"
@@ -12,6 +12,7 @@ publish = false
 
 [workspace.dependencies]
 root-cause-core = { path = "crates/core" }
+root-cause-ui = { path = "crates/ui" }
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

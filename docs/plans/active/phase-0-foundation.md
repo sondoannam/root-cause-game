@@ -53,9 +53,9 @@ Out of scope:
 - [x] Harness (PR #1, merged).
 - [x] Workspace and CI (PR #2; clippy-failure proof on throwaway PR #3).
 - [x] RNG and determinism guard (PR #4; golden green on all three OS).
-- [ ] Local walk.
-- [ ] SSH walk.
-- [ ] Web walk.
+- [x] Local walk (`cargo run -p root-cause-tui`).
+- [x] SSH walk (`cargo run -p root-cause-ssh`, then `ssh -p 2222 127.0.0.1`).
+- [x] Web walk (headless Chrome screenshots: CI run 50468641750 on PR #5).
 - [ ] Render budget.
 
 ## Decisions

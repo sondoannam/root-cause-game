@@ -1,0 +1,10 @@
+---
+source: crates/ui/src/view.rs
+expression: "draw(&game, 30, 6).backend()"
+---
+"   Root Cause needs at least  "
+"     40x10; this is 30x6.     "
+"                              "
+"                              "
+"                              "
+"                              "
