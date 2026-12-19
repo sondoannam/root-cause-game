@@ -89,6 +89,9 @@ pub const SANDBOX_MAP: &str = "\
 #[derive(Clone, Debug)]
 pub struct Game {
     seed: u64,
+    // Read by the rules from phase 1 (combat, AI); never handed out, so random
+    // state only changes inside `apply` (decision 0004).
+    #[expect(dead_code, reason = "first used by phase 1 rules")]
     rng: RunRng,
     map: Map,
     entities: SlotMap<EntityId, Entity>,
@@ -153,11 +156,6 @@ impl Game {
     /// The player's position.
     pub fn player_pos(&self) -> Pos {
         self.entities[self.player].pos
-    }
-
-    /// The run's random streams.
-    pub fn rng(&mut self) -> &mut RunRng {
-        &mut self.rng
     }
 
     /// Performs the player's `action` and returns what happened.

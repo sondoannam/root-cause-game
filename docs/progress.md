@@ -3,6 +3,15 @@
 One entry per session, newest first, five lines at most: what changed, what was
 verified and how, what is next.
 
+## 2026-12-19: review follow-ups
+
+- From the PR #5 review: `Game::rng()` removed (random state changes only in
+  `apply`); host key created exclusively, a racing first start loads the
+  winner's key; `ssh-latency.py` gives its pty a real 80x24 size.
+- The first latency run had a 0x0 pty, so it timed empty frames; re-measured:
+  median 5.5 ms, p95 6.3 ms. Still open: SSH output to a client that never
+  reads can queue frames; bound it before a public server (phase 5).
+
 ## 2026-12-19: render budget
 
 - `cargo bench -p root-cause-tui --bench render`: full 80x40 truecolor change
@@ -25,7 +34,7 @@ verified and how, what is next.
   per connection, no login, byte-to-key decoder, host key kept on disk.
 - Verified `p0-walk-ssh`: OpenSSH 9.6 `ssh -p 2222` in tmux: game shown,
   moved, resized, `q` closed cleanly; loopback e2e test in CI. Latency via
-  `scripts/ssh-latency.py`, 300 keys, release: median 4.0 ms, p95 5.0 ms.
+  `scripts/ssh-latency.py`, 300 keys, release, 80x24: median 5.5 ms, p95 6.3 ms.
 
 ## 2026-12-19: local walk
 

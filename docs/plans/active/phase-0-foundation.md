@@ -72,5 +72,5 @@ Out of scope:
 ## Result
 
 All phase 0 features pass. One core drives the walking `@` in a local
-terminal, over SSH (4 ms median key-to-frame) and in a browser; frame budget
+terminal, over SSH (5.5 ms median key-to-frame) and in a browser; frame budget
 in decision 0007.

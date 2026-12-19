@@ -15,10 +15,14 @@ Standard library only; Unix only (uses pty).
 from __future__ import annotations
 
 import argparse
+import fcntl
 import os
 import pty
 import select
 import statistics
+import struct
+import sys
+import termios
 import time
 
 
@@ -55,6 +59,9 @@ def main() -> int:
 
     pid, fd = pty.fork()
     if pid == 0:
+        # Give the pseudo-terminal a real size, or ssh asks the server for a
+        # 0x0 screen and the frames measured would be empty.
+        fcntl.ioctl(sys.stdin.fileno(), termios.TIOCSWINSZ, struct.pack("HHHH", 24, 80, 0, 0))
         os.environ["TERM"] = "xterm-256color"
         os.execvp("ssh", ["ssh", "-tt", "-p", str(args.port),
                           "-o", "StrictHostKeyChecking=no", "-o", "UserKnownHostsFile=/dev/null",

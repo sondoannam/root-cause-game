@@ -17,10 +17,12 @@ use russh::server::Config;
 
 /// Loads the host key at `path`, or creates an Ed25519 key there (mode 0600
 /// on Unix) if it does not exist yet, so the server keeps its identity across
-/// restarts.
+/// restarts. The file is created exclusively: if another process created it
+/// first, its key is loaded instead, so every process uses the identity on disk.
 pub fn load_or_create_host_key(path: &Path) -> std::io::Result<PrivateKey> {
+    let load = || russh::keys::load_secret_key(path, None).map_err(std::io::Error::other);
     if path.exists() {
-        return russh::keys::load_secret_key(path, None).map_err(std::io::Error::other);
+        return load();
     }
     let key =
         PrivateKey::random(&mut rand::rng(), Algorithm::Ed25519).map_err(std::io::Error::other)?;
@@ -30,25 +32,24 @@ pub fn load_or_create_host_key(path: &Path) -> std::io::Result<PrivateKey> {
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir)?;
     }
-    write_private(path, text.as_bytes())?;
-    Ok(key)
+    match write_private(path, text.as_bytes()) {
+        Ok(()) => Ok(key),
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => load(),
+        Err(e) => Err(e),
+    }
 }
 
-#[cfg(unix)]
+/// Creates `path` with `bytes`, failing if it already exists.
 fn write_private(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     use std::io::Write;
-    use std::os::unix::fs::OpenOptionsExt;
-    std::fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .mode(0o600)
-        .open(path)?
-        .write_all(bytes)
-}
-
-#[cfg(not(unix))]
-fn write_private(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
-    std::fs::write(path, bytes)
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    options.open(path)?.write_all(bytes)
 }
 
 /// Server settings for the game.
@@ -61,4 +62,25 @@ pub fn config(host_key: PrivateKey) -> Arc<Config> {
         nodelay: true,
         ..Default::default()
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn host_key_is_created_once_and_reused() {
+        let dir = std::env::temp_dir().join(format!("rc-hostkey-{}", std::process::id()));
+        let path = dir.join("key");
+        let _ = std::fs::remove_file(&path);
+        let first = load_or_create_host_key(&path).unwrap();
+        let second = load_or_create_host_key(&path).unwrap();
+        assert_eq!(first.public_key(), second.public_key());
+        // A key that appears between the check and the write wins.
+        assert_eq!(
+            write_private(&path, b"x").unwrap_err().kind(),
+            std::io::ErrorKind::AlreadyExists
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }
