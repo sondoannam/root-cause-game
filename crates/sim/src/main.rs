@@ -6,3 +6,10 @@ fn main() {
         root_cause_core::RULES_VERSION
     );
 }
+
+// Throwaway: deliberate clippy warning to prove CI fails (p0-ci-rust). Do not merge.
+#[allow(dead_code)]
+fn needless() -> i32 {
+    let x = 1;
+    return x;
+}
