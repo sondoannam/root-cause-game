@@ -9,6 +9,7 @@
 pub const RULES_VERSION: u32 = 0;
 
 pub mod actor;
+pub mod dijkstra;
 pub mod fov;
 pub mod game;
 pub mod geom;
