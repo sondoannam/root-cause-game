@@ -7,8 +7,8 @@ it.
 | Bug | Mechanic | Systems it touches | Status |
 | --- | --- | --- | --- |
 | Infinite Loop | Walks a fixed cycle; fully predictable; useful as a trap for other bugs | telegraph, pathing | built (p1-core-loop) |
-| NullPointer | Blinks to a random tile in sight every few turns | telegraph, FOV | idea |
-| Memory Leak | Grows by one tile each turn; slow but blocks corridors | map, movement | idea |
+| NullPointer | Blinks to a random tile in sight every few turns | telegraph, FOV | built (p1-core-loop) |
+| Memory Leak | Grows by one tile each turn; slow but blocks corridors | map, movement | built (p1-core-loop) |
 | Heisenbug | Only moves while outside the player's field of view | FOV | idea |
 | Race Condition | Two copies act on the same tick; killing one empowers the other | scheduler | idea |
 | Fork Bomb | Duplicates itself if not handled within a few turns | spawning | idea |
@@ -17,3 +17,19 @@ it.
 | Flaky Test | Each turn has a 50% chance to exist | RNG, targeting | idea |
 | Zombie Process | Rises after death until reaped with a dedicated action | actions | idea |
 | Legacy Code | Cannot be killed; avoid it or refactor it with a rare item | items | idea |
+
+## As built in phase 1
+
+- Infinite Loop `O`: walks the edge of its room, one tile per turn; hits
+  whatever is on its next tile, other bugs and leaked blocks included.
+- NullPointer `N`: charges for three actions, then announces a blink one
+  action ahead: next to the player if it sees them, else somewhere within
+  five tiles it sees. Hits when adjacent.
+- Memory Leak `M`: speed 50; each action fills the free tile beside it or its
+  blocks that is closest to the player with a leaked block `%` (3 HP, up to
+  eight). Killing the leak frees every block. Appears from depth 2.
+
+Telegraph glyphs (pillar 4: a glyph, never color alone): `+` step, `!` hit,
+`*` blink, `~` leak. A bug about to hit the player turns the `@` inside out
+instead. The sidebar (screens 70 columns or wider) names each bug in sight and
+its plan in words.

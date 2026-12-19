@@ -20,6 +20,13 @@ impl Pos {
         let (dx, dy) = dir.delta();
         Self::new(self.x + dx, self.y + dy)
     }
+
+    /// Steps between two cells when diagonal steps count as one (king moves).
+    pub const fn chebyshev(self, other: Pos) -> i32 {
+        let dx = (self.x - other.x).abs();
+        let dy = (self.y - other.y).abs();
+        if dx > dy { dx } else { dy }
+    }
 }
 
 /// The eight grid directions.

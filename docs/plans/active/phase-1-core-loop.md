@@ -76,7 +76,7 @@ One pull request per step, each playable:
 - [x] Field of view.
 - [x] Scheduler and combat (with Infinite Loop as the first bug, so there is
   something to fight).
-- [ ] Three bugs with telegraphs.
+- [x] Three bugs with telegraphs.
 - [ ] Depths, death screen, restart, bot.
 
 ## Validation
