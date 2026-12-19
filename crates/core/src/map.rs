@@ -11,12 +11,14 @@ pub enum Tile {
     Wall,
     /// Walkable; leads to the next depth.
     StairsDown,
+    /// Walkable, and it burns: fire spreads across it.
+    Legacy,
 }
 
 impl Tile {
     /// Whether an actor can stand here.
     pub const fn is_walkable(self) -> bool {
-        matches!(self, Tile::Floor | Tile::StairsDown)
+        matches!(self, Tile::Floor | Tile::StairsDown | Tile::Legacy)
     }
 }
 
@@ -86,6 +88,7 @@ impl Map {
                     '#' => Tile::Wall,
                     '.' => Tile::Floor,
                     '>' => Tile::StairsDown,
+                    ':' => Tile::Legacy,
                     '@' => {
                         starts.push(at);
                         Tile::Floor

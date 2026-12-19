@@ -10,6 +10,7 @@ pub const RULES_VERSION: u32 = 0;
 
 pub mod actor;
 pub mod dijkstra;
+pub mod field;
 pub mod fov;
 pub mod game;
 pub mod geom;
@@ -18,9 +19,10 @@ pub mod map;
 pub mod mapgen;
 pub mod rng;
 
+pub use field::Fields;
 pub use game::{
-    Action, Entity, EntityId, Event, Frame, FrameKind, Game, Intent, IntentKind, Kind, MAX_DEPTH,
-    Outcome, Refusal,
+    Action, Cause, Entity, EntityId, Event, Frame, FrameKind, Game, Intent, IntentKind, Kind,
+    MAX_DEPTH, Outcome, Refusal,
 };
 pub use geom::{Dir, Pos};
 pub use items::{ItemKind, PackageKind};

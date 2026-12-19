@@ -48,6 +48,13 @@ impl Visibility {
         }
     }
 
+    /// Takes `p` out of sight.
+    pub fn hide(&mut self, p: Pos) {
+        if let Some(i) = self.index(p) {
+            self.cells[i] = false;
+        }
+    }
+
     fn mark(&mut self, p: Pos) {
         if let Some(i) = self.index(p) {
             self.cells[i] = true;
@@ -64,6 +71,17 @@ impl Visibility {
 
 /// The cells visible from `origin` within `radius`.
 pub fn compute(map: &Map, origin: Pos, radius: i32) -> Visibility {
+    compute_with(map, origin, radius, |_| false)
+}
+
+/// Like [`compute`], but `blocks` marks extra cells that stop sight the way
+/// walls do (thick fog, for one). Such a cell is itself visible.
+pub fn compute_with(
+    map: &Map,
+    origin: Pos,
+    radius: i32,
+    blocks: impl Fn(Pos) -> bool,
+) -> Visibility {
     let mut vis = Visibility::empty(map.width(), map.height());
     vis.mark(origin);
     let r2 = i64::from(radius) * i64::from(radius);
@@ -75,6 +93,7 @@ pub fn compute(map: &Map, origin: Pos, radius: i32) -> Visibility {
     ] {
         let mut ctx = Scan {
             map,
+            blocks: &blocks,
             origin,
             quadrant,
             r2,
@@ -165,6 +184,7 @@ fn slope(depth: i32, col: i32) -> Frac {
 
 struct Scan<'a> {
     map: &'a Map,
+    blocks: &'a dyn Fn(Pos) -> bool,
     origin: Pos,
     quadrant: Quadrant,
     r2: i64,
@@ -173,9 +193,8 @@ struct Scan<'a> {
 
 impl Scan<'_> {
     fn is_wall(&self, depth: i32, col: i32) -> bool {
-        self.map
-            .tile(self.quadrant.transform(self.origin, depth, col))
-            == Tile::Wall
+        let p = self.quadrant.transform(self.origin, depth, col);
+        self.map.tile(p) == Tile::Wall || (self.blocks)(p)
     }
 
     fn in_radius(&self, depth: i32, col: i32) -> bool {

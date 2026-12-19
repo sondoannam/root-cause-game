@@ -3,6 +3,12 @@
 One entry per session, newest first, five lines at most: what changed, what was
 verified and how, what is next.
 
+## 2026-12-19: phase 2, fire, fog and flood
+
+- Per-tile fire, fog and flood fields updated once a turn; legacy floor burns.
+- Malware starts fire; new packages memory dump (fog) and data migration (flood).
+- Verified: field tests, interaction and UI snapshots; bot 98/100. Next: stealth.
+
 ## 2026-12-19: phase 2, throwing
 
 - `t` opens the inventory, then a cursor (starts on the nearest bug in

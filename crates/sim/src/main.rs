@@ -10,13 +10,13 @@
 use std::collections::VecDeque;
 use std::process::ExitCode;
 
-use root_cause_core::{Action, Dir, Game, ItemKind, Kind, Outcome, Pos, Tile};
+use root_cause_core::{Action, Cause, Dir, Game, ItemKind, Kind, Outcome, Pos, Tile};
 
 /// How one run ended.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum End {
     Won,
-    Died(Kind),
+    Died(Cause),
     /// Hit the turn limit with the run still going.
     TimedOut,
 }
@@ -69,8 +69,13 @@ fn choose(game: &Game) -> Action {
 }
 
 /// Breadth-first search to the stairs. Bugs and leaked blocks do not block
-/// the way: walking into one attacks it.
+/// the way: walking into one attacks it. Fire does, unless there is no other
+/// way.
 fn first_step_to_stairs(game: &Game) -> Option<Dir> {
+    step_to_stairs(game, true).or_else(|| step_to_stairs(game, false))
+}
+
+fn step_to_stairs(game: &Game, avoid_fire: bool) -> Option<Dir> {
     let map = game.map();
     let (w, h) = (map.width(), map.height());
     let index = |p: Pos| usize::try_from(p.y * w + p.x).ok();
@@ -89,7 +94,8 @@ fn first_step_to_stairs(game: &Game) -> Option<Dir> {
             let Some(i) = index(q).filter(|_| map.contains(q)) else {
                 continue;
             };
-            if seen[i] || !map.tile(q).is_walkable() {
+            if seen[i] || !map.tile(q).is_walkable() || (avoid_fire && game.fields().is_burning(q))
+            {
                 continue;
             }
             seen[i] = true;
@@ -196,10 +202,16 @@ fn main() -> ExitCode {
         (total_depth * 10 / n) % 10,
         total_turns / n,
     );
-    for kind in [Kind::InfiniteLoop, Kind::NullPointer, Kind::MemoryLeak] {
-        let deaths = count(&|r| r.end == End::Died(kind));
+    let causes = [
+        Cause::Bug(Kind::InfiniteLoop),
+        Cause::Bug(Kind::NullPointer),
+        Cause::Bug(Kind::MemoryLeak),
+        Cause::Fire,
+    ];
+    for cause in causes {
+        let deaths = count(&|r| r.end == End::Died(cause));
         if deaths > 0 {
-            println!("  killed by {}: {deaths}", kind.name());
+            println!("  killed by {}: {deaths}", cause.name());
         }
     }
     ExitCode::SUCCESS

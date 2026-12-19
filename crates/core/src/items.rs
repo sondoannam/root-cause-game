@@ -15,8 +15,6 @@ pub const LOG_SIGHT_BONUS: i32 = 4;
 pub const SPEED_TURNS: u32 = 10;
 /// How far an item can be thrown, in steps.
 pub const THROW_RANGE: i32 = 8;
-/// Damage a malware package does; it never kills whoever installs it.
-pub const MALWARE_DAMAGE: i32 = 5;
 
 /// What an unidentified package really does. Names are shuffled per run, so
 /// players learn by installing, by asking the rubber duck, or the hard way.
@@ -28,23 +26,32 @@ pub enum PackageKind {
     Rollback,
     /// The player acts twice per turn for [`SPEED_TURNS`] turns.
     CronJob,
-    /// Malicious: [`MALWARE_DAMAGE`] damage, never below 1 HP.
+    /// Malicious: production fire in the 3 by 3 around it.
     Malware,
     /// Malicious: the player acts every other turn for [`SPEED_TURNS`] turns.
     Cryptominer,
     /// Malicious: a NullPointer appears next to the player.
     DependencyConfusion,
+    /// Thick fog in the 3 by 3 around it.
+    MemoryDump,
+    /// A data flood spreading from the 3 by 3 around it.
+    DataMigration,
 }
 
 impl PackageKind {
+    /// How many kinds there are.
+    pub const COUNT: usize = 8;
+
     /// Every kind, in a fixed order.
-    pub const ALL: [PackageKind; 6] = [
+    pub const ALL: [PackageKind; Self::COUNT] = [
         PackageKind::Hotfix,
         PackageKind::Rollback,
         PackageKind::CronJob,
         PackageKind::Malware,
         PackageKind::Cryptominer,
         PackageKind::DependencyConfusion,
+        PackageKind::MemoryDump,
+        PackageKind::DataMigration,
     ];
 
     /// What it turns out to be.
@@ -56,6 +63,8 @@ impl PackageKind {
             PackageKind::Malware => "malware",
             PackageKind::Cryptominer => "cryptominer",
             PackageKind::DependencyConfusion => "dependency confusion",
+            PackageKind::MemoryDump => "memory dump",
+            PackageKind::DataMigration => "data migration",
         }
     }
 
@@ -66,9 +75,13 @@ impl PackageKind {
             PackageKind::Hotfix => "restores all HP",
             PackageKind::Rollback => "teleports whoever it touches",
             PackageKind::CronJob => "double speed for 10 turns",
-            PackageKind::Malware => "malicious: 5 damage (never kills whoever installs it)",
+            PackageKind::Malware => "malicious: sets the floor around it on fire",
             PackageKind::Cryptominer => "malicious: half speed for 10 turns",
             PackageKind::DependencyConfusion => "malicious: summons a NullPointer",
+            PackageKind::MemoryDump => "thick fog around it that blocks sight",
+            PackageKind::DataMigration => {
+                "floods the floor around it: slow to cross, puts out fire"
+            }
         }
     }
 
@@ -112,7 +125,7 @@ impl ItemKind {
     ];
 
     /// Every kind, in a fixed order.
-    pub const ALL: [ItemKind; 11] = [
+    pub const ALL: [ItemKind; 13] = [
         ItemKind::Coffee,
         ItemKind::Sudo,
         ItemKind::LogFile,
@@ -124,6 +137,8 @@ impl ItemKind {
         ItemKind::Package(PackageKind::Malware),
         ItemKind::Package(PackageKind::Cryptominer),
         ItemKind::Package(PackageKind::DependencyConfusion),
+        ItemKind::Package(PackageKind::MemoryDump),
+        ItemKind::Package(PackageKind::DataMigration),
     ];
 
     /// The name of a tool. Packages have per-run names: ask

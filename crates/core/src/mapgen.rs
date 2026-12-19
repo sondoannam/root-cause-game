@@ -58,6 +58,8 @@ const MIN_ROOM_W: i32 = 4;
 const MIN_ROOM_H: i32 = 3;
 /// Extra corridors between random rooms, so the map is not a tree of dead ends.
 const EXTRA_LOOPS: u32 = 3;
+/// Chance, out of 4, that a room other than the first has legacy floor.
+const LEGACY_ROOM_CHANCE: u32 = 1;
 
 /// Generates a level of [`MAP_WIDTH`] by [`MAP_HEIGHT`].
 pub fn generate(rng: &mut GameRng) -> Level {
@@ -97,11 +99,29 @@ pub fn generate_sized(rng: &mut GameRng, width: i32, height: i32) -> Level {
         .max_by_key(|c| (distances[index(&map, *c)], std::cmp::Reverse((c.y, c.x))))
         .unwrap_or(start);
     map.set(stairs, Tile::StairsDown);
+    // Drawn after everything else, so legacy floor never moves a room.
+    for room in rooms.iter().skip(1) {
+        if rng.chance(LEGACY_ROOM_CHANCE, 4) {
+            lay_legacy_floor(&mut map, *room);
+        }
+    }
     Level {
         map,
         rooms,
         start,
         stairs,
+    }
+}
+
+/// Turns the plain floor of `room` into legacy floor, which burns.
+fn lay_legacy_floor(map: &mut Map, room: Rect) {
+    for y in room.y..room.y + room.h {
+        for x in room.x..room.x + room.w {
+            let p = Pos::new(x, y);
+            if map.tile(p) == Tile::Floor {
+                map.set(p, Tile::Legacy);
+            }
+        }
     }
 }
 
@@ -243,6 +263,7 @@ mod tests {
                         Tile::Wall => '#',
                         Tile::Floor => '.',
                         Tile::StairsDown => '>',
+                        Tile::Legacy => ':',
                     })
                     .collect::<String>()
             })

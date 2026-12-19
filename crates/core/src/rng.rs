@@ -1,6 +1,6 @@
 //! Deterministic randomness (decision 0004).
 //!
-//! Every random draw in the rules comes from one of four ChaCha8 streams that
+//! Every random draw in the rules comes from one of five ChaCha8 streams that
 //! share a key derived from the run's seed. Separate streams mean that, for
 //! example, a cosmetic particle effect can never shift the map or the combat
 //! rolls of the same seed.
@@ -23,11 +23,19 @@ pub enum Stream {
     Ai,
     /// Animation and particles; never read by the rules.
     Cosmetic,
+    /// Fire, fog and flood.
+    Environment,
 }
 
 impl Stream {
     /// Every stream, in a fixed order.
-    pub const ALL: [Stream; 4] = [Stream::Mapgen, Stream::Combat, Stream::Ai, Stream::Cosmetic];
+    pub const ALL: [Stream; 5] = [
+        Stream::Mapgen,
+        Stream::Combat,
+        Stream::Ai,
+        Stream::Cosmetic,
+        Stream::Environment,
+    ];
 
     /// ChaCha stream number. Pinned: changing it changes every seed.
     const fn id(self) -> u64 {
@@ -36,6 +44,7 @@ impl Stream {
             Stream::Combat => 2,
             Stream::Ai => 3,
             Stream::Cosmetic => 4,
+            Stream::Environment => 5,
         }
     }
 }
@@ -112,6 +121,7 @@ pub struct RunRng {
     combat: GameRng,
     ai: GameRng,
     cosmetic: GameRng,
+    environment: GameRng,
 }
 
 impl RunRng {
@@ -122,6 +132,7 @@ impl RunRng {
             combat: GameRng::new(seed, Stream::Combat),
             ai: GameRng::new(seed, Stream::Ai),
             cosmetic: GameRng::new(seed, Stream::Cosmetic),
+            environment: GameRng::new(seed, Stream::Environment),
         }
     }
 
@@ -132,6 +143,7 @@ impl RunRng {
             Stream::Combat => &mut self.combat,
             Stream::Ai => &mut self.ai,
             Stream::Cosmetic => &mut self.cosmetic,
+            Stream::Environment => &mut self.environment,
         }
     }
 }

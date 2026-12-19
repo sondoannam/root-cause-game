@@ -59,12 +59,16 @@ One pull request per step, each playable:
 - Coffee heals 8. `sudo` doubles damage for 10 turns. `rm -rf` deletes one
   adjacent wall. A log file widens sight by 4 for 50 turns. The rubber duck
   identifies one package.
-- Packages (six effects, names shuffled per seed): hotfix (full heal),
-  rollback (teleport), cron job (haste), and three malicious ones that start
-  fire, fog or flood around the user.
+- Packages (eight effects, names shuffled per seed): hotfix (full heal),
+  rollback (teleport), cron job (haste), memory dump (fog), data migration
+  (flood), and three malicious ones: malware (fire), cryptominer (slow) and
+  dependency confusion (summons a NullPointer). As built, slow and summon were
+  kept from the packages step, so fog and flood came as two new packages.
 - Fire does 3 damage a turn to whatever stands in it and burns for 5 to 8
-  turns; flood costs double energy to cross and removes fire; fog of density 2
-  or more blocks sight.
+  turns; it spreads only on legacy floor (a quarter of the rooms) and never
+  starts under the player, and fire started this turn burns nobody until the
+  next. Flood costs double energy to cross and removes fire; fog of density 2
+  or more blocks sight and hides what is in it.
 
 ## Risks And Recovery
 
@@ -76,11 +80,11 @@ One pull request per step, each playable:
 ## Progress
 
 - [x] Owner approves the feature list.
-- [ ] Dijkstra maps.
-- [ ] Items.
-- [ ] Packages.
-- [ ] Throwing.
-- [ ] Environment.
+- [x] Dijkstra maps.
+- [x] Items.
+- [x] Packages.
+- [x] Throwing.
+- [x] Environment.
 - [ ] Stealth.
 - [ ] New bugs.
 

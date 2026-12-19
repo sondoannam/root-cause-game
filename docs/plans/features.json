@@ -164,7 +164,7 @@
         "Cellular rules unit-tested",
         "Fire, flood and fog interactions snapshot-tested"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "p2-stealth",
