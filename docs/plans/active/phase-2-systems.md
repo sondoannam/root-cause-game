@@ -70,6 +70,12 @@ One pull request per step, each playable:
   next. Flood costs double energy to cross and removes fire; fog of density 2
   or more blocks sight and hides what is in it.
 
+- Noise carries a number of steps around walls: a footstep 2, a fight 6, a
+  thrown item landing 6, `rm -rf` 8. Half the bugs start each depth asleep and
+  do nothing until a noise or a hit wakes them; waiting is silent. An awake
+  NullPointer out of sight blinks towards the last noise it heard. Loops keep
+  looping and Memory Leaks keep growing towards the player once awake.
+
 ## Risks And Recovery
 
 - Interactions create exploits: the bot sims gain item use and report pick
@@ -85,7 +91,7 @@ One pull request per step, each playable:
 - [x] Packages.
 - [x] Throwing.
 - [x] Environment.
-- [ ] Stealth.
+- [x] Stealth.
 - [ ] New bugs.
 
 ## Validation

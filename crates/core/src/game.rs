@@ -39,8 +39,12 @@ pub struct Entity {
     pub haste: u32,
     /// Turns left acting half as fast.
     pub slow: u32,
+    /// Asleep until a noise or a hit wakes it.
+    pub asleep: bool,
     energy: i32,
     ai: Ai,
+    /// Where it last heard a noise it couldn't see the cause of.
+    heard: Option<Pos>,
 }
 
 impl Entity {
@@ -51,8 +55,10 @@ impl Entity {
             hp: kind.stats().max_hp,
             haste: 0,
             slow: 0,
+            asleep: false,
             energy: 0,
             ai,
+            heard: None,
         }
     }
 }
@@ -136,6 +142,13 @@ pub enum Event {
         kind: Kind,
         /// What killed it.
         killer: Cause,
+    },
+    /// A noise or a hit woke a sleeping bug.
+    Woke {
+        /// Who woke.
+        entity: EntityId,
+        /// What it is.
+        kind: Kind,
     },
     /// Fire burnt someone standing in it.
     Burned {
@@ -221,6 +234,17 @@ pub enum Event {
         turn: u32,
     },
 }
+
+/// How far, in steps around walls, a footstep carries.
+pub const NOISE_STEP: i32 = 2;
+/// How far a fight carries.
+pub const NOISE_FIGHT: i32 = 6;
+/// How far a thrown item landing carries.
+pub const NOISE_LANDING: i32 = 6;
+/// How far `rm -rf` deleting a wall carries.
+pub const NOISE_RM_RF: i32 = 8;
+/// Chance, out of 2, that a bug starts its depth asleep.
+const SLEEP_CHANCE: u32 = 1;
 
 /// The deepest level. Taking its stairs wins the run.
 pub const MAX_DEPTH: u32 = 5;
@@ -422,6 +446,7 @@ impl Game {
         game.rng = rng;
         game.spawn_bugs(&level);
         game.spawn_items(&level);
+        game.put_some_to_sleep();
         game
     }
 
@@ -583,6 +608,12 @@ impl Game {
     /// What the bug `id` will do on its next action, if it has a plan.
     pub fn intent(&self, id: EntityId) -> Option<Intent> {
         let e = self.entities.get(id)?;
+        if e.asleep {
+            return Some(Intent {
+                target: e.pos,
+                kind: IntentKind::Sleep,
+            });
+        }
         let player = self.player_pos();
         let hits_player = e.pos.chebyshev(player) == 1;
         let attack = |target| Intent {
@@ -689,6 +720,7 @@ impl Game {
                         // Wading costs a second turn's energy.
                         self.entities[player].energy -= ACTION_COST;
                     }
+                    self.make_noise(to, NOISE_STEP, events);
                     events.push(Event::Moved {
                         entity: player,
                         from,
@@ -791,6 +823,7 @@ impl Game {
                     return Self::refuse(events, Refusal::NothingToDelete);
                 }
                 self.map.set(target, Tile::Floor);
+                self.make_noise(target, NOISE_RM_RF, events);
             }
         }
         self.inventory.remove(slot);
@@ -948,6 +981,8 @@ impl Game {
                 });
             }
         }
+        let thud = hit.map_or(landing, |(_, cell)| cell);
+        self.make_noise(thud, NOISE_LANDING, events);
         true
     }
 
@@ -1073,6 +1108,7 @@ impl Game {
         self.items.clear();
         self.spawn_bugs(&level);
         self.spawn_items(&level);
+        self.put_some_to_sleep();
         self.update_sight();
         self.record(FrameKind::Descended);
         events.push(Event::Descended { depth: self.depth });
@@ -1156,6 +1192,7 @@ impl Game {
                     });
                 }
             }
+            IntentKind::Sleep => {}
             IntentKind::Charge { actions_left } => {
                 let target = if actions_left <= 1 {
                     self.pick_blink(id)
@@ -1187,21 +1224,89 @@ impl Game {
     /// Where the NullPointer `id` blinks: next to the player if it sees them,
     /// else a free tile it sees within [`BLINK_RADIUS`]. `None` if no tile is
     /// free.
+    /// Some bugs start each depth asleep.
+    fn put_some_to_sleep(&mut self) {
+        let player = self.player;
+        let ids: Vec<EntityId> = self
+            .entities
+            .iter()
+            .filter(|(id, e)| *id != player && e.kind != Kind::LeakedBlock)
+            .map(|(id, _)| id)
+            .collect();
+        for id in ids {
+            self.entities[id].asleep = self.rng.stream(Stream::Mapgen).chance(SLEEP_CHANCE, 2);
+        }
+    }
+
+    /// A noise at `at` carries `loudness` steps around walls. Sleeping bugs
+    /// in earshot wake; awake NullPointers that can't see the player hunt it.
+    fn make_noise(&mut self, at: Pos, loudness: i32, events: &mut Vec<Event>) {
+        // Walking distance is never shorter than straight-line distance, so
+        // skip the search when nobody is even that close.
+        let player = self.player;
+        if !self
+            .entities
+            .iter()
+            .any(|(id, e)| id != player && e.pos.chebyshev(at) <= loudness)
+        {
+            return;
+        }
+        let map = &self.map;
+        let reach = DijkstraMap::compute(map, &[(at, 0)], |p| map.tile(p).is_walkable());
+        let heard: Vec<EntityId> = self
+            .entities
+            .iter()
+            .filter(|(id, e)| {
+                *id != player && e.kind != Kind::LeakedBlock && reach.get(e.pos) <= loudness
+            })
+            .map(|(id, _)| id)
+            .collect();
+        for id in heard {
+            let sees_player = self.visible.is_visible(self.entities[id].pos);
+            let e = &mut self.entities[id];
+            if e.asleep {
+                e.asleep = false;
+                events.push(Event::Woke {
+                    entity: id,
+                    kind: e.kind,
+                });
+            } else if !sees_player && matches!(e.ai, Ai::Blink { .. }) {
+                e.heard = Some(at);
+            }
+        }
+    }
+
     fn pick_blink(&mut self, id: EntityId) -> Option<Pos> {
         let from = self.entities[id].pos;
         let player = self.player_pos();
         // Sight is symmetric, so the player seeing it means it sees the player.
         let candidates: Vec<Pos> = if self.visible.is_visible(from) {
+            self.entities[id].heard = None;
             crate::geom::Dir::ALL
                 .iter()
                 .map(|d| player.step(*d))
                 .filter(|p| self.is_free(*p))
                 .collect()
         } else {
-            fov::compute(&self.map, from, BLINK_RADIUS)
+            let reach: Vec<Pos> = fov::compute(&self.map, from, BLINK_RADIUS)
                 .iter()
                 .filter(|p| *p != from && self.is_free(*p))
-                .collect()
+                .collect();
+            match self.entities[id].heard {
+                // Hunting a noise: only the tiles closest to it will do.
+                Some(noise) => {
+                    let best = reach.iter().map(|p| p.chebyshev(noise)).min();
+                    if best.is_none_or(|d| d >= from.chebyshev(noise)) {
+                        // Nowhere closer: it has lost the trail.
+                        self.entities[id].heard = None;
+                    }
+                    reach
+                        .into_iter()
+                        .filter(|p| Some(p.chebyshev(noise)) == best)
+                        .collect()
+                }
+                None => reach,
+            }
         };
         let n = u32::try_from(candidates.len()).ok().filter(|n| *n > 0)?;
         let i = self.rng.stream(Stream::Ai).below(n) as usize;
@@ -1272,7 +1377,9 @@ impl Game {
         if attacker == self.player && self.sudo_turns > 0 {
             damage *= 2;
         }
+        let at = self.entities[target].pos;
         self.deal_damage(attacker, target, damage, events);
+        self.make_noise(at, NOISE_FIGHT, events);
     }
 
     /// `target` loses `damage` hit points, credited to `attacker`.
@@ -1313,6 +1420,13 @@ impl Game {
         let t = &mut self.entities[target];
         t.hp -= damage;
         let dead = t.hp <= 0;
+        if !dead && t.asleep {
+            t.asleep = false;
+            events.push(Event::Woke {
+                entity: target,
+                kind: target_kind,
+            });
+        }
         if target == self.player {
             self.record(FrameKind::Hurt { by: cause, damage });
         }
@@ -2510,5 +2624,164 @@ mod tests {
         teleport_player(&mut game, stairs);
         game.apply(Action::Descend);
         assert!(game.fields().is_calm());
+    }
+
+    const DORM: &str = "\
+####################
+#@.................#
+#..................#
+#..................#
+####################";
+
+    fn sleeper(game: &mut Game, x: i32, y: i32) -> EntityId {
+        let id = add(
+            game,
+            Kind::NullPointer,
+            Pos::new(x, y),
+            Ai::Blink {
+                charge: 0,
+                target: None,
+            },
+        );
+        game.entities[id].asleep = true;
+        id
+    }
+
+    fn woke(events: &[Event], id: EntityId) -> bool {
+        events
+            .iter()
+            .any(|e| matches!(e, Event::Woke { entity, .. } if *entity == id))
+    }
+
+    #[test]
+    fn a_sleeping_bug_does_nothing_and_says_so() {
+        let (map, start) = Map::parse(DORM).unwrap();
+        let mut game = Game::new(1, map, start);
+        let bug = sleeper(&mut game, 10, 2);
+        assert_eq!(game.intent(bug).map(|i| i.kind), Some(IntentKind::Sleep));
+        for _ in 0..10 {
+            game.apply(Action::Wait);
+        }
+        assert_eq!(game.entity(bug).map(|e| e.pos), Some(Pos::new(10, 2)));
+        assert!(game.entity(bug).is_some_and(|e| e.asleep));
+    }
+
+    #[test]
+    fn a_bug_out_of_earshot_stays_asleep_and_footsteps_close_by_wake_it() {
+        let (map, start) = Map::parse(DORM).unwrap();
+        let mut game = Game::new(1, map, start);
+        let bug = sleeper(&mut game, 12, 2);
+        // Walk east along the top row until three steps away: still asleep.
+        for _ in 0..8 {
+            let events = game.apply(Action::Move(Dir::E));
+            assert!(!woke(&events, bug), "at {:?}", game.player_pos());
+        }
+        assert_eq!(game.player_pos(), Pos::new(9, 1));
+        // One more step puts the footstep within earshot.
+        let events = game.apply(Action::Move(Dir::E));
+        assert!(woke(&events, bug));
+        assert!(game.entity(bug).is_some_and(|e| !e.asleep));
+    }
+
+    #[test]
+    fn walls_muffle_noise() {
+        let (map, start) = Map::parse(
+            "\
+#########
+#@..#...#
+#...#...#
+#...#...#
+#...#...#
+##..#####
+#########",
+        )
+        .unwrap();
+        let mut game = Game::new(1, map, start);
+        // Two cells away through the wall, but a long way round.
+        let bug = sleeper(&mut game, 5, 1);
+        teleport_player(&mut game, Pos::new(2, 1));
+        let events = game.apply(Action::Move(Dir::E));
+        assert!(!woke(&events, bug));
+    }
+
+    #[test]
+    fn a_thrown_item_wakes_bugs_near_where_it_lands() {
+        let (map, start) = Map::parse(DORM).unwrap();
+        let mut game = Game::new(1, map, start);
+        let near = sleeper(&mut game, 12, 3);
+        let far = sleeper(&mut game, 18, 1);
+        let slot = give(&mut game, ItemKind::Coffee);
+        let events = game.apply(Action::Throw {
+            slot,
+            at: Pos::new(8, 3),
+        });
+        assert!(woke(&events, near));
+        assert!(!woke(&events, far));
+    }
+
+    #[test]
+    fn hitting_a_sleeping_bug_wakes_it() {
+        let (map, start) = Map::parse(DORM).unwrap();
+        let mut game = Game::new(1, map, start);
+        let bug = add(
+            &mut game,
+            Kind::MemoryLeak,
+            Pos::new(2, 1),
+            Ai::Leak { next: None },
+        );
+        game.entities[bug].asleep = true;
+        let events = game.apply(Action::Move(Dir::E));
+        assert!(woke(&events, bug));
+    }
+
+    #[test]
+    fn a_null_pointer_out_of_sight_hunts_a_noise() {
+        let (map, start) = Map::parse(
+            "\
+###########
+#@..#.....#
+#...#.....#
+#.........#
+###########",
+        )
+        .unwrap();
+        let mut game = Game::new(4, map, start);
+        let np = add(
+            &mut game,
+            Kind::NullPointer,
+            Pos::new(9, 1),
+            Ai::Blink {
+                charge: 0,
+                target: None,
+            },
+        );
+        assert!(!game.visible().is_visible(Pos::new(9, 1)));
+        let landing = Pos::new(3, 3);
+        let slot = give(&mut game, ItemKind::Coffee);
+        game.apply(Action::Throw { slot, at: landing });
+        assert_eq!(game.entities[np].heard, Some(landing));
+        let before = Pos::new(9, 1).chebyshev(landing);
+        // Charge, then blink: it lands closer to the noise than it was.
+        let mut gap = before;
+        for _ in 0..BLINK_CHARGE + 1 {
+            game.apply(Action::Wait);
+            if let Some(e) = game.entity(np) {
+                gap = gap.min(e.pos.chebyshev(landing));
+            }
+        }
+        assert!(gap <= 2, "from {before} to {gap}");
+    }
+
+    #[test]
+    fn new_depths_have_some_bugs_asleep() {
+        let asleep: usize = (0..20)
+            .map(|seed| {
+                Game::new_run(seed)
+                    .entities()
+                    .filter(|(_, e)| e.asleep)
+                    .count()
+            })
+            .sum();
+        assert!(asleep > 0);
     }
 }

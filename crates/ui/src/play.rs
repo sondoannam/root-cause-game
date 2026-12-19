@@ -573,4 +573,42 @@ mod tests {
         );
         insta::assert_snapshot!("malware_fire", screen(&play, 80, 24).backend());
     }
+
+    /// Feature p2-stealth: a sleeping bug shows a `z` and says so in the
+    /// sidebar; creeping up within sight leaves it asleep.
+    #[test]
+    fn a_sleeping_bug_shows_a_z() {
+        let found = (0..200).find_map(|seed| {
+            let mut play = Play::new(seed);
+            let (id, at) = play
+                .game()
+                .entities()
+                .find(|(_, e)| e.asleep)
+                .map(|(id, e)| (id, e.pos))?;
+            for _ in 0..200 {
+                let game = play.game();
+                if game.is_over() || !game.entity(id)?.asleep {
+                    return None;
+                }
+                if game.visible().is_visible(at) && game.player_pos().chebyshev(at) >= 3 {
+                    return Some(play);
+                }
+                let dir = step_towards(game, game.player_pos(), at)?;
+                play.handle(Command::Act(Action::Move(dir)), || unreachable!());
+            }
+            None
+        });
+        let play = found.expect("some seed lets us creep up on a sleeper");
+        let terminal = screen(&play, 100, 30);
+        let text: String = terminal
+            .backend()
+            .buffer()
+            .content()
+            .iter()
+            .map(|c| c.symbol())
+            .collect();
+        assert!(text.contains("asleep (z)"), "{text}");
+        assert!(text.contains('z'));
+        insta::assert_snapshot!("sleeping_bug", terminal.backend());
+    }
 }

@@ -21,7 +21,9 @@ stairs on depth 5 to win. Every bug shows its next move on the map (`+` step,
 `!` hit, `*` blink, `~` leak) and, on screens 70 columns or wider, in a
 sidebar. Some rooms have legacy floor (`:`), which burns: production fire
 (`^`) spreads across it and hurts whatever stands in it, a data flood (`≈`) is
-slow to wade and puts fire out, and thick fog (`░`) blocks sight. When you die,
+slow to wade and puts fire out, and thick fog (`░`) blocks sight. Some bugs
+start asleep (`z`): footsteps, fights and thrown items make noise that wakes
+them, and a NullPointer that hears something it can't see hunts it. When you die,
 the death screen is the stack trace of how it happened; any key starts a new
 run.
 
