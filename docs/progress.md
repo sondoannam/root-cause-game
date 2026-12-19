@@ -3,6 +3,14 @@
 One entry per session, newest first, five lines at most: what changed, what was
 verified and how, what is next.
 
+## 2026-12-19: render budget
+
+- `cargo bench -p root-cause-tui --bench render`: full 80x40 truecolor change
+  0.96 ms and 110 KB; one move 34 us and 119 bytes; screen shake 58 us, 2.9 KB.
+  tmux parses the worst case in 3.9 ms.
+- Decision 0007: 30 fps local and web, 20 over SSH, 4 ms CPU per frame, SSH
+  frames under 8 KB. `p0-render-budget` passes.
+
 ## 2026-12-19: web walk
 
 - `web` crate: Ratzilla 0.3 DOM backend, shared `GameView`; keys read on the

@@ -4,7 +4,7 @@ Date: 2026-12-19
 
 ## Status
 
-Active
+Done, pending merge of PRs #4, #5 and #6
 
 ## Outcome
 
@@ -56,7 +56,7 @@ Out of scope:
 - [x] Local walk (`cargo run -p root-cause-tui`).
 - [x] SSH walk (`cargo run -p root-cause-ssh`, then `ssh -p 2222 127.0.0.1`).
 - [x] Web walk (headless Chrome screenshots: CI run 50468641750 on PR #5).
-- [ ] Render budget.
+- [x] Render budget (decision 0007).
 
 ## Decisions
 
@@ -71,4 +71,6 @@ Out of scope:
 
 ## Result
 
-Pending.
+All phase 0 features pass. One core drives the walking `@` in a local
+terminal, over SSH (4 ms median key-to-frame) and in a browser; frame budget
+in decision 0007.

@@ -19,3 +19,7 @@ root-cause-ui.workspace = true
 
 [lints]
 workspace = true
+
+[[bench]]
+name = "render"
+harness = false
