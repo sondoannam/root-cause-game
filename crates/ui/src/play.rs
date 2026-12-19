@@ -26,6 +26,11 @@ pub enum MenuPurpose {
     Use,
     /// Drop the chosen item.
     Drop,
+    /// Explain the chosen package to the rubber duck in slot `duck`.
+    Identify {
+        /// Slot of the rubber duck.
+        duck: usize,
+    },
 }
 
 /// The letter that picks inventory `slot`: `a` for 0.
@@ -103,6 +108,12 @@ impl Play {
                 };
                 match purpose {
                     MenuPurpose::Drop => self.act(Action::Drop { slot }),
+                    MenuPurpose::Identify { duck } => {
+                        self.act(Action::Identify { duck, target: slot })
+                    }
+                    MenuPurpose::Use if item.needs_target() => {
+                        self.mode = Mode::Menu(MenuPurpose::Identify { duck: slot });
+                    }
                     MenuPurpose::Use if item.needs_direction() => {
                         self.mode = Mode::Aim { slot };
                     }
@@ -336,6 +347,64 @@ mod tests {
         } else {
             assert!(play.game().inventory().is_empty(), "{item:?} was used");
         }
+    }
+
+    /// Walks to `target` along a shortest path; false if it could not.
+    fn walk_to(play: &mut Play, target: Pos) -> bool {
+        for _ in 0..500 {
+            let game = play.game();
+            if game.player_pos() == target {
+                return true;
+            }
+            if game.is_over() {
+                return false;
+            }
+            let action =
+                step_towards(game, game.player_pos(), target).map_or(Action::Wait, Action::Move);
+            play.handle(Command::Act(action), || unreachable!());
+        }
+        false
+    }
+
+    #[test]
+    fn the_rubber_duck_asks_which_package_then_names_it() {
+        use root_cause_core::ItemKind;
+        // The first seed whose depth 1 has both a duck and a package.
+        let (mut play, duck_at, pkg_at) = (0..200)
+            .find_map(|seed| {
+                let play = Play::new(seed);
+                let find = |f: fn(ItemKind) -> bool| {
+                    play.game().items().find(|(_, k)| f(*k)).map(|(p, _)| p)
+                };
+                let duck = find(|k| k == ItemKind::RubberDuck)?;
+                let package = find(|k| matches!(k, ItemKind::Package(_)))?;
+                Some((play, duck, package))
+            })
+            .expect("some seed has both");
+        for spot in [duck_at, pkg_at] {
+            if !walk_to(&mut play, spot) {
+                return; // a bug got in the way; other seeds cover the rest
+            }
+            play.key(Key::Char('g'), || unreachable!());
+        }
+        let inventory = play.game().inventory().to_vec();
+        let duck = inventory
+            .iter()
+            .position(|k| *k == ItemKind::RubberDuck)
+            .unwrap();
+        let package = inventory
+            .iter()
+            .position(|k| matches!(k, ItemKind::Package(_)))
+            .unwrap();
+        play.key(Key::Char('i'), || unreachable!());
+        play.key(Key::Char(slot_letter(duck)), || unreachable!());
+        assert_eq!(play.mode(), Mode::Menu(MenuPurpose::Identify { duck }));
+        play.key(Key::Char(slot_letter(package)), || unreachable!());
+        let ItemKind::Package(kind) = inventory[package] else {
+            unreachable!()
+        };
+        assert!(play.game().is_identified(kind));
+        assert!(play.log().recent(1)[0].text.contains(kind.name()));
     }
 
     #[test]

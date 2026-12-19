@@ -94,8 +94,18 @@ impl<'a> GameView<'a> {
         if self.game.log_turns() > 0 {
             buffs.push_str(&format!(" log {} ", self.game.log_turns()));
         }
+        if self.game.haste_turns() > 0 {
+            buffs.push_str(&format!(" haste {} ", self.game.haste_turns()));
+        }
+        if self.game.slow_turns() > 0 {
+            buffs.push_str(&format!(" slow {} ", self.game.slow_turns()));
+        }
         let hints = if let Mode::Aim { slot } = self.mode {
-            let name = self.game.inventory().get(slot).map_or("item", |i| i.name());
+            let name = self
+                .game
+                .inventory()
+                .get(slot)
+                .map_or_else(|| "item".into(), |i| self.game.item_name(*i));
             Span::styled(
                 format!(" {name}: which direction? Esc cancels"),
                 Style::new().fg(p.player).add_modifier(Modifier::BOLD),
@@ -343,6 +353,7 @@ impl<'a> GameView<'a> {
         let title = match purpose {
             MenuPurpose::Use => "Use which item? Esc cancels",
             MenuPurpose::Drop => "Drop which item? Esc cancels",
+            MenuPurpose::Identify { .. } => "Explain which package to the duck? Esc cancels",
         };
         let width = area.width.min(52);
         let height = (u16::try_from(items.len()).unwrap_or(u16::MAX) + 3).min(area.height);
@@ -367,8 +378,11 @@ impl<'a> GameView<'a> {
                     format!("{} ", item_glyph(*item)),
                     Style::new().fg(p.item).add_modifier(Modifier::BOLD),
                 ),
-                Span::styled(item.name(), Style::new().fg(p.status)),
-                Span::styled(format!("  {}", item.description()), Style::new().fg(p.dim)),
+                Span::styled(self.game.item_name(*item), Style::new().fg(p.status)),
+                Span::styled(
+                    format!("  {}", self.game.item_description(*item)),
+                    Style::new().fg(p.dim),
+                ),
             ]));
         }
         Paragraph::new(lines)
@@ -507,6 +521,8 @@ const fn item_glyph(item: ItemKind) -> &'static str {
         ItemKind::Sudo => "$",
         ItemKind::LogFile => "?",
         ItemKind::RmRf => "/",
+        ItemKind::RubberDuck => "d",
+        ItemKind::Package(_) => "&",
     }
 }
 

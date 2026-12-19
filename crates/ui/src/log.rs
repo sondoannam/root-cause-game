@@ -108,12 +108,29 @@ impl MessageLog {
                     self.push(format!("{blocks} leaked blocks are freed."), false);
                 }
                 Event::PickedUp { item } => {
-                    self.push(format!("You pick up the {}.", item.name()), false);
+                    self.push(format!("You pick up the {}.", game.item_name(item)), false);
                 }
                 Event::Dropped { item } => {
-                    self.push(format!("You drop the {}.", item.name()), false);
+                    self.push(format!("You drop the {}.", game.item_name(item)), false);
                 }
-                Event::Used { item } => self.push(used(item).into(), false),
+                Event::Used { item } => match item {
+                    ItemKind::Package(package) => {
+                        self.push(
+                            format!("You install {}.", game.package_code(package)),
+                            false,
+                        );
+                    }
+                    _ => self.push(used(item).into(), false),
+                },
+                Event::Identified { package } => self.push(
+                    format!(
+                        "{} is {}: {}.",
+                        game.package_code(package),
+                        package.name(),
+                        package.description()
+                    ),
+                    package.is_malicious(),
+                ),
                 Event::ItemRefused { reason } => self.push(refused(reason).into(), false),
                 Event::Won => {
                     self.push("You find the root cause. The build is green.".into(), false)
@@ -144,6 +161,8 @@ const fn used(item: ItemKind) -> &'static str {
         ItemKind::Sudo => "You run sudo. Your hits land twice as hard.",
         ItemKind::LogFile => "You open the log file. You see further.",
         ItemKind::RmRf => "rm -rf: the wall is gone.",
+        ItemKind::RubberDuck => "You explain the package to the rubber duck.",
+        ItemKind::Package(_) => "You install the package.",
     }
 }
 
@@ -156,6 +175,9 @@ const fn refused(reason: Refusal) -> &'static str {
         Refusal::NoRoomToDrop => "Something already lies here.",
         Refusal::NeedsDirection => "That needs a direction.",
         Refusal::NothingToDelete => "There is no wall there that rm -rf can delete.",
+        Refusal::NotAPackage => "The rubber duck only listens to packages.",
+        Refusal::AlreadyKnown => "You already know what that package does.",
+        Refusal::NeedsTarget => "Pick a package to explain to the duck.",
     }
 }
 

@@ -23,7 +23,7 @@ pub use game::{
     Outcome, Refusal,
 };
 pub use geom::{Dir, Pos};
-pub use items::ItemKind;
+pub use items::{ItemKind, PackageKind};
 pub use map::{Map, Tile};
 
 #[cfg(test)]
