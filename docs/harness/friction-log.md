@@ -30,3 +30,15 @@ environment.
 - Gap: capability; owner: harness (CLAUDE.md should say what to do when
   repo subagents are unavailable).
 - Handled by:
+
+### 2026-12-19: local clippy older than CI clippy
+- Task: p0-rng (PR #4)
+- What happened: `scripts/check.sh` passed locally on Rust 1.97, but CI
+  (latest stable, 1.100) failed on a lint the older clippy does not have.
+- Evidence: CI `rust (ubuntu-latest)`: "using `chunks_exact_mut` with a
+  constant chunk size" in `crates/core/src/rng.rs`; local `cargo --version`
+  was 1.97.0 until `rustup update stable`.
+- Cost: one red CI round and a fix commit.
+- Gap: environment; owner: harness (no pinned toolchain; CI and agents can
+  run different clippy versions).
+- Handled by:
