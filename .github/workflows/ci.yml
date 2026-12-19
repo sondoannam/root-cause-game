@@ -60,6 +60,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: wasm32-unknown-unknown
+          components: clippy
       - uses: Swatinem/rust-cache@v2
       - name: Install wasm-bindgen-cli at the Cargo.lock version
         run: |
@@ -67,6 +68,8 @@ jobs:
           curl -sSfL "https://github.com/rustwasm/wasm-bindgen/releases/download/${v}/wasm-bindgen-${v}-x86_64-unknown-linux-musl.tar.gz" \
             | sudo tar -xz --strip-components=1 -C /usr/local/bin "wasm-bindgen-${v}-x86_64-unknown-linux-musl/wasm-bindgen"
           wasm-bindgen --version
+      - name: Clippy for the browser target
+        run: cargo clippy -p root-cause-web --target wasm32-unknown-unknown --locked -- -D warnings
       - name: Build the site
         run: bash scripts/build-web.sh
       - name: Headless browser smoke test

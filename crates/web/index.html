@@ -18,12 +18,7 @@
   <body>
     <script type="module">
       import init from "./root-cause-web.js";
-      await init();
-      // Ratzilla listens for keys on its grid, which only gets them when
-      // focused: focus it at once, and again whenever the page is clicked.
-      const focusGrid = () => document.querySelector("[tabindex]")?.focus();
-      focusGrid();
-      document.addEventListener("click", focusGrid);
+      init();
     </script>
   </body>
 </html>

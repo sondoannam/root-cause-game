@@ -54,9 +54,17 @@ async function playerColumn(page) {
   const after = await playerColumn(page);
   await page.screenshot({ path: path.join(outDir, "2-after-l.png") });
   const status = await page.evaluate(() => document.body.innerText.includes("turn 1"));
+
+  // Keys must still work after the window is resized (Ratzilla rebuilds its
+  // grid on resize).
+  await page.setViewportSize({ width: 900, height: 480 });
+  await page.waitForTimeout(300);
+  await page.keyboard.press("h");
+  await page.waitForFunction(() => document.body.innerText.includes("turn 2"), null, { timeout: 5000 });
+  await page.screenshot({ path: path.join(outDir, "3-after-resize-and-h.png") });
   await browser.close();
 
-  console.log(`rows ${before.rows}; @ moved from (${before.x},${before.y}) to (${after.x},${after.y}); turn 1 shown: ${status}`);
+  console.log(`rows ${before.rows}; @ moved from (${before.x},${before.y}) to (${after.x},${after.y}); turn 1 shown: ${status}; keys still work after a resize`);
   if (errors.length) {
     console.error("page errors:\n" + errors.join("\n"));
     process.exit(1);

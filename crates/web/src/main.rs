@@ -7,44 +7,67 @@ mod browser {
     use std::io;
     use std::rc::Rc;
 
-    use ratzilla::event::{KeyCode, KeyEvent};
     use ratzilla::ratatui::Terminal;
     use ratzilla::{DomBackend, WebRenderer};
     use root_cause_core::Game;
     use root_cause_ui::{ColorMode, Command, GameView, Key, Palette, command_for};
+    use wasm_bindgen::JsCast;
+    use wasm_bindgen::closure::Closure;
+    use web_sys::KeyboardEvent;
 
-    /// The browser's key event, as the shared [`Key`].
-    fn decode(key: &KeyEvent) -> Option<Key> {
-        if key.ctrl {
+    /// A DOM `keydown`, as the shared [`Key`].
+    fn decode(event: &KeyboardEvent) -> Option<Key> {
+        if event.ctrl_key() || event.meta_key() || event.alt_key() {
             return None;
         }
-        Some(match key.code {
-            KeyCode::Char(c) => Key::Char(c),
-            KeyCode::Up => Key::Up,
-            KeyCode::Down => Key::Down,
-            KeyCode::Left => Key::Left,
-            KeyCode::Right => Key::Right,
-            KeyCode::Esc => Key::Esc,
-            _ => return None,
+        let key = event.key();
+        Some(match key.as_str() {
+            "ArrowUp" => Key::Up,
+            "ArrowDown" => Key::Down,
+            "ArrowLeft" => Key::Left,
+            "ArrowRight" => Key::Right,
+            "Escape" => Key::Esc,
+            _ => {
+                let mut chars = key.chars();
+                match (chars.next(), chars.next()) {
+                    (Some(c), None) => Key::Char(c),
+                    _ => return None,
+                }
+            }
         })
+    }
+
+    fn js_error(context: &str) -> impl Fn(wasm_bindgen::JsValue) -> io::Error + '_ {
+        move |e| io::Error::other(format!("{context}: {e:?}"))
     }
 
     pub fn run() -> io::Result<()> {
         let game = Rc::new(RefCell::new(
             Game::sandbox(42).map_err(|e| io::Error::other(format!("{e:?}")))?,
         ));
-        let mut terminal = Terminal::new(DomBackend::new()?)?;
-        terminal
-            .on_key_event({
-                let game = Rc::clone(&game);
-                move |key| {
-                    // A browser tab has nothing to quit to; q is ignored.
-                    if let Some(Command::Act(action)) = decode(&key).and_then(command_for) {
-                        game.borrow_mut().apply(action);
-                    }
+
+        // Keys are read on the whole window rather than through Ratzilla's
+        // grid handler: Ratzilla 0.3.1 rebuilds the grid element after a
+        // window resize and the handler attached to the old one is lost, and
+        // a grid handler also needs focus before any key works.
+        let on_key = Closure::<dyn FnMut(KeyboardEvent)>::new({
+            let game = Rc::clone(&game);
+            move |event: KeyboardEvent| {
+                // A browser tab has nothing to quit to; q is ignored.
+                if let Some(Command::Act(action)) = decode(&event).and_then(command_for) {
+                    event.prevent_default();
+                    game.borrow_mut().apply(action);
                 }
-            })
-            .map_err(|e| io::Error::other(format!("{e:?}")))?;
+            }
+        });
+        let window = web_sys::window().ok_or_else(|| io::Error::other("no window"))?;
+        window
+            .add_event_listener_with_callback("keydown", on_key.as_ref().unchecked_ref())
+            .map_err(js_error("keydown listener"))?;
+        // The listener lives as long as the page.
+        on_key.forget();
+
+        let terminal = Terminal::new(DomBackend::new()?)?;
         let palette = Palette::new(ColorMode::TrueColor);
         terminal.draw_web(move |f| {
             f.render_widget(GameView::new(&game.borrow(), palette), f.area());
