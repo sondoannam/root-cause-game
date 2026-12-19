@@ -4,7 +4,7 @@ use std::io;
 
 use ratatui::DefaultTerminal;
 use ratatui::crossterm::event::{self, Event, KeyCode, KeyEvent, KeyModifiers};
-use root_cause_ui::{ColorMode, Flow, GameView, Key, Palette, Play, command_for};
+use root_cause_ui::{ColorMode, Flow, GameView, Key, Palette, Play};
 
 fn main() -> io::Result<()> {
     let seed = parse_seed(std::env::args().skip(1)).unwrap_or_else(|message| {
@@ -22,7 +22,7 @@ fn main() -> io::Result<()> {
 fn run(terminal: &mut DefaultTerminal, mut play: Play, palette: Palette) -> io::Result<()> {
     loop {
         terminal.draw(|frame| {
-            let view = GameView::new(play.game(), palette).with_log(play.log());
+            let view = GameView::of(&play, palette);
             frame.render_widget(view, frame.area());
         })?;
         // Resize events need no handling beyond the redraw at the top of the loop.
@@ -32,11 +32,9 @@ fn run(terminal: &mut DefaultTerminal, mut play: Play, palette: Palette) -> io::
         if !key.is_press() {
             continue;
         }
-        let Some(command) = decode(key).and_then(command_for) else {
-            continue;
-        };
+        let Some(key) = decode(key) else { continue };
         // A restart after death gets a new seed, even under --seed.
-        if play.handle(command, fresh_seed) == Flow::Quit {
+        if play.key(key, fresh_seed) == Flow::Quit {
             return Ok(());
         }
     }

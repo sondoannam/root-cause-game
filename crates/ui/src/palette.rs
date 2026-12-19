@@ -50,6 +50,8 @@ pub struct Palette {
     pub bug: Color,
     /// Damage to the player and low health.
     pub danger: Color,
+    /// Items on the floor and in menus.
+    pub item: Color,
 }
 
 impl Palette {
@@ -66,6 +68,7 @@ impl Palette {
                 dim: Color::Rgb(120, 130, 140),
                 bug: Color::Rgb(235, 110, 200),
                 danger: Color::Rgb(255, 95, 95),
+                item: Color::Rgb(110, 190, 255),
             },
             ColorMode::Ansi256 => Self {
                 player: Color::Indexed(221),
@@ -77,6 +80,7 @@ impl Palette {
                 dim: Color::Indexed(244),
                 bug: Color::Indexed(206),
                 danger: Color::Indexed(203),
+                item: Color::Indexed(75),
             },
             ColorMode::Ansi16 => Self {
                 player: Color::LightYellow,
@@ -88,6 +92,7 @@ impl Palette {
                 dim: Color::DarkGray,
                 bug: Color::LightMagenta,
                 danger: Color::LightRed,
+                item: Color::LightCyan,
             },
         }
     }
@@ -119,7 +124,7 @@ mod tests {
     fn ansi16_uses_only_basic_colors() {
         let p = Palette::new(ColorMode::Ansi16);
         for c in [
-            p.player, p.wall, p.floor, p.stairs, p.memory, p.status, p.dim, p.bug, p.danger,
+            p.player, p.wall, p.floor, p.stairs, p.memory, p.status, p.dim, p.bug, p.danger, p.item,
         ] {
             assert!(!matches!(c, Color::Rgb(..) | Color::Indexed(_)), "{c:?}");
         }

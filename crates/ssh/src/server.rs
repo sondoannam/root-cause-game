@@ -13,7 +13,7 @@ use ratatui::crossterm::execute;
 use ratatui::crossterm::terminal::{EnterAlternateScreen, LeaveAlternateScreen};
 use ratatui::layout::{Rect, Size};
 use ratatui::{Terminal, TerminalOptions, Viewport};
-use root_cause_ui::{ColorMode, Flow, GameView, Palette, Play, command_for};
+use root_cause_ui::{ColorMode, Flow, GameView, Palette, Play};
 use russh::server::{Auth, Handler, Msg, Server, Session};
 use russh::{Channel, ChannelId, Pty};
 
@@ -126,7 +126,7 @@ impl Connection {
         if let Some(terminal) = &mut self.terminal {
             let (play, palette) = (&self.play, self.palette);
             terminal.draw(|f| {
-                let view = GameView::new(play.game(), palette).with_log(play.log());
+                let view = GameView::of(play, palette);
                 f.render_widget(view, f.area());
             })?;
         }
@@ -267,10 +267,7 @@ impl Handler for Connection {
         session: &mut Session,
     ) -> Result<(), Self::Error> {
         for key in self.input.feed(data) {
-            let Some(command) = command_for(key) else {
-                continue;
-            };
-            if self.play.handle(command, rand::random) == Flow::Quit {
+            if self.play.key(key, rand::random) == Flow::Quit {
                 return self.quit(channel, session);
             }
         }

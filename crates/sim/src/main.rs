@@ -2,14 +2,15 @@
 //!
 //! A simple bot plays seeded runs straight through the core, with no screen.
 //! It sees the whole map (it is a robustness check, not a fair player): it
-//! hits any bug next to it, otherwise walks the shortest path to the stairs
-//! and takes them. Any panic in the rules fails the process; the summary
+//! drinks coffee when hurt, runs sudo before a fight, picks up what it walks
+//! over, hits any bug next to it, otherwise walks the shortest path to the
+//! stairs and takes them. Any panic in the rules fails the process; the summary
 //! line is for balancing.
 
 use std::collections::VecDeque;
 use std::process::ExitCode;
 
-use root_cause_core::{Action, Dir, Game, Kind, Outcome, Pos, Tile};
+use root_cause_core::{Action, Dir, Game, ItemKind, Kind, Outcome, Pos, Tile};
 
 /// How one run ended.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -30,6 +31,29 @@ struct Report {
 /// The bot's next action.
 fn choose(game: &Game) -> Action {
     let me = game.player_pos();
+    let slot_of = |kind| game.inventory().iter().position(|k| *k == kind);
+    // Drink coffee when hurt.
+    if game.player_hp().0 <= 8
+        && let Some(slot) = slot_of(ItemKind::Coffee)
+    {
+        return Action::Use { slot, dir: None };
+    }
+    let bug_next_to_me = Dir::ALL.iter().any(|d| {
+        let at = me.step(*d);
+        game.entities()
+            .any(|(_, e)| e.pos == at && !matches!(e.kind, Kind::Player | Kind::LeakedBlock))
+    });
+    // Run sudo just before a fight.
+    if bug_next_to_me
+        && game.sudo_turns() == 0
+        && let Some(slot) = slot_of(ItemKind::Sudo)
+    {
+        return Action::Use { slot, dir: None };
+    }
+    // Pick up whatever lies underfoot.
+    if game.items().any(|(p, _)| p == me) && game.inventory().len() < 10 {
+        return Action::PickUp;
+    }
     // Hit a bug standing next to us; leaked blocks only when they are in the way.
     if let Some(dir) = Dir::ALL.iter().copied().find(|d| {
         let at = me.step(*d);

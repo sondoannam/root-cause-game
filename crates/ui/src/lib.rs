@@ -15,5 +15,5 @@ mod view;
 pub use input::{Command, Key, command_for};
 pub use log::{LOG_CAPACITY, Message, MessageLog};
 pub use palette::{ColorMode, Palette};
-pub use play::{Flow, Play};
+pub use play::{Flow, MenuPurpose, Mode, Play, slot_letter};
 pub use view::{GameView, LOG_ROWS, MIN_HEIGHT, MIN_WIDTH, SIDEBAR_MIN_WIDTH, SIDEBAR_WIDTH};

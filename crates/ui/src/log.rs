@@ -1,6 +1,6 @@
 //! The message log: what happened, in words, with repeats folded together.
 
-use root_cause_core::{Event, Game, Kind};
+use root_cause_core::{Event, Game, ItemKind, Kind, Refusal};
 
 /// How many lines the log keeps.
 pub const LOG_CAPACITY: usize = 100;
@@ -107,6 +107,14 @@ impl MessageLog {
                 Event::Freed { blocks } if blocks > 0 => {
                     self.push(format!("{blocks} leaked blocks are freed."), false);
                 }
+                Event::PickedUp { item } => {
+                    self.push(format!("You pick up the {}.", item.name()), false);
+                }
+                Event::Dropped { item } => {
+                    self.push(format!("You drop the {}.", item.name()), false);
+                }
+                Event::Used { item } => self.push(used(item).into(), false),
+                Event::ItemRefused { reason } => self.push(refused(reason).into(), false),
                 Event::Won => {
                     self.push("You find the root cause. The build is green.".into(), false)
                 }
@@ -126,6 +134,28 @@ impl MessageLog {
     /// The last `n` lines, oldest first.
     pub fn recent(&self, n: usize) -> &[Message] {
         &self.lines[self.lines.len().saturating_sub(n)..]
+    }
+}
+
+/// What using an item reads like.
+const fn used(item: ItemKind) -> &'static str {
+    match item {
+        ItemKind::Coffee => "You drink the coffee. You feel awake.",
+        ItemKind::Sudo => "You run sudo. Your hits land twice as hard.",
+        ItemKind::LogFile => "You open the log file. You see further.",
+        ItemKind::RmRf => "rm -rf: the wall is gone.",
+    }
+}
+
+/// Why an item action did nothing, in words.
+const fn refused(reason: Refusal) -> &'static str {
+    match reason {
+        Refusal::NothingHere => "There is nothing here to pick up.",
+        Refusal::InventoryFull => "Your inventory is full.",
+        Refusal::NoSuchItem => "You have no such item.",
+        Refusal::NoRoomToDrop => "Something already lies here.",
+        Refusal::NeedsDirection => "That needs a direction.",
+        Refusal::NothingToDelete => "There is no wall there that rm -rf can delete.",
     }
 }
 

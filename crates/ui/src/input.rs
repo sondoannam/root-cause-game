@@ -26,13 +26,17 @@ pub enum Key {
 pub enum Command {
     /// Hand this action to the game.
     Act(Action),
+    /// Open the inventory to use an item.
+    OpenUse,
+    /// Open the inventory to drop an item.
+    OpenDrop,
     /// Leave the game.
     Quit,
 }
 
 /// The default keymap: vi-keys (`hjkl` plus `yubn` for diagonals), arrows,
-/// the number row as a numpad, `.` or `5` to wait, `>` to descend, `q`, Esc or
-/// Ctrl+C to quit.
+/// the number row as a numpad, `.` or `5` to wait, `>` to descend, `g` to pick
+/// up, `i` or `a` to use an item, `d` to drop one, `q`, Esc or Ctrl+C to quit.
 pub fn command_for(key: Key) -> Option<Command> {
     use Command::{Act, Quit};
     let dir = |d| Some(Act(Action::Move(d)));
@@ -47,6 +51,9 @@ pub fn command_for(key: Key) -> Option<Command> {
         Key::Char('n' | '3') => dir(Dir::SE),
         Key::Char('.' | '5') => Some(Act(Action::Wait)),
         Key::Char('>') => Some(Act(Action::Descend)),
+        Key::Char('g' | ',') => Some(Act(Action::PickUp)),
+        Key::Char('i' | 'a') => Some(Command::OpenUse),
+        Key::Char('d') => Some(Command::OpenDrop),
         Key::Char('q') | Key::Esc | Key::CtrlC => Some(Quit),
         Key::Char(_) => None,
     }

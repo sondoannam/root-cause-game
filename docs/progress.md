@@ -3,6 +3,15 @@
 One entry per session, newest first, five lines at most: what changed, what was
 verified and how, what is next.
 
+## 2026-12-19: phase 2, items
+
+- Items on the floor (`c` coffee, `$` sudo, `?` log file, `/` rm -rf), a
+  10-slot inventory, `g` pick up, `i`/`a` use, `d` drop; rm -rf asks for a
+  direction and never deletes the map edge. `ui::Play::key` owns menu modes,
+  so all front ends share them; Esc closes a menu instead of quitting.
+- Verified: unit tests per item, one scripted run using all four, a key-driven
+  menu test, tmux run (seed 42 log file). Bot: 98 of 100 won.
+
 ## 2026-12-19: phase 2, Dijkstra maps
 
 - `core::dijkstra`: integer distance fields (diagonal = 1) from weighted

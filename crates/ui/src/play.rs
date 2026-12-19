@@ -1,9 +1,40 @@
 //! A session: the run, its log, and what keys do when the run is over.
 
-use root_cause_core::Game;
+use root_cause_core::{Action, Game, ItemKind};
 
-use crate::input::Command;
+use crate::input::{Command, Key, command_for};
 use crate::log::MessageLog;
+
+/// What keys mean right now.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Mode {
+    /// Moving and fighting.
+    Play,
+    /// Choosing an inventory slot with a letter.
+    Menu(MenuPurpose),
+    /// Choosing a direction for the item in a slot.
+    Aim {
+        /// The slot being used.
+        slot: usize,
+    },
+}
+
+/// What the inventory menu is for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MenuPurpose {
+    /// Use the chosen item.
+    Use,
+    /// Drop the chosen item.
+    Drop,
+}
+
+/// The letter that picks inventory `slot`: `a` for 0.
+pub fn slot_letter(slot: usize) -> char {
+    u8::try_from(slot)
+        .ok()
+        .and_then(|s| b'a'.checked_add(s))
+        .map_or('?', char::from)
+}
 
 /// What the front end should do after a command.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -20,6 +51,7 @@ pub enum Flow {
 pub struct Play {
     game: Game,
     log: MessageLog,
+    mode: Mode,
 }
 
 impl Play {
@@ -33,6 +65,7 @@ impl Play {
         Self {
             game: Game::new_run(seed),
             log,
+            mode: Mode::Play,
         }
     }
 
@@ -46,6 +79,63 @@ impl Play {
         &self.log
     }
 
+    /// What keys mean right now; the view draws menus from it.
+    pub const fn mode(&self) -> Mode {
+        self.mode
+    }
+
+    /// Handles one key press. In menus, letters pick a slot and Esc backs
+    /// out; everywhere else the keymap in [`command_for`] applies.
+    pub fn key(&mut self, key: Key, fresh_seed: impl FnOnce() -> u64) -> Flow {
+        match self.mode {
+            Mode::Play => match command_for(key) {
+                Some(command) => self.handle(command, fresh_seed),
+                None => Flow::Continue,
+            },
+            Mode::Menu(purpose) => {
+                self.mode = Mode::Play;
+                let Key::Char(c) = key else {
+                    return Flow::Continue;
+                };
+                let slot = (c as usize).wrapping_sub('a' as usize);
+                let Some(&item) = self.game.inventory().get(slot) else {
+                    return Flow::Continue;
+                };
+                match purpose {
+                    MenuPurpose::Drop => self.act(Action::Drop { slot }),
+                    MenuPurpose::Use if item.needs_direction() => {
+                        self.mode = Mode::Aim { slot };
+                    }
+                    MenuPurpose::Use => self.act(Action::Use { slot, dir: None }),
+                }
+                Flow::Continue
+            }
+            Mode::Aim { slot } => {
+                self.mode = Mode::Play;
+                if let Some(Command::Act(Action::Move(dir))) = command_for(key) {
+                    self.act(Action::Use {
+                        slot,
+                        dir: Some(dir),
+                    });
+                }
+                Flow::Continue
+            }
+        }
+    }
+
+    fn act(&mut self, action: Action) {
+        let events = self.game.apply(action);
+        self.log.record(&self.game, &events);
+    }
+
+    /// The item being aimed, while choosing a direction.
+    pub fn aiming(&self) -> Option<ItemKind> {
+        match self.mode {
+            Mode::Aim { slot } => self.game.inventory().get(slot).copied(),
+            _ => None,
+        }
+    }
+
     /// Carries out `command`. Once the run is over, any game key starts a new
     /// run from `fresh_seed`.
     pub fn handle(&mut self, command: Command, fresh_seed: impl FnOnce() -> u64) -> Flow {
@@ -56,8 +146,23 @@ impl Play {
                 Flow::Continue
             }
             Command::Act(action) => {
-                let events = self.game.apply(action);
-                self.log.record(&self.game, &events);
+                self.act(action);
+                Flow::Continue
+            }
+            Command::OpenUse | Command::OpenDrop if self.game.is_over() => {
+                *self = Self::new(fresh_seed());
+                Flow::Continue
+            }
+            Command::OpenUse | Command::OpenDrop if self.game.inventory().is_empty() => {
+                self.log.push("You carry nothing.".into(), false);
+                Flow::Continue
+            }
+            Command::OpenUse => {
+                self.mode = Mode::Menu(MenuPurpose::Use);
+                Flow::Continue
+            }
+            Command::OpenDrop => {
+                self.mode = Mode::Menu(MenuPurpose::Drop);
                 Flow::Continue
             }
         }
@@ -186,6 +291,59 @@ mod tests {
         };
         assert!(text.contains("process exited with code 0"), "{text}");
         assert!(text.contains("root cause found at depth 5"), "{text}");
+    }
+
+    #[test]
+    fn items_are_picked_up_dropped_and_used_through_menus() {
+        let mut play = Play::new(5);
+        let target = play.game().items().next().expect("depth 1 has items").0;
+        for _ in 0..500 {
+            let game = play.game();
+            if game.player_pos() == target || game.is_over() {
+                break;
+            }
+            let action =
+                step_towards(game, game.player_pos(), target).map_or(Action::Wait, Action::Move);
+            play.handle(Command::Act(action), || unreachable!());
+        }
+        assert_eq!(play.game().player_pos(), target, "walked to the item");
+        play.key(Key::Char('g'), || unreachable!());
+        assert_eq!(play.game().inventory().len(), 1);
+
+        play.key(Key::Char('i'), || unreachable!());
+        assert_eq!(play.mode(), Mode::Menu(MenuPurpose::Use));
+        assert_eq!(
+            play.key(Key::Esc, || unreachable!()),
+            Flow::Continue,
+            "Esc closes the menu, not the game"
+        );
+        assert_eq!(play.mode(), Mode::Play);
+
+        play.key(Key::Char('d'), || unreachable!());
+        play.key(Key::Char('a'), || unreachable!());
+        assert!(play.game().inventory().is_empty());
+        assert!(play.game().items().any(|(p, _)| p == target));
+
+        play.key(Key::Char('g'), || unreachable!());
+        let item = play.game().inventory()[0];
+        play.key(Key::Char('i'), || unreachable!());
+        play.key(Key::Char('a'), || unreachable!());
+        if item.needs_direction() {
+            assert_eq!(play.mode(), Mode::Aim { slot: 0 });
+            assert_eq!(play.aiming(), Some(item));
+            play.key(Key::Esc, || unreachable!());
+            assert_eq!(play.game().inventory().len(), 1, "cancelled");
+        } else {
+            assert!(play.game().inventory().is_empty(), "{item:?} was used");
+        }
+    }
+
+    #[test]
+    fn an_empty_inventory_opens_no_menu() {
+        let mut play = Play::new(1);
+        play.key(Key::Char('i'), || unreachable!());
+        assert_eq!(play.mode(), Mode::Play);
+        assert_eq!(play.log().recent(1)[0].text, "You carry nothing.");
     }
 
     #[test]
