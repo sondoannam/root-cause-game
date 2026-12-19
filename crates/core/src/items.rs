@@ -11,6 +11,76 @@ pub const SUDO_TURNS: u32 = 10;
 pub const LOG_TURNS: u32 = 50;
 /// Extra sight radius while a log file is open.
 pub const LOG_SIGHT_BONUS: i32 = 4;
+/// Turns a cron job hastes, or a cryptominer slows, the player.
+pub const SPEED_TURNS: u32 = 10;
+/// Damage a malware package does; it never kills on its own.
+pub const MALWARE_DAMAGE: i32 = 5;
+
+/// What an unidentified package really does. Names are shuffled per run, so
+/// players learn by installing, by asking the rubber duck, or the hard way.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum PackageKind {
+    /// Restores all hit points.
+    Hotfix,
+    /// Teleports the player to a random free tile on this depth.
+    Rollback,
+    /// The player acts twice per turn for [`SPEED_TURNS`] turns.
+    CronJob,
+    /// Malicious: [`MALWARE_DAMAGE`] damage, never below 1 HP.
+    Malware,
+    /// Malicious: the player acts every other turn for [`SPEED_TURNS`] turns.
+    Cryptominer,
+    /// Malicious: a NullPointer appears next to the player.
+    DependencyConfusion,
+}
+
+impl PackageKind {
+    /// Every kind, in a fixed order.
+    pub const ALL: [PackageKind; 6] = [
+        PackageKind::Hotfix,
+        PackageKind::Rollback,
+        PackageKind::CronJob,
+        PackageKind::Malware,
+        PackageKind::Cryptominer,
+        PackageKind::DependencyConfusion,
+    ];
+
+    /// What it turns out to be.
+    pub const fn name(self) -> &'static str {
+        match self {
+            PackageKind::Hotfix => "hotfix",
+            PackageKind::Rollback => "rollback",
+            PackageKind::CronJob => "cron job",
+            PackageKind::Malware => "malware",
+            PackageKind::Cryptominer => "cryptominer",
+            PackageKind::DependencyConfusion => "dependency confusion",
+        }
+    }
+
+    /// What it does once known, in one line.
+    pub const fn description(self) -> &'static str {
+        match self {
+            PackageKind::Hotfix => "restores all HP",
+            PackageKind::Rollback => "teleports you somewhere on this depth",
+            PackageKind::CronJob => "you act twice per turn for 10 turns",
+            PackageKind::Malware => "malicious: 5 damage",
+            PackageKind::Cryptominer => "malicious: you act every other turn for 10 turns",
+            PackageKind::DependencyConfusion => "malicious: a NullPointer appears next to you",
+        }
+    }
+
+    /// Whether it hurts whoever installs it.
+    pub const fn is_malicious(self) -> bool {
+        matches!(
+            self,
+            PackageKind::Malware | PackageKind::Cryptominer | PackageKind::DependencyConfusion
+        )
+    }
+
+    pub(crate) const fn index(self) -> usize {
+        self as usize
+    }
+}
 
 /// What an item is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -23,35 +93,65 @@ pub enum ItemKind {
     LogFile,
     /// Deletes one wall next to the player; the map edge stays.
     RmRf,
+    /// Identifies one package in the inventory.
+    RubberDuck,
+    /// An unidentified package; see [`PackageKind`].
+    Package(PackageKind),
 }
 
 impl ItemKind {
-    /// Every kind, in a fixed order.
-    pub const ALL: [ItemKind; 4] = [
+    /// The tools: items whose effect is known from the start.
+    pub const TOOLS: [ItemKind; 4] = [
         ItemKind::Coffee,
         ItemKind::Sudo,
         ItemKind::LogFile,
         ItemKind::RmRf,
     ];
 
-    /// The name players read.
+    /// Every kind, in a fixed order.
+    pub const ALL: [ItemKind; 11] = [
+        ItemKind::Coffee,
+        ItemKind::Sudo,
+        ItemKind::LogFile,
+        ItemKind::RmRf,
+        ItemKind::RubberDuck,
+        ItemKind::Package(PackageKind::Hotfix),
+        ItemKind::Package(PackageKind::Rollback),
+        ItemKind::Package(PackageKind::CronJob),
+        ItemKind::Package(PackageKind::Malware),
+        ItemKind::Package(PackageKind::Cryptominer),
+        ItemKind::Package(PackageKind::DependencyConfusion),
+    ];
+
+    /// The name of a tool. Packages have per-run names: ask
+    /// `Game::item_name`.
     pub const fn name(self) -> &'static str {
         match self {
             ItemKind::Coffee => "coffee",
             ItemKind::Sudo => "sudo",
             ItemKind::LogFile => "log file",
             ItemKind::RmRf => "rm -rf",
+            ItemKind::RubberDuck => "rubber duck",
+            ItemKind::Package(_) => "package",
         }
     }
 
-    /// What it does, in one line.
+    /// What a tool does, in one line. Packages: ask
+    /// `Game::item_description`.
     pub const fn description(self) -> &'static str {
         match self {
             ItemKind::Coffee => "restores 8 HP",
             ItemKind::Sudo => "double damage for 10 turns",
             ItemKind::LogFile => "see 4 tiles further for 50 turns",
             ItemKind::RmRf => "deletes one wall next to you",
+            ItemKind::RubberDuck => "explain a package to it to learn what it does",
+            ItemKind::Package(_) => "unknown; install it to find out",
         }
+    }
+
+    /// Whether using it needs another inventory item as its target.
+    pub const fn needs_target(self) -> bool {
+        matches!(self, ItemKind::RubberDuck)
     }
 
     /// Whether using it needs a direction.
@@ -63,7 +163,8 @@ impl ItemKind {
     pub(crate) const fn weight(self) -> u32 {
         match self {
             ItemKind::Coffee => 4,
-            ItemKind::Sudo | ItemKind::LogFile | ItemKind::RmRf => 2,
+            ItemKind::Sudo | ItemKind::LogFile | ItemKind::RmRf | ItemKind::RubberDuck => 2,
+            ItemKind::Package(_) => 1,
         }
     }
 }
@@ -79,6 +180,17 @@ mod tests {
             .filter(|k| k.needs_direction())
             .collect();
         assert_eq!(directed, [ItemKind::RmRf]);
+    }
+
+    #[test]
+    fn package_indices_match_their_order() {
+        for (i, k) in PackageKind::ALL.iter().enumerate() {
+            assert_eq!(k.index(), i);
+        }
+        assert_eq!(
+            PackageKind::ALL.iter().filter(|k| k.is_malicious()).count(),
+            3
+        );
     }
 
     #[test]

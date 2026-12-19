@@ -13,7 +13,8 @@ use crate::dijkstra::DijkstraMap;
 use crate::fov::{self, Visibility};
 use crate::geom::{Dir, Pos};
 use crate::items::{
-    COFFEE_HEAL, INVENTORY_SLOTS, ItemKind, LOG_SIGHT_BONUS, LOG_TURNS, SUDO_TURNS,
+    COFFEE_HEAL, INVENTORY_SLOTS, ItemKind, LOG_SIGHT_BONUS, LOG_TURNS, MALWARE_DAMAGE,
+    PackageKind, SPEED_TURNS, SUDO_TURNS,
 };
 use crate::map::{Map, MapParseError, Tile};
 use crate::mapgen::{self, Level};
@@ -71,6 +72,13 @@ pub enum Action {
     Drop {
         /// Inventory slot, from 0.
         slot: usize,
+    },
+    /// Explain the package in `target` to the rubber duck in `duck`.
+    Identify {
+        /// Slot of the rubber duck.
+        duck: usize,
+        /// Slot of the package.
+        target: usize,
     },
 }
 
@@ -152,6 +160,11 @@ pub enum Event {
     Used {
         /// What.
         item: ItemKind,
+    },
+    /// The player learned what a package does.
+    Identified {
+        /// The package.
+        package: PackageKind,
     },
     /// An action on items could not happen. Costs no turn.
     ItemRefused {
@@ -236,6 +249,29 @@ pub enum Refusal {
     NeedsDirection,
     /// `rm -rf` was aimed at something that is not a deletable wall.
     NothingToDelete,
+    /// The rubber duck only explains packages.
+    NotAPackage,
+    /// That package is already known.
+    AlreadyKnown,
+    /// The item needs another item as its target; use `Identify`.
+    NeedsTarget,
+}
+
+/// Six distinct hex codes per run, one per package kind, drawn from their
+/// own stream copy so they never shift the map or the fights.
+fn package_codes(seed: u64) -> [u16; 6] {
+    let mut rng = RunRng::new(seed);
+    let names = rng.stream(Stream::Cosmetic);
+    let mut codes = [0u16; 6];
+    let mut i = 0;
+    while i < codes.len() {
+        let code = u16::try_from(names.next_u32() & 0xffff).unwrap_or(0);
+        if !codes[..i].contains(&code) {
+            codes[i] = code;
+            i += 1;
+        }
+    }
+    codes
 }
 
 /// The sandbox map from phase 0: rooms and doors, no stairs, no bugs.
@@ -278,6 +314,10 @@ pub struct Game {
     inventory: Vec<ItemKind>,
     sudo_turns: u32,
     log_turns: u32,
+    haste_turns: u32,
+    slow_turns: u32,
+    package_codes: [u16; 6],
+    identified: [bool; 6],
 }
 
 impl Game {
@@ -304,6 +344,10 @@ impl Game {
             inventory: Vec::new(),
             sudo_turns: 0,
             log_turns: 0,
+            haste_turns: 0,
+            slow_turns: 0,
+            package_codes: package_codes(seed),
+            identified: [false; 6],
         };
         game.record(FrameKind::Boot);
         game.update_sight();
@@ -544,6 +588,8 @@ impl Game {
         self.run_bugs(&mut events);
         self.sudo_turns = self.sudo_turns.saturating_sub(1);
         self.log_turns = self.log_turns.saturating_sub(1);
+        self.haste_turns = self.haste_turns.saturating_sub(1);
+        self.slow_turns = self.slow_turns.saturating_sub(1);
         self.update_sight();
         // The turn counts even when it ends the run, so the death screen and
         // the status line agree.
@@ -589,6 +635,7 @@ impl Game {
             Action::PickUp => return self.pick_up(events),
             Action::Drop { slot } => return self.drop_item(slot, events),
             Action::Use { slot, dir } => return self.use_item(slot, dir, events),
+            Action::Identify { duck, target } => return self.identify(duck, target, events),
         }
         true
     }
@@ -640,6 +687,17 @@ impl Game {
             ItemKind::LogFile => {
                 self.log_turns = LOG_TURNS;
             }
+            ItemKind::RubberDuck => return Self::refuse(events, Refusal::NeedsTarget),
+            ItemKind::Package(package) => {
+                self.inventory.remove(slot);
+                events.push(Event::Used { item });
+                self.install(package, events);
+                if !self.identified[package.index()] {
+                    self.identified[package.index()] = true;
+                    events.push(Event::Identified { package });
+                }
+                return true;
+            }
             ItemKind::RmRf => {
                 let Some(dir) = dir else {
                     return Self::refuse(events, Refusal::NeedsDirection);
@@ -658,6 +716,137 @@ impl Game {
         self.inventory.remove(slot);
         events.push(Event::Used { item });
         true
+    }
+
+    fn identify(&mut self, duck: usize, target: usize, events: &mut Vec<Event>) -> bool {
+        if self.inventory.get(duck) != Some(&ItemKind::RubberDuck) {
+            return Self::refuse(events, Refusal::NoSuchItem);
+        }
+        let Some(&item) = self.inventory.get(target) else {
+            return Self::refuse(events, Refusal::NoSuchItem);
+        };
+        let ItemKind::Package(package) = item else {
+            return Self::refuse(events, Refusal::NotAPackage);
+        };
+        if self.identified[package.index()] {
+            return Self::refuse(events, Refusal::AlreadyKnown);
+        }
+        self.inventory.remove(duck);
+        self.identified[package.index()] = true;
+        events.push(Event::Used {
+            item: ItemKind::RubberDuck,
+        });
+        events.push(Event::Identified { package });
+        true
+    }
+
+    /// Applies an installed package to the player.
+    fn install(&mut self, package: PackageKind, events: &mut Vec<Event>) {
+        let player = self.player;
+        match package {
+            PackageKind::Hotfix => {
+                self.entities[player].hp = Kind::Player.stats().max_hp;
+            }
+            PackageKind::Rollback => {
+                let free: Vec<Pos> = (0..self.map.height())
+                    .flat_map(|y| (0..self.map.width()).map(move |x| Pos::new(x, y)))
+                    .filter(|p| self.is_free(*p))
+                    .collect();
+                let n = u32::try_from(free.len()).unwrap_or(0);
+                if n > 0 {
+                    let to = free[self.rng.stream(Stream::Combat).below(n) as usize];
+                    let from = self.entities[player].pos;
+                    self.entities[player].pos = to;
+                    events.push(Event::Moved {
+                        entity: player,
+                        from,
+                        to,
+                    });
+                }
+            }
+            PackageKind::CronJob => self.haste_turns = SPEED_TURNS,
+            PackageKind::Cryptominer => self.slow_turns = SPEED_TURNS,
+            PackageKind::Malware => {
+                let p = &mut self.entities[player];
+                p.hp = (p.hp - MALWARE_DAMAGE).max(1);
+            }
+            PackageKind::DependencyConfusion => {
+                let me = self.player_pos();
+                if let Some(pos) = Dir::ALL
+                    .iter()
+                    .map(|d| me.step(*d))
+                    .find(|p| self.is_free(*p))
+                {
+                    let mut bug = Entity::new(
+                        Kind::NullPointer,
+                        pos,
+                        Ai::Blink {
+                            charge: 0,
+                            target: None,
+                        },
+                    );
+                    // It skips its first turn, so its hit is shown before it
+                    // lands (pillar 2).
+                    bug.energy = -ACTION_COST;
+                    self.entities.insert(bug);
+                }
+            }
+        }
+    }
+
+    /// The player's energy per tick: 200 under a cron job, 50 under a
+    /// cryptominer, 100 otherwise (both at once cancel out).
+    fn player_speed(&self) -> i32 {
+        let base = Kind::Player.stats().speed;
+        match (self.haste_turns > 0, self.slow_turns > 0) {
+            (true, false) => base * 2,
+            (false, true) => base / 2,
+            _ => base,
+        }
+    }
+
+    /// The name players read for `item`: packages go by this run's hash,
+    /// with what they do once identified.
+    pub fn item_name(&self, item: ItemKind) -> String {
+        match item {
+            ItemKind::Package(p) => {
+                let code = self.package_code(p);
+                if self.identified[p.index()] {
+                    format!("{code} ({})", p.name())
+                } else {
+                    code
+                }
+            }
+            other => other.name().into(),
+        }
+    }
+
+    /// This run's hash name for `package`, such as `pkg-7f3a`.
+    pub fn package_code(&self, package: PackageKind) -> String {
+        format!("pkg-{:04x}", self.package_codes[package.index()])
+    }
+
+    /// What `item` does, as far as the player knows.
+    pub fn item_description(&self, item: ItemKind) -> &'static str {
+        match item {
+            ItemKind::Package(p) if self.identified[p.index()] => p.description(),
+            other => other.description(),
+        }
+    }
+
+    /// Whether the player knows what `package` does.
+    pub fn is_identified(&self, package: PackageKind) -> bool {
+        self.identified[package.index()]
+    }
+
+    /// Turns left on a cron job, 0 when off.
+    pub const fn haste_turns(&self) -> u32 {
+        self.haste_turns
+    }
+
+    /// Turns left on a cryptominer, 0 when off.
+    pub const fn slow_turns(&self) -> u32 {
+        self.slow_turns
     }
 
     /// Scatters a few items over the rooms of `level`, never on the start or
@@ -737,8 +926,12 @@ impl Game {
             // deterministic without sorting.
             let ids: Vec<EntityId> = self.entities.keys().collect();
             for &id in &ids {
-                let e = &mut self.entities[id];
-                e.energy += e.kind.stats().speed;
+                let speed = if id == self.player {
+                    self.player_speed()
+                } else {
+                    self.entities[id].kind.stats().speed
+                };
+                self.entities[id].energy += speed;
             }
             for id in ids {
                 if id == self.player {
@@ -1567,7 +1760,7 @@ mod tests {
     fn a_scripted_run_uses_every_item() {
         let (map, start) = Map::parse("#######\n#@.#..#\n#######").unwrap();
         let mut game = Game::new(1, map, start);
-        for (i, item) in ItemKind::ALL.into_iter().enumerate() {
+        for (i, item) in ItemKind::TOOLS.into_iter().enumerate() {
             game.items
                 .insert(Pos::new(1 + i32::try_from(i % 2).unwrap(), 1), item);
             if i % 2 == 1 {
@@ -1590,10 +1783,170 @@ mod tests {
             assert_eq!(events[0], Event::Used { item }, "{item:?}");
             used.push(item);
         }
-        assert_eq!(used, ItemKind::ALL);
+        assert_eq!(used, ItemKind::TOOLS);
         assert_eq!(game.player_hp().0, 18);
         assert!(game.sudo_turns() > 0 && game.log_turns() > 0);
         assert_eq!(game.map().tile(Pos::new(3, 1)), Tile::Floor);
+    }
+
+    fn pkg(p: PackageKind) -> ItemKind {
+        ItemKind::Package(p)
+    }
+
+    #[test]
+    fn package_names_are_per_seed_distinct_and_hide_what_they_do() {
+        let a = Game::new_run(1);
+        let b = Game::new_run(1);
+        let c = Game::new_run(2);
+        let names = |g: &Game| -> Vec<String> {
+            PackageKind::ALL
+                .iter()
+                .map(|p| g.item_name(pkg(*p)))
+                .collect()
+        };
+        assert_eq!(names(&a), names(&b), "same seed, same names");
+        assert_ne!(names(&a), names(&c));
+        let mut unique = names(&a);
+        unique.sort();
+        unique.dedup();
+        assert_eq!(unique.len(), 6);
+        for n in names(&a) {
+            assert!(n.starts_with("pkg-") && n.len() == 8, "{n}");
+        }
+        assert_eq!(
+            a.item_description(pkg(PackageKind::Malware)),
+            "unknown; install it to find out"
+        );
+    }
+
+    #[test]
+    fn installing_a_package_applies_it_and_identifies_its_kind_for_good() {
+        let (map, start) = Map::parse(HALL).unwrap();
+        let mut game = Game::new(1, map, start);
+        let id = game.player;
+        game.entities[id].hp = 3;
+        let slot = give(&mut game, pkg(PackageKind::Hotfix));
+        let events = game.apply(Action::Use { slot, dir: None });
+        assert!(events.contains(&Event::Identified {
+            package: PackageKind::Hotfix
+        }));
+        assert_eq!(game.player_hp(), (20, 20));
+        assert!(game.is_identified(PackageKind::Hotfix));
+        assert!(
+            game.item_name(pkg(PackageKind::Hotfix))
+                .ends_with("(hotfix)")
+        );
+        // A second one is already known: no new identification.
+        let slot = give(&mut game, pkg(PackageKind::Hotfix));
+        let events = game.apply(Action::Use { slot, dir: None });
+        assert!(!events.iter().any(|e| matches!(e, Event::Identified { .. })));
+    }
+
+    #[test]
+    fn identification_survives_descending() {
+        let mut game = Game::new_run(3);
+        let slot = give(&mut game, pkg(PackageKind::CronJob));
+        game.apply(Action::Use { slot, dir: None });
+        let stairs = find(game.map(), Tile::StairsDown);
+        teleport_player(&mut game, stairs);
+        game.apply(Action::Descend);
+        assert_eq!(game.depth(), 2);
+        assert!(game.is_identified(PackageKind::CronJob));
+    }
+
+    #[test]
+    fn malicious_packages_hurt_but_never_kill_slow_or_summon() {
+        let (map, start) = Map::parse(HALL).unwrap();
+        let mut game = Game::new(1, map, start);
+        let id = game.player;
+        game.entities[id].hp = 3;
+        let slot = give(&mut game, pkg(PackageKind::Malware));
+        game.apply(Action::Use { slot, dir: None });
+        assert_eq!(game.player_hp().0, 1, "malware leaves 1 HP");
+        assert!(!game.is_over());
+
+        let slot = give(&mut game, pkg(PackageKind::DependencyConfusion));
+        game.apply(Action::Use { slot, dir: None });
+        let np = game
+            .entities()
+            .find(|(_, e)| e.kind == Kind::NullPointer)
+            .expect("a NullPointer appears");
+        assert_eq!(np.1.pos.chebyshev(game.player_pos()), 1);
+        assert_eq!(game.player_hp().0, 1, "it waits a turn before it hits");
+    }
+
+    #[test]
+    fn cron_job_doubles_and_cryptominer_halves_player_actions() {
+        // Count bug moves per player action: haste halves them, slow doubles.
+        let moves_per_wait = |package: Option<PackageKind>| {
+            let (mut game, bug) = with_loop(ARENA, &[(4, 1), (5, 1), (5, 2), (4, 2)]);
+            if let Some(p) = package {
+                let slot = give(&mut game, pkg(p));
+                game.apply(Action::Use { slot, dir: None });
+            }
+            let mut moves = 0;
+            for _ in 0..4 {
+                moves += game
+                    .apply(Action::Wait)
+                    .iter()
+                    .filter(|e| matches!(e, Event::Moved { entity, .. } if *entity == bug))
+                    .count();
+            }
+            moves
+        };
+        assert_eq!(moves_per_wait(None), 4);
+        assert_eq!(moves_per_wait(Some(PackageKind::CronJob)), 2);
+        assert_eq!(moves_per_wait(Some(PackageKind::Cryptominer)), 8);
+    }
+
+    #[test]
+    fn rollback_moves_the_player_to_a_free_tile() {
+        let mut game = Game::new_run(4);
+        let before = game.player_pos();
+        let slot = give(&mut game, pkg(PackageKind::Rollback));
+        game.apply(Action::Use { slot, dir: None });
+        let after = game.player_pos();
+        assert_ne!(after, before);
+        assert!(game.map().tile(after).is_walkable());
+    }
+
+    #[test]
+    fn the_rubber_duck_identifies_one_package_and_is_used_up() {
+        let (map, start) = Map::parse(HALL).unwrap();
+        let mut game = Game::new(1, map, start);
+        let duck = give(&mut game, ItemKind::RubberDuck);
+        let coffee = give(&mut game, ItemKind::Coffee);
+        let package = give(&mut game, pkg(PackageKind::Malware));
+        assert_eq!(
+            game.apply(Action::Use {
+                slot: duck,
+                dir: None
+            }),
+            vec![Event::ItemRefused {
+                reason: Refusal::NeedsTarget
+            }]
+        );
+        assert_eq!(
+            game.apply(Action::Identify {
+                duck,
+                target: coffee
+            }),
+            vec![Event::ItemRefused {
+                reason: Refusal::NotAPackage
+            }]
+        );
+        let events = game.apply(Action::Identify {
+            duck,
+            target: package,
+        });
+        assert!(events.contains(&Event::Identified {
+            package: PackageKind::Malware
+        }));
+        assert!(game.is_identified(PackageKind::Malware));
+        assert_eq!(
+            game.inventory(),
+            [ItemKind::Coffee, pkg(PackageKind::Malware)]
+        );
     }
 
     #[test]

@@ -3,6 +3,15 @@
 One entry per session, newest first, five lines at most: what changed, what was
 verified and how, what is next.
 
+## 2026-12-19: phase 2, packages
+
+- Six packages with per-seed hash names (`pkg-0320`): hotfix, rollback, cron
+  job, and malicious malware, cryptominer, dependency confusion. Installing
+  one or asking the rubber duck identifies its kind for the rest of the run.
+  Malware never kills; a summoned NullPointer waits a turn before it hits.
+- Verified: unit tests per effect, names per seed, identification across
+  depths, haste and slow by counting bug moves; key-driven duck test; tmux.
+
 ## 2026-12-19: phase 2, items
 
 - Items on the floor (`c` coffee, `$` sudo, `?` log file, `/` rm -rf), a
