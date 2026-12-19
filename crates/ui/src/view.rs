@@ -5,10 +5,11 @@ use ratatui::layout::{Alignment, Rect};
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Paragraph, Widget, Wrap};
-use root_cause_core::{FrameKind, Game, Intent, IntentKind, Kind, Outcome, Pos, Tile};
+use root_cause_core::{FrameKind, Game, Intent, IntentKind, ItemKind, Kind, Outcome, Pos, Tile};
 
 use crate::log::MessageLog;
 use crate::palette::Palette;
+use crate::play::{MenuPurpose, Mode, Play, slot_letter};
 
 /// Smallest area the game screen draws into. Smaller areas get a message.
 pub const MIN_WIDTH: u16 = 40;
@@ -26,6 +27,7 @@ pub const SIDEBAR_MIN_WIDTH: u16 = 70;
 pub struct GameView<'a> {
     game: &'a Game,
     log: Option<&'a MessageLog>,
+    mode: Mode,
     palette: Palette,
     quit_hint: bool,
 }
@@ -36,8 +38,18 @@ impl<'a> GameView<'a> {
         Self {
             game,
             log: None,
+            mode: Mode::Play,
             palette,
             quit_hint: true,
+        }
+    }
+
+    /// A view of a whole session: its run, log and open menu.
+    pub fn of(play: &'a Play, palette: Palette) -> Self {
+        Self {
+            log: Some(play.log()),
+            mode: play.mode(),
+            ..Self::new(play.game(), palette)
         }
     }
 
@@ -75,19 +87,32 @@ impl<'a> GameView<'a> {
         } else {
             Style::new().fg(p.status).add_modifier(Modifier::BOLD)
         };
-        let hints = if self.game.is_over() {
+        let mut buffs = String::new();
+        if self.game.sudo_turns() > 0 {
+            buffs.push_str(&format!(" sudo {} ", self.game.sudo_turns()));
+        }
+        if self.game.log_turns() > 0 {
+            buffs.push_str(&format!(" log {} ", self.game.log_turns()));
+        }
+        let hints = if let Mode::Aim { slot } = self.mode {
+            let name = self.game.inventory().get(slot).map_or("item", |i| i.name());
+            Span::styled(
+                format!(" {name}: which direction? Esc cancels"),
+                Style::new().fg(p.player).add_modifier(Modifier::BOLD),
+            )
+        } else if self.game.is_over() {
             Span::styled(
                 " any key: new run",
                 Style::new().fg(p.danger).add_modifier(Modifier::BOLD),
             )
         } else if self.quit_hint {
             Span::styled(
-                " hjkl/arrows move  > descend  . wait  q quit",
+                " hjkl/arrows move  > descend  . wait  g get  i use  d drop  q quit",
                 Style::new().fg(p.dim),
             )
         } else {
             Span::styled(
-                " hjkl/arrows move  > descend  . wait",
+                " hjkl/arrows move  > descend  . wait  g get  i use  d drop",
                 Style::new().fg(p.dim),
             )
         };
@@ -103,6 +128,10 @@ impl<'a> GameView<'a> {
                     self.game.seed()
                 ),
                 Style::new().fg(p.status),
+            ),
+            Span::styled(
+                buffs,
+                Style::new().fg(p.stairs).add_modifier(Modifier::BOLD),
             ),
             hints,
         ]);
@@ -173,6 +202,16 @@ impl<'a> GameView<'a> {
             };
             (sx < area.width && sy < area.height).then_some((area.x + sx, area.y + sy))
         };
+        for (pos, item) in self.game.items() {
+            if !self.game.visible().is_visible(pos) {
+                continue;
+            }
+            if let Some(cell) = to_screen(pos) {
+                buf[cell]
+                    .set_symbol(item_glyph(item))
+                    .set_style(Style::new().fg(p.item).add_modifier(Modifier::BOLD));
+            }
+        }
         let player = self.game.player_pos();
         let mut player_threatened = false;
         // Telegraphs first, so an entity standing on a marked tile still
@@ -295,6 +334,46 @@ impl<'a> GameView<'a> {
             height: area.height.saturating_sub(1),
         };
         Paragraph::new(lines).render(inner, buf);
+    }
+
+    /// The inventory, drawn over the map while choosing a slot.
+    fn render_menu(&self, purpose: MenuPurpose, area: Rect, buf: &mut Buffer) {
+        let p = self.palette;
+        let items = self.game.inventory();
+        let title = match purpose {
+            MenuPurpose::Use => "Use which item? Esc cancels",
+            MenuPurpose::Drop => "Drop which item? Esc cancels",
+        };
+        let width = area.width.min(52);
+        let height = (u16::try_from(items.len()).unwrap_or(u16::MAX) + 3).min(area.height);
+        let rect = Rect {
+            x: area.x + (area.width - width) / 2,
+            y: area.y + (area.height - height) / 2,
+            width,
+            height,
+        };
+        ratatui::widgets::Clear.render(rect, buf);
+        let mut lines = vec![Line::styled(
+            title,
+            Style::new().fg(p.status).add_modifier(Modifier::BOLD),
+        )];
+        for (slot, item) in items.iter().enumerate() {
+            lines.push(Line::from(vec![
+                Span::styled(
+                    format!("{}) ", slot_letter(slot)),
+                    Style::new().fg(p.player).add_modifier(Modifier::BOLD),
+                ),
+                Span::styled(
+                    format!("{} ", item_glyph(*item)),
+                    Style::new().fg(p.item).add_modifier(Modifier::BOLD),
+                ),
+                Span::styled(item.name(), Style::new().fg(p.status)),
+                Span::styled(format!("  {}", item.description()), Style::new().fg(p.dim)),
+            ]));
+        }
+        Paragraph::new(lines)
+            .block(ratatui::widgets::Block::bordered().border_style(Style::new().fg(p.dim)))
+            .render(rect, buf);
     }
 
     fn render_sidebar(&self, area: Rect, buf: &mut Buffer) {
@@ -421,6 +500,16 @@ const fn verb(kind: Kind) -> &'static str {
     }
 }
 
+/// The map glyph of an item.
+const fn item_glyph(item: ItemKind) -> &'static str {
+    match item {
+        ItemKind::Coffee => "c",
+        ItemKind::Sudo => "$",
+        ItemKind::LogFile => "?",
+        ItemKind::RmRf => "/",
+    }
+}
+
 /// The map glyph of a bug.
 const fn glyph_of(kind: Kind) -> &'static str {
     match kind {
@@ -518,6 +607,9 @@ impl Widget for GameView<'_> {
         }
         self.render_log(log_area, buf);
         self.render_status(status_area, buf);
+        if let Mode::Menu(purpose) = self.mode {
+            self.render_menu(purpose, map_area, buf);
+        }
     }
 }
 

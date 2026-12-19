@@ -13,15 +13,17 @@ pub mod dijkstra;
 pub mod fov;
 pub mod game;
 pub mod geom;
+pub mod items;
 pub mod map;
 pub mod mapgen;
 pub mod rng;
 
 pub use game::{
     Action, Entity, EntityId, Event, Frame, FrameKind, Game, Intent, IntentKind, Kind, MAX_DEPTH,
-    Outcome,
+    Outcome, Refusal,
 };
 pub use geom::{Dir, Pos};
+pub use items::ItemKind;
 pub use map::{Map, Tile};
 
 #[cfg(test)]

@@ -9,7 +9,7 @@ mod browser {
 
     use ratzilla::ratatui::Terminal;
     use ratzilla::{DomBackend, WebRenderer};
-    use root_cause_ui::{ColorMode, Command, GameView, Key, Palette, Play, command_for};
+    use root_cause_ui::{ColorMode, Command, GameView, Key, Mode, Palette, Play, command_for};
     use wasm_bindgen::JsCast;
     use wasm_bindgen::closure::Closure;
     use web_sys::KeyboardEvent;
@@ -52,12 +52,17 @@ mod browser {
         let on_key = Closure::<dyn FnMut(KeyboardEvent)>::new({
             let play = Rc::clone(&play);
             move |event: KeyboardEvent| {
-                // A browser tab has nothing to quit to; q is ignored.
-                if let Some(command @ Command::Act(_)) = decode(&event).and_then(command_for) {
-                    event.prevent_default();
-                    play.borrow_mut()
-                        .handle(command, || web_sys::js_sys::Date::now().to_bits());
+                let Some(key) = decode(&event) else { return };
+                let mut play = play.borrow_mut();
+                // A browser tab has nothing to quit to: q is ignored, and Esc
+                // only closes menus.
+                let quits =
+                    play.mode() == Mode::Play && matches!(command_for(key), Some(Command::Quit));
+                if quits {
+                    return;
                 }
+                event.prevent_default();
+                play.key(key, || web_sys::js_sys::Date::now().to_bits());
             }
         });
         let window = web_sys::window().ok_or_else(|| io::Error::other("no window"))?;
@@ -71,9 +76,7 @@ mod browser {
         let palette = Palette::new(ColorMode::TrueColor);
         terminal.draw_web(move |f| {
             let play = play.borrow();
-            let view = GameView::new(play.game(), palette)
-                .with_log(play.log())
-                .without_quit_hint();
+            let view = GameView::of(&play, palette).without_quit_hint();
             f.render_widget(view, f.area());
         });
         Ok(())

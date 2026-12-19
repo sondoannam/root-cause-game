@@ -3,6 +3,8 @@
 //! Front ends turn input into an [`Action`], call [`Game::apply`], and read the
 //! returned [`Event`]s. They never write to the state directly (decision 0004).
 
+use std::collections::BTreeMap;
+
 use slotmap::{SlotMap, new_key_type};
 
 pub use crate::actor::{ACTION_COST, Ai, Intent, IntentKind, Kind, Stats};
@@ -10,6 +12,9 @@ use crate::actor::{BLINK_CHARGE, BLINK_RADIUS, MAX_LEAK_BLOCKS};
 use crate::dijkstra::DijkstraMap;
 use crate::fov::{self, Visibility};
 use crate::geom::{Dir, Pos};
+use crate::items::{
+    COFFEE_HEAL, INVENTORY_SLOTS, ItemKind, LOG_SIGHT_BONUS, LOG_TURNS, SUDO_TURNS,
+};
 use crate::map::{Map, MapParseError, Tile};
 use crate::mapgen::{self, Level};
 use crate::rng::{RunRng, Stream};
@@ -53,6 +58,20 @@ pub enum Action {
     Wait,
     /// Take the stairs down, if standing on them.
     Descend,
+    /// Pick up the item underfoot.
+    PickUp,
+    /// Use the item in an inventory slot, aimed at a direction if it needs one.
+    Use {
+        /// Inventory slot, from 0.
+        slot: usize,
+        /// Where to aim, for items that need it.
+        dir: Option<Dir>,
+    },
+    /// Put the item in an inventory slot on the floor.
+    Drop {
+        /// Inventory slot, from 0.
+        slot: usize,
+    },
 }
 
 /// Something that happened, for front ends to show.
@@ -119,6 +138,26 @@ pub enum Event {
     },
     /// The player took the last stairs; the run is won.
     Won,
+    /// The player picked something up.
+    PickedUp {
+        /// What.
+        item: ItemKind,
+    },
+    /// The player put something down.
+    Dropped {
+        /// What.
+        item: ItemKind,
+    },
+    /// The player used an item.
+    Used {
+        /// What.
+        item: ItemKind,
+    },
+    /// An action on items could not happen. Costs no turn.
+    ItemRefused {
+        /// Why.
+        reason: Refusal,
+    },
     /// The player went down to a new depth.
     Descended {
         /// The new depth, from 1.
@@ -182,6 +221,23 @@ pub enum FrameKind {
     Descended,
 }
 
+/// Why an item action did nothing.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Refusal {
+    /// Nothing to pick up here.
+    NothingHere,
+    /// Every inventory slot is taken.
+    InventoryFull,
+    /// That slot is empty.
+    NoSuchItem,
+    /// Something already lies on this tile.
+    NoRoomToDrop,
+    /// The item needs a direction and got none.
+    NeedsDirection,
+    /// `rm -rf` was aimed at something that is not a deletable wall.
+    NothingToDelete,
+}
+
 /// The sandbox map from phase 0: rooms and doors, no stairs, no bugs.
 pub const SANDBOX_MAP: &str = "\
 ################################################
@@ -218,6 +274,10 @@ pub struct Game {
     explored: Visibility,
     outcome: Option<Outcome>,
     history: Vec<Frame>,
+    items: BTreeMap<Pos, ItemKind>,
+    inventory: Vec<ItemKind>,
+    sudo_turns: u32,
+    log_turns: u32,
 }
 
 impl Game {
@@ -240,6 +300,10 @@ impl Game {
             explored: Visibility::empty(w, h),
             outcome: None,
             history: Vec::new(),
+            items: BTreeMap::new(),
+            inventory: Vec::new(),
+            sudo_turns: 0,
+            log_turns: 0,
         };
         game.record(FrameKind::Boot);
         game.update_sight();
@@ -253,6 +317,7 @@ impl Game {
         let mut game = Self::new(seed, level.map.clone(), level.start);
         game.rng = rng;
         game.spawn_bugs(&level);
+        game.spawn_items(&level);
         game
     }
 
@@ -308,7 +373,13 @@ impl Game {
 
     /// Recomputes what the player sees and adds it to what they remember.
     fn update_sight(&mut self) {
-        self.visible = fov::compute(&self.map, self.player_pos(), fov::FOV_RADIUS);
+        let radius = fov::FOV_RADIUS
+            + if self.log_turns > 0 {
+                LOG_SIGHT_BONUS
+            } else {
+                0
+            };
+        self.visible = fov::compute(&self.map, self.player_pos(), radius);
         self.explored.merge(&self.visible);
     }
 
@@ -471,6 +542,8 @@ impl Game {
         }
         self.entities[self.player].energy -= ACTION_COST;
         self.run_bugs(&mut events);
+        self.sudo_turns = self.sudo_turns.saturating_sub(1);
+        self.log_turns = self.log_turns.saturating_sub(1);
         self.update_sight();
         // The turn counts even when it ends the run, so the death screen and
         // the status line agree.
@@ -513,8 +586,126 @@ impl Game {
                 }
                 self.descend(events);
             }
+            Action::PickUp => return self.pick_up(events),
+            Action::Drop { slot } => return self.drop_item(slot, events),
+            Action::Use { slot, dir } => return self.use_item(slot, dir, events),
         }
         true
+    }
+
+    fn refuse(events: &mut Vec<Event>, reason: Refusal) -> bool {
+        events.push(Event::ItemRefused { reason });
+        false
+    }
+
+    fn pick_up(&mut self, events: &mut Vec<Event>) -> bool {
+        let here = self.player_pos();
+        let Some(&item) = self.items.get(&here) else {
+            return Self::refuse(events, Refusal::NothingHere);
+        };
+        if self.inventory.len() >= INVENTORY_SLOTS {
+            return Self::refuse(events, Refusal::InventoryFull);
+        }
+        self.items.remove(&here);
+        self.inventory.push(item);
+        events.push(Event::PickedUp { item });
+        true
+    }
+
+    fn drop_item(&mut self, slot: usize, events: &mut Vec<Event>) -> bool {
+        let here = self.player_pos();
+        if slot >= self.inventory.len() {
+            return Self::refuse(events, Refusal::NoSuchItem);
+        }
+        if self.items.contains_key(&here) {
+            return Self::refuse(events, Refusal::NoRoomToDrop);
+        }
+        let item = self.inventory.remove(slot);
+        self.items.insert(here, item);
+        events.push(Event::Dropped { item });
+        true
+    }
+
+    fn use_item(&mut self, slot: usize, dir: Option<Dir>, events: &mut Vec<Event>) -> bool {
+        let Some(&item) = self.inventory.get(slot) else {
+            return Self::refuse(events, Refusal::NoSuchItem);
+        };
+        match item {
+            ItemKind::Coffee => {
+                let max = Kind::Player.stats().max_hp;
+                let p = &mut self.entities[self.player];
+                p.hp = (p.hp + COFFEE_HEAL).min(max);
+            }
+            ItemKind::Sudo => self.sudo_turns = SUDO_TURNS,
+            ItemKind::LogFile => {
+                self.log_turns = LOG_TURNS;
+            }
+            ItemKind::RmRf => {
+                let Some(dir) = dir else {
+                    return Self::refuse(events, Refusal::NeedsDirection);
+                };
+                let target = self.player_pos().step(dir);
+                let on_edge = target.x <= 0
+                    || target.y <= 0
+                    || target.x >= self.map.width() - 1
+                    || target.y >= self.map.height() - 1;
+                if self.map.tile(target) != Tile::Wall || on_edge {
+                    return Self::refuse(events, Refusal::NothingToDelete);
+                }
+                self.map.set(target, Tile::Floor);
+            }
+        }
+        self.inventory.remove(slot);
+        events.push(Event::Used { item });
+        true
+    }
+
+    /// Scatters a few items over the rooms of `level`, never on the start or
+    /// the stairs, at most one per tile.
+    fn spawn_items(&mut self, level: &Level) {
+        let rng = self.rng.stream(Stream::Mapgen);
+        let count = 3 + rng.below(3);
+        let total: u32 = ItemKind::ALL.iter().map(|k| k.weight()).sum();
+        for _ in 0..count {
+            let room =
+                level.rooms[rng.below(u32::try_from(level.rooms.len()).unwrap_or(1)) as usize];
+            let x = room.x + rng.below(u32::try_from(room.w).unwrap_or(1)) as i32;
+            let y = room.y + rng.below(u32::try_from(room.h).unwrap_or(1)) as i32;
+            let pos = Pos::new(x, y);
+            let mut roll = rng.below(total);
+            let mut kind = ItemKind::Coffee;
+            for k in ItemKind::ALL {
+                if roll < k.weight() {
+                    kind = k;
+                    break;
+                }
+                roll -= k.weight();
+            }
+            if pos == level.start || pos == level.stairs || self.items.contains_key(&pos) {
+                continue;
+            }
+            self.items.insert(pos, kind);
+        }
+    }
+
+    /// Items lying on the map, by tile.
+    pub fn items(&self) -> impl Iterator<Item = (Pos, ItemKind)> + '_ {
+        self.items.iter().map(|(p, k)| (*p, *k))
+    }
+
+    /// What the player carries, slot 0 first.
+    pub fn inventory(&self) -> &[ItemKind] {
+        &self.inventory
+    }
+
+    /// Turns left on `sudo`, 0 when off.
+    pub const fn sudo_turns(&self) -> u32 {
+        self.sudo_turns
+    }
+
+    /// Turns left on an open log file, 0 when off.
+    pub const fn log_turns(&self) -> u32 {
+        self.log_turns
     }
 
     fn descend(&mut self, events: &mut Vec<Event>) {
@@ -530,7 +721,9 @@ impl Game {
         self.map = level.map.clone();
         self.entities[player].pos = level.start;
         self.depth += 1;
+        self.items.clear();
         self.spawn_bugs(&level);
+        self.spawn_items(&level);
         self.update_sight();
         self.record(FrameKind::Descended);
         events.push(Event::Descended { depth: self.depth });
@@ -721,10 +914,13 @@ impl Game {
         let attacker_kind = self.entities[attacker].kind;
         let target_kind = self.entities[target].kind;
         let stats = attacker_kind.stats();
-        let damage = self
+        let mut damage = self
             .rng
             .stream(Stream::Combat)
             .range_inclusive(stats.attack_min, stats.attack_max);
+        if attacker == self.player && self.sudo_turns > 0 {
+            damage *= 2;
+        }
         let t = &mut self.entities[target];
         t.hp -= damage;
         let dead = t.hp <= 0;
@@ -1220,6 +1416,199 @@ mod tests {
         }
         assert_eq!(game.history().len(), HISTORY_LEN);
         assert_eq!(game.history()[0].what, FrameKind::Boot);
+    }
+
+    fn give(game: &mut Game, item: ItemKind) -> usize {
+        game.inventory.push(item);
+        game.inventory.len() - 1
+    }
+
+    #[test]
+    fn picking_up_and_dropping_moves_items_between_floor_and_inventory() {
+        let (map, start) = Map::parse(HALL).unwrap();
+        let mut game = Game::new(1, map, start);
+        assert_eq!(
+            game.apply(Action::PickUp),
+            vec![Event::ItemRefused {
+                reason: Refusal::NothingHere
+            }]
+        );
+        game.items.insert(start, ItemKind::Coffee);
+        let events = game.apply(Action::PickUp);
+        assert_eq!(
+            events[0],
+            Event::PickedUp {
+                item: ItemKind::Coffee
+            }
+        );
+        assert_eq!(game.inventory(), [ItemKind::Coffee]);
+        assert_eq!(game.items().count(), 0);
+        game.apply(Action::Drop { slot: 0 });
+        assert_eq!(
+            game.items().collect::<Vec<_>>(),
+            [(start, ItemKind::Coffee)]
+        );
+        assert!(game.inventory().is_empty());
+    }
+
+    #[test]
+    fn a_full_inventory_refuses_more_and_costs_no_turn() {
+        let (map, start) = Map::parse(HALL).unwrap();
+        let mut game = Game::new(1, map, start);
+        for _ in 0..INVENTORY_SLOTS {
+            give(&mut game, ItemKind::Sudo);
+        }
+        game.items.insert(start, ItemKind::Coffee);
+        let events = game.apply(Action::PickUp);
+        assert_eq!(
+            events,
+            vec![Event::ItemRefused {
+                reason: Refusal::InventoryFull
+            }]
+        );
+        assert_eq!(game.turn(), 0);
+    }
+
+    #[test]
+    fn coffee_heals_up_to_the_maximum() {
+        let (map, start) = Map::parse(HALL).unwrap();
+        let mut game = Game::new(1, map, start);
+        let id = game.player;
+        game.entities[id].hp = 5;
+        let slot = give(&mut game, ItemKind::Coffee);
+        game.apply(Action::Use { slot, dir: None });
+        assert_eq!(game.player_hp(), (13, 20));
+        game.entities[id].hp = 19;
+        let slot = give(&mut game, ItemKind::Coffee);
+        game.apply(Action::Use { slot, dir: None });
+        assert_eq!(game.player_hp(), (20, 20));
+        assert!(game.inventory().is_empty());
+    }
+
+    #[test]
+    fn sudo_doubles_damage_while_it_lasts() {
+        let (mut game, bug) = with_loop(ARENA, &[(2, 1), (2, 2)]);
+        game.entities[bug].hp = 100;
+        let slot = give(&mut game, ItemKind::Sudo);
+        game.apply(Action::Use { slot, dir: None });
+        assert_eq!(game.sudo_turns(), SUDO_TURNS - 1);
+        // Wait for the loop to come back to (2, 1), then hit it.
+        while game.entity(bug).unwrap().pos != Pos::new(2, 1) {
+            game.apply(Action::Wait);
+        }
+        let events = game.apply(Action::Move(Dir::E));
+        let damage = events
+            .iter()
+            .find_map(|e| match e {
+                Event::Attacked {
+                    attacker, damage, ..
+                } if *attacker == game.player => Some(*damage),
+                _ => None,
+            })
+            .unwrap();
+        assert!((6..=10).contains(&damage), "3 to 5, doubled: {damage}");
+    }
+
+    #[test]
+    fn a_log_file_widens_sight_for_a_while() {
+        let mut game = Game::new_run(42);
+        let before = game.visible().iter().count();
+        let slot = give(&mut game, ItemKind::LogFile);
+        game.apply(Action::Use { slot, dir: None });
+        assert!(game.visible().iter().count() >= before);
+        assert_eq!(game.log_turns(), LOG_TURNS - 1);
+        for _ in 0..LOG_TURNS {
+            game.apply(Action::Wait);
+        }
+        assert_eq!(game.log_turns(), 0);
+    }
+
+    #[test]
+    fn rm_rf_deletes_an_inner_wall_but_not_the_map_edge() {
+        let (map, start) = Map::parse("#####\n#@#.#\n#####").unwrap();
+        let mut game = Game::new(1, map, start);
+        let slot = give(&mut game, ItemKind::RmRf);
+        assert_eq!(
+            game.apply(Action::Use { slot, dir: None }),
+            vec![Event::ItemRefused {
+                reason: Refusal::NeedsDirection
+            }]
+        );
+        assert_eq!(
+            game.apply(Action::Use {
+                slot,
+                dir: Some(Dir::N)
+            }),
+            vec![Event::ItemRefused {
+                reason: Refusal::NothingToDelete
+            }],
+            "the edge stays"
+        );
+        let events = game.apply(Action::Use {
+            slot,
+            dir: Some(Dir::E),
+        });
+        assert_eq!(
+            events[0],
+            Event::Used {
+                item: ItemKind::RmRf
+            }
+        );
+        assert_eq!(game.map().tile(Pos::new(2, 1)), Tile::Floor);
+        assert!(
+            game.apply(Action::Move(Dir::E))
+                .iter()
+                .any(|e| matches!(e, Event::Moved { .. }))
+        );
+    }
+
+    /// Feature p2-items: one scripted run that uses every item.
+    #[test]
+    fn a_scripted_run_uses_every_item() {
+        let (map, start) = Map::parse("#######\n#@.#..#\n#######").unwrap();
+        let mut game = Game::new(1, map, start);
+        for (i, item) in ItemKind::ALL.into_iter().enumerate() {
+            game.items
+                .insert(Pos::new(1 + i32::try_from(i % 2).unwrap(), 1), item);
+            if i % 2 == 1 {
+                game.apply(Action::Move(Dir::E));
+            }
+            assert_eq!(game.apply(Action::PickUp)[0], Event::PickedUp { item });
+            if i % 2 == 1 {
+                game.apply(Action::Move(Dir::W));
+            }
+        }
+        let id = game.player;
+        game.entities[id].hp = 10;
+        let mut used = Vec::new();
+        while let Some(&item) = game.inventory().first() {
+            let dir = item.needs_direction().then_some(Dir::E);
+            if item == ItemKind::RmRf {
+                game.apply(Action::Move(Dir::E));
+            }
+            let events = game.apply(Action::Use { slot: 0, dir });
+            assert_eq!(events[0], Event::Used { item }, "{item:?}");
+            used.push(item);
+        }
+        assert_eq!(used, ItemKind::ALL);
+        assert_eq!(game.player_hp().0, 18);
+        assert!(game.sudo_turns() > 0 && game.log_turns() > 0);
+        assert_eq!(game.map().tile(Pos::new(3, 1)), Tile::Floor);
+    }
+
+    #[test]
+    fn generated_levels_have_items_off_the_start_and_stairs() {
+        for seed in 0..50 {
+            let game = Game::new_run(seed);
+            let stairs = find(game.map(), Tile::StairsDown);
+            let items: Vec<_> = game.items().collect();
+            assert!(!items.is_empty(), "seed {seed}");
+            for (pos, _) in items {
+                assert!(game.map().tile(pos).is_walkable());
+                assert_ne!(pos, game.player_pos());
+                assert_ne!(pos, stairs);
+            }
+        }
     }
 
     #[test]
