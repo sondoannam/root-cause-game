@@ -1,0 +1,97 @@
+//! End to end over a real SSH connection on loopback: connect without an
+//! account, get the game, move, quit.
+
+use std::sync::Arc;
+use std::time::Duration;
+
+use root_cause_ssh::{GameServer, config};
+use russh::keys::{Algorithm, PrivateKey, PublicKeyOrCertificate};
+use russh::server::Server;
+use russh::{ChannelMsg, client};
+use tokio::net::TcpListener;
+use tokio::time::timeout;
+
+struct TrustAll;
+
+impl client::Handler for TrustAll {
+    type Error = russh::Error;
+
+    async fn check_server_key(
+        &mut self,
+        _key: &PublicKeyOrCertificate,
+    ) -> Result<bool, Self::Error> {
+        Ok(true)
+    }
+}
+
+/// Collects channel output until `until` returns true or the wait times out.
+async fn read_until(
+    channel: &mut russh::Channel<client::Msg>,
+    screen: &mut Vec<u8>,
+    until: impl Fn(&str) -> bool,
+) -> bool {
+    loop {
+        match timeout(Duration::from_secs(5), channel.wait()).await {
+            Ok(Some(ChannelMsg::Data { data })) => {
+                screen.extend_from_slice(&data);
+                if until(&String::from_utf8_lossy(screen)) {
+                    return true;
+                }
+            }
+            Ok(Some(ChannelMsg::Close | ChannelMsg::Eof)) | Ok(None) | Err(_) => return false,
+            Ok(Some(_)) => {}
+        }
+    }
+}
+
+#[tokio::test]
+async fn play_over_ssh() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let key = PrivateKey::random(&mut rand::rng(), Algorithm::Ed25519).unwrap();
+    let mut server = GameServer::new(42);
+    tokio::spawn(async move { server.run_on_socket(config(key), &listener).await });
+
+    let mut session = client::connect(Arc::new(client::Config::default()), addr, TrustAll)
+        .await
+        .unwrap();
+    assert!(
+        session.authenticate_none("player").await.unwrap().success(),
+        "anyone may play"
+    );
+    let mut channel = session.channel_open_session().await.unwrap();
+    channel
+        .request_pty(false, "xterm-256color", 80, 24, 0, 0, &[])
+        .await
+        .unwrap();
+    channel.request_shell(false).await.unwrap();
+
+    let mut screen = Vec::new();
+    assert!(
+        read_until(&mut channel, &mut screen, |s| s.contains("turn 0")
+            && s.contains('@'))
+        .await
+    );
+
+    screen.clear();
+    channel.data_bytes(&b"l"[..]).await.unwrap();
+    // Ratatui sends only changed cells; the turn counter cell changes to 1.
+    assert!(
+        read_until(&mut channel, &mut screen, |s| s.contains('1')).await,
+        "a frame follows a key"
+    );
+
+    channel.data_bytes(&b"q"[..]).await.unwrap();
+    let mut closed = false;
+    while let Ok(Some(msg)) = timeout(Duration::from_secs(5), channel.wait()).await {
+        match msg {
+            ChannelMsg::ExitStatus { exit_status } => assert_eq!(exit_status, 0),
+            ChannelMsg::Close => {
+                closed = true;
+                break;
+            }
+            _ => {}
+        }
+    }
+    assert!(closed, "q closes the session");
+}

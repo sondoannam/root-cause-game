@@ -16,6 +16,13 @@ cargo run -p root-cause-tui            # or: --seed 7
 Move with `hjkl` (`yubn` diagonals), the arrow keys or the number row; `.`
 waits, `q` quits. For now you walk an `@` around a static map.
 
+Over SSH, with nothing installed on the player's side:
+
+```sh
+cargo run -p root-cause-ssh            # listens on 127.0.0.1:2222
+ssh -p 2222 127.0.0.1                  # in another terminal
+```
+
 ## Stack
 
 Rust with Ratatui and crossterm for the terminal, russh to play over SSH, and

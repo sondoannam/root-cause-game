@@ -3,6 +3,14 @@
 One entry per session, newest first, five lines at most: what changed, what was
 verified and how, what is next.
 
+## 2026-12-19: SSH walk
+
+- `ssh` crate: russh 0.66 (ring backend), one `Connection` handler and game
+  per connection, no login, byte-to-key decoder, host key kept on disk.
+- Verified `p0-walk-ssh`: OpenSSH 9.6 `ssh -p 2222` in tmux: game shown,
+  moved, resized, `q` closed cleanly; loopback e2e test in CI. Latency via
+  `scripts/ssh-latency.py`, 300 keys, release: median 4.0 ms, p95 5.0 ms.
+
 ## 2026-12-19: local walk
 
 - Core: `Pos`/`Dir`, `Map` (text maps), `Game::apply(Action) -> Vec<Event>`,

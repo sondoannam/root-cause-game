@@ -54,7 +54,7 @@ Out of scope:
 - [x] Workspace and CI (PR #2; clippy-failure proof on throwaway PR #3).
 - [x] RNG and determinism guard (PR #4; golden green on all three OS).
 - [x] Local walk (`cargo run -p root-cause-tui`).
-- [ ] SSH walk.
+- [x] SSH walk (`cargo run -p root-cause-ssh`, then `ssh -p 2222 127.0.0.1`).
 - [ ] Web walk.
 - [ ] Render budget.
 

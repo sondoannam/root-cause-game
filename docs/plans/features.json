@@ -76,7 +76,7 @@
         "ssh -p 2222 localhost opens the game and the glyph moves",
         "Median key-to-frame latency over local SSH recorded in docs/progress.md"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "p0-walk-web",
