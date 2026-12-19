@@ -49,6 +49,9 @@ jobs:
       - name: Core has no UI, network or I/O dependency
         if: runner.os == 'Linux'
         run: bash scripts/check-core-deps.sh
+      - name: Bot plays 100 seeded runs (feature p1-core-loop)
+        if: runner.os == 'Linux'
+        run: cargo run --release --locked -p root-cause-sim -- --runs 100
 
   web:
     name: web (wasm + headless browser)

@@ -107,6 +107,9 @@ impl MessageLog {
                 Event::Freed { blocks } if blocks > 0 => {
                     self.push(format!("{blocks} leaked blocks are freed."), false);
                 }
+                Event::Won => {
+                    self.push("You find the root cause. The build is green.".into(), false)
+                }
                 Event::Descended { depth } => {
                     self.push(format!("You descend to depth {depth}."), false);
                 }

@@ -69,17 +69,21 @@ mod tests {
     use super::*;
     use root_cause_core::{Action, Dir, Pos};
 
-    fn last_row(play: &Play) -> String {
-        use ratatui::Terminal;
-        use ratatui::backend::TestBackend;
+    fn screen(play: &Play, w: u16, h: u16) -> ratatui::Terminal<ratatui::backend::TestBackend> {
         let palette = crate::Palette::new(crate::ColorMode::TrueColor);
-        let mut terminal = Terminal::new(TestBackend::new(80, 12)).unwrap();
+        let mut terminal =
+            ratatui::Terminal::new(ratatui::backend::TestBackend::new(w, h)).unwrap();
         terminal
             .draw(|f| {
                 let view = crate::GameView::new(play.game(), palette).with_log(play.log());
                 f.render_widget(view, f.area());
             })
             .unwrap();
+        terminal
+    }
+
+    fn last_row(play: &Play) -> String {
+        let terminal = screen(play, 80, 12);
         let buf = terminal.backend().buffer();
         (0..80).map(|x| buf[(x, 11)].symbol()).collect()
     }
@@ -134,9 +138,10 @@ mod tests {
         }
         assert!(play.game().is_over(), "waiting in a loop's path is fatal");
         assert!(play.log().recent(1)[0].text.starts_with("You crash."));
+        insta::assert_snapshot!("death_screen", screen(&play, 80, 24).backend());
         let status = last_row(&play);
         assert!(
-            status.contains("HP 0/20") && status.contains("any key restarts"),
+            status.contains("HP 0/20") && status.contains("any key: new run"),
             "{status:?}"
         );
         let flow = play.handle(Command::Act(Action::Wait), || 99);
@@ -144,6 +149,43 @@ mod tests {
         assert_eq!(play.game().seed(), 99);
         assert!(!play.game().is_over());
         assert_eq!(play.game().turn(), 0);
+    }
+
+    #[test]
+    fn a_won_run_shows_exit_code_zero() {
+        let mut play = Play::new(2);
+        for _ in 0..5_000 {
+            if play.game().is_over() {
+                break;
+            }
+            let game = play.game();
+            let map = game.map();
+            let stairs = (0..map.height())
+                .flat_map(|y| (0..map.width()).map(move |x| Pos::new(x, y)))
+                .find(|p| map.tile(*p) == root_cause_core::Tile::StairsDown)
+                .unwrap();
+            let action = if game.player_pos() == stairs {
+                Action::Descend
+            } else {
+                step_towards(game, game.player_pos(), stairs).map_or(Action::Wait, Action::Move)
+            };
+            play.handle(Command::Act(action), || unreachable!());
+        }
+        assert_eq!(
+            play.game().outcome(),
+            Some(root_cause_core::Outcome::Won),
+            "seed 2 is a win for a player who knows the way"
+        );
+        let text: String = {
+            let terminal = screen(&play, 80, 24);
+            let buf = terminal.backend().buffer();
+            buf.content
+                .iter()
+                .map(ratatui::buffer::Cell::symbol)
+                .collect()
+        };
+        assert!(text.contains("process exited with code 0"), "{text}");
+        assert!(text.contains("root cause found at depth 5"), "{text}");
     }
 
     #[test]

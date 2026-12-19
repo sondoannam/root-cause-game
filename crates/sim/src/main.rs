@@ -1,8 +1,200 @@
-//! Placeholder binary; see docs/plans/features.json for the feature that fills it.
+//! Headless runs: `root-cause-sim [--runs N] [--first-seed S] [--max-turns T]`.
+//!
+//! A simple bot plays seeded runs straight through the core, with no screen.
+//! It sees the whole map (it is a robustness check, not a fair player): it
+//! hits any bug next to it, otherwise walks the shortest path to the stairs
+//! and takes them. Any panic in the rules fails the process; the summary
+//! line is for balancing.
 
-fn main() {
+use std::collections::VecDeque;
+use std::process::ExitCode;
+
+use root_cause_core::{Action, Dir, Game, Kind, Outcome, Pos, Tile};
+
+/// How one run ended.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum End {
+    Won,
+    Died(Kind),
+    /// Hit the turn limit with the run still going.
+    TimedOut,
+}
+
+struct Report {
+    seed: u64,
+    end: End,
+    depth: u32,
+    turns: u32,
+}
+
+/// The bot's next action.
+fn choose(game: &Game) -> Action {
+    let me = game.player_pos();
+    // Hit a bug standing next to us; leaked blocks only when they are in the way.
+    if let Some(dir) = Dir::ALL.iter().copied().find(|d| {
+        let at = me.step(*d);
+        game.entities()
+            .any(|(_, e)| e.pos == at && !matches!(e.kind, Kind::Player | Kind::LeakedBlock))
+    }) {
+        return Action::Move(dir);
+    }
+    if game.map().tile(me) == Tile::StairsDown {
+        return Action::Descend;
+    }
+    first_step_to_stairs(game).map_or(Action::Wait, Action::Move)
+}
+
+/// Breadth-first search to the stairs. Bugs and leaked blocks do not block
+/// the way: walking into one attacks it.
+fn first_step_to_stairs(game: &Game) -> Option<Dir> {
+    let map = game.map();
+    let (w, h) = (map.width(), map.height());
+    let index = |p: Pos| usize::try_from(p.y * w + p.x).ok();
+    let size = usize::try_from(w * h).ok()?;
+    let mut first: Vec<Option<Dir>> = vec![None; size];
+    let mut seen = vec![false; size];
+    let start = game.player_pos();
+    seen[index(start)?] = true;
+    let mut queue = VecDeque::from([start]);
+    while let Some(p) = queue.pop_front() {
+        if map.tile(p) == Tile::StairsDown {
+            return first[index(p)?];
+        }
+        for dir in Dir::ALL {
+            let q = p.step(dir);
+            let Some(i) = index(q).filter(|_| map.contains(q)) else {
+                continue;
+            };
+            if seen[i] || !map.tile(q).is_walkable() {
+                continue;
+            }
+            seen[i] = true;
+            first[i] = first[index(p)?].or(Some(dir));
+            queue.push_back(q);
+        }
+    }
+    None
+}
+
+fn play(seed: u64, max_turns: u32) -> Report {
+    let mut game = Game::new_run(seed);
+    let mut actions = 0u32;
+    while !game.is_over() && game.turn() < max_turns && actions < max_turns * 4 {
+        game.apply(choose(&game));
+        actions += 1;
+    }
+    let end = match game.outcome() {
+        Some(Outcome::Won) => End::Won,
+        Some(Outcome::Died { killer }) => End::Died(killer),
+        None => End::TimedOut,
+    };
+    Report {
+        seed,
+        end,
+        depth: game.depth(),
+        turns: game.turn(),
+    }
+}
+
+struct Options {
+    runs: u64,
+    first_seed: u64,
+    max_turns: u32,
+    verbose: bool,
+}
+
+fn parse(mut args: impl Iterator<Item = String>) -> Result<Options, String> {
+    let mut o = Options {
+        runs: 100,
+        first_seed: 0,
+        max_turns: 5_000,
+        verbose: false,
+    };
+    while let Some(arg) = args.next() {
+        let mut number = |name: &str| -> Result<u64, String> {
+            let v = args.next().ok_or(format!("{name} needs a number"))?;
+            v.parse().map_err(|_| format!("{name}: not a number: {v}"))
+        };
+        match arg.as_str() {
+            "--runs" => o.runs = number("--runs")?,
+            "--first-seed" => o.first_seed = number("--first-seed")?,
+            "--max-turns" => {
+                o.max_turns =
+                    u32::try_from(number("--max-turns")?).map_err(|_| "--max-turns: too big")?;
+            }
+            "-v" | "--verbose" => o.verbose = true,
+            "-h" | "--help" => {
+                return Err(
+                    "usage: root-cause-sim [--runs N] [--first-seed S] [--max-turns T] [-v]".into(),
+                );
+            }
+            other => return Err(format!("unknown argument: {other} (try --help)")),
+        }
+    }
+    Ok(o)
+}
+
+fn main() -> ExitCode {
+    let options = match parse(std::env::args().skip(1)) {
+        Ok(o) => o,
+        Err(message) => {
+            eprintln!("{message}");
+            return ExitCode::from(2);
+        }
+    };
+    let reports: Vec<Report> = (0..options.runs)
+        .map(|i| play(options.first_seed.wrapping_add(i), options.max_turns))
+        .collect();
+    if options.verbose {
+        for r in &reports {
+            println!(
+                "seed {:>6}  {:<22}  depth {}  turn {}",
+                r.seed,
+                format!("{:?}", r.end),
+                r.depth,
+                r.turns
+            );
+        }
+    }
+    let count = |f: &dyn Fn(&Report) -> bool| reports.iter().filter(|r| f(r)).count();
+    let total_turns: u64 = reports.iter().map(|r| u64::from(r.turns)).sum();
+    let total_depth: u64 = reports.iter().map(|r| u64::from(r.depth)).sum();
+    let n = reports.len().max(1) as u64;
     println!(
-        "Root Cause sim front end (rules v{}): not built yet.",
-        root_cause_core::RULES_VERSION
+        "Root Cause sim (rules v{}): {} runs from seed {}: {} won, {} died, {} timed out; mean depth {}.{}, mean turns {}",
+        root_cause_core::RULES_VERSION,
+        reports.len(),
+        options.first_seed,
+        count(&|r| r.end == End::Won),
+        count(&|r| matches!(r.end, End::Died(_))),
+        count(&|r| r.end == End::TimedOut),
+        total_depth / n,
+        (total_depth * 10 / n) % 10,
+        total_turns / n,
     );
+    for kind in [Kind::InfiniteLoop, Kind::NullPointer, Kind::MemoryLeak] {
+        let deaths = count(&|r| r.end == End::Died(kind));
+        if deaths > 0 {
+            println!("  killed by {}: {deaths}", kind.name());
+        }
+    }
+    ExitCode::SUCCESS
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn runs_are_reproducible() {
+        let a = play(3, 2_000);
+        let b = play(3, 2_000);
+        assert_eq!((a.end, a.depth, a.turns), (b.end, b.depth, b.turns));
+    }
+
+    #[test]
+    fn the_bot_gets_somewhere() {
+        let deepest = (0..20).map(|s| play(s, 5_000).depth).max().unwrap();
+        assert!(deepest >= 3, "the bot should clear a few depths");
+    }
 }

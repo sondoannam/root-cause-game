@@ -116,6 +116,8 @@ pub enum Event {
         /// How many blocks vanished.
         blocks: u32,
     },
+    /// The player took the last stairs; the run is won.
+    Won,
     /// The player went down to a new depth.
     Descended {
         /// The new depth, from 1.
@@ -128,6 +130,55 @@ pub enum Event {
         /// Turns completed so far.
         turn: u32,
     },
+}
+
+/// The deepest level. Taking its stairs wins the run.
+pub const MAX_DEPTH: u32 = 5;
+/// Frames kept in the run's history; older ones are dropped.
+pub const HISTORY_LEN: usize = 64;
+
+/// How a run ended.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Outcome {
+    /// The player ran out of hit points.
+    Died {
+        /// What landed the last hit.
+        killer: Kind,
+    },
+    /// The player took the stairs on the last depth.
+    Won,
+}
+
+/// One entry in the run's history, the raw material of the death screen.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Frame {
+    /// Turn it happened on.
+    pub turn: u32,
+    /// Depth it happened on.
+    pub depth: u32,
+    /// What happened.
+    pub what: FrameKind,
+}
+
+/// See [`Frame`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FrameKind {
+    /// The run began.
+    Boot,
+    /// A bug hit the player.
+    Hurt {
+        /// The bug.
+        by: Kind,
+        /// Hit points lost.
+        damage: i32,
+    },
+    /// The player killed a bug.
+    Killed {
+        /// The bug.
+        kind: Kind,
+    },
+    /// The player went down.
+    Descended,
 }
 
 /// The sandbox map from phase 0: rooms and doors, no stairs, no bugs.
@@ -164,7 +215,8 @@ pub struct Game {
     depth: u32,
     visible: Visibility,
     explored: Visibility,
-    killer: Option<Kind>,
+    outcome: Option<Outcome>,
+    history: Vec<Frame>,
 }
 
 impl Game {
@@ -185,8 +237,10 @@ impl Game {
             depth: 1,
             visible: Visibility::empty(w, h),
             explored: Visibility::empty(w, h),
-            killer: None,
+            outcome: None,
+            history: Vec::new(),
         };
+        game.record(FrameKind::Boot);
         game.update_sight();
         game
     }
@@ -220,6 +274,12 @@ impl Game {
             let j = i + rng.below(left) as usize;
             rooms.swap(i, j);
             let room = rooms[i];
+            // Never on the stairs: a Memory Leak there would never move.
+            let spot = if room.center() == level.stairs {
+                Pos::new(room.center().x - 1, room.center().y)
+            } else {
+                room.center()
+            };
             let (kind, ai, pos) = match rng.below(kinds) {
                 0 | 1 => {
                     let Some(ai) = Ai::loop_around(room, rng) else {
@@ -236,9 +296,9 @@ impl Game {
                         charge,
                         target: None,
                     };
-                    (Kind::NullPointer, ai, room.center())
+                    (Kind::NullPointer, ai, spot)
                 }
-                _ => (Kind::MemoryLeak, Ai::Leak { next: None }, room.center()),
+                _ => (Kind::MemoryLeak, Ai::Leak { next: None }, spot),
             };
             let id = self.entities.insert(Entity::new(kind, pos, ai));
             self.plan_leak(id);
@@ -286,14 +346,47 @@ impl Game {
         self.player
     }
 
-    /// Whether the player has died. A finished game ignores actions.
+    /// Whether the run has ended, won or lost. A finished game ignores
+    /// actions.
     pub const fn is_over(&self) -> bool {
-        self.killer.is_some()
+        self.outcome.is_some()
     }
 
-    /// What killed the player, once the run is over.
+    /// How the run ended, once it has.
+    pub const fn outcome(&self) -> Option<Outcome> {
+        self.outcome
+    }
+
+    /// What killed the player, if that is how the run ended.
     pub const fn killer(&self) -> Option<Kind> {
-        self.killer
+        match self.outcome {
+            Some(Outcome::Died { killer }) => Some(killer),
+            _ => None,
+        }
+    }
+
+    /// Notable moments of the run, oldest first; at most [`HISTORY_LEN`],
+    /// though the first frame is always the boot.
+    pub fn history(&self) -> &[Frame] {
+        &self.history
+    }
+
+    fn record(&mut self, what: FrameKind) {
+        if self.history.len() == HISTORY_LEN {
+            // Keep the boot frame; drop the oldest after it.
+            self.history.remove(1);
+        }
+        // Anything after the boot happens during the turn in progress.
+        let turn = if what == FrameKind::Boot {
+            0
+        } else {
+            self.turn + 1
+        };
+        self.history.push(Frame {
+            turn,
+            depth: self.depth,
+            what,
+        });
     }
 
     /// The player's hit points: (left, maximum).
@@ -378,8 +471,10 @@ impl Game {
         self.entities[self.player].energy -= ACTION_COST;
         self.run_bugs(&mut events);
         self.update_sight();
+        // The turn counts even when it ends the run, so the death screen and
+        // the status line agree.
+        self.turn += 1;
         if !self.is_over() {
-            self.turn += 1;
             events.push(Event::TurnEnded { turn: self.turn });
         }
         events
@@ -422,6 +517,11 @@ impl Game {
     }
 
     fn descend(&mut self, events: &mut Vec<Event>) {
+        if self.depth >= MAX_DEPTH {
+            self.outcome = Some(Outcome::Won);
+            events.push(Event::Won);
+            return;
+        }
         let level = mapgen::generate(self.rng.stream(Stream::Mapgen));
         let player = self.player;
         self.entities.retain(|id, _| id == player);
@@ -431,6 +531,7 @@ impl Game {
         self.depth += 1;
         self.spawn_bugs(&level);
         self.update_sight();
+        self.record(FrameKind::Descended);
         events.push(Event::Descended { depth: self.depth });
     }
 
@@ -615,6 +716,12 @@ impl Game {
         let t = &mut self.entities[target];
         t.hp -= damage;
         let dead = t.hp <= 0;
+        if target == self.player {
+            self.record(FrameKind::Hurt {
+                by: attacker_kind,
+                damage,
+            });
+        }
         events.push(Event::Attacked {
             attacker,
             attacker_kind,
@@ -631,8 +738,13 @@ impl Game {
             killer: attacker_kind,
         });
         if target == self.player {
-            self.killer = Some(attacker_kind);
+            self.outcome = Some(Outcome::Died {
+                killer: attacker_kind,
+            });
             return;
+        }
+        if attacker == self.player && target_kind != Kind::LeakedBlock {
+            self.record(FrameKind::Killed { kind: target_kind });
         }
         self.entities.remove(target);
         if target_kind == Kind::MemoryLeak {
@@ -919,6 +1031,7 @@ mod tests {
             for (id, bug) in bugs {
                 assert!(game.map().tile(bug.pos).is_walkable(), "seed {seed}");
                 assert_ne!(bug.pos, game.player_pos(), "seed {seed}");
+                assert_ne!(game.map().tile(bug.pos), Tile::StairsDown, "seed {seed}");
                 if let Some(intent) = game.intent(id) {
                     assert!(game.map().tile(intent.target).is_walkable(), "seed {seed}");
                 }
@@ -1051,6 +1164,50 @@ mod tests {
             }
         ));
         assert_eq!(game.player_pos(), Pos::new(1, 1));
+    }
+
+    #[test]
+    fn the_last_stairs_win_the_run() {
+        let mut game = Game::new_run(11);
+        for depth in 1..=MAX_DEPTH {
+            assert_eq!(game.depth(), depth);
+            let stairs = find(game.map(), Tile::StairsDown);
+            teleport_player(&mut game, stairs);
+            let events = game.apply(Action::Descend);
+            if depth < MAX_DEPTH {
+                assert!(events.contains(&Event::Descended { depth: depth + 1 }));
+            } else {
+                assert_eq!(events, vec![Event::Won]);
+            }
+        }
+        assert_eq!(game.outcome(), Some(Outcome::Won));
+        assert_eq!(game.apply(Action::Wait), vec![]);
+        let descents = game
+            .history()
+            .iter()
+            .filter(|f| f.what == FrameKind::Descended)
+            .count();
+        assert_eq!(descents, 4);
+    }
+
+    #[test]
+    fn history_records_hits_and_kills_and_keeps_the_boot() {
+        let (mut game, _) = with_loop(ARENA, &[(3, 1), (2, 1), (2, 2), (3, 2)]);
+        teleport_player(&mut game, Pos::new(2, 1));
+        game.apply(Action::Wait);
+        assert_eq!(game.history()[0].what, FrameKind::Boot);
+        assert!(matches!(
+            game.history()[1].what,
+            FrameKind::Hurt {
+                by: Kind::InfiniteLoop,
+                ..
+            }
+        ));
+        for _ in 0..HISTORY_LEN * 2 {
+            game.record(FrameKind::Descended);
+        }
+        assert_eq!(game.history().len(), HISTORY_LEN);
+        assert_eq!(game.history()[0].what, FrameKind::Boot);
     }
 
     #[test]

@@ -5,7 +5,7 @@ use ratatui::layout::{Alignment, Rect};
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Paragraph, Widget, Wrap};
-use root_cause_core::{Game, Intent, IntentKind, Kind, Pos, Tile};
+use root_cause_core::{FrameKind, Game, Intent, IntentKind, Kind, Outcome, Pos, Tile};
 
 use crate::log::MessageLog;
 use crate::palette::Palette;
@@ -77,7 +77,7 @@ impl<'a> GameView<'a> {
         };
         let hints = if self.game.is_over() {
             Span::styled(
-                " crashed: any key restarts",
+                " any key: new run",
                 Style::new().fg(p.danger).add_modifier(Modifier::BOLD),
             )
         } else if self.quit_hint {
@@ -224,6 +224,79 @@ impl<'a> GameView<'a> {
         }
     }
 
+    /// The end of a run: a stack trace of how the player died, or the exit
+    /// code of a win.
+    fn render_end(&self, area: Rect, buf: &mut Buffer) {
+        let p = self.palette;
+        let game = self.game;
+        let head = Style::new().fg(p.status).add_modifier(Modifier::BOLD);
+        let text = Style::new().fg(p.status);
+        let dim = Style::new().fg(p.dim);
+        let (turn, depth) = (game.turn(), game.depth());
+        let mut lines = Vec::new();
+        match game.outcome() {
+            Some(Outcome::Won) => {
+                let kills = game
+                    .history()
+                    .iter()
+                    .filter(|f| matches!(f.what, FrameKind::Killed { .. }))
+                    .count();
+                lines.push(Line::styled(
+                    "process exited with code 0",
+                    head.fg(p.stairs),
+                ));
+                lines.push(Line::styled(
+                    format!("  root cause found at depth {depth}, turn {turn}"),
+                    text,
+                ));
+                lines.push(Line::styled(format!("  bugs terminated: {kills}"), text));
+                lines.push(Line::styled(format!("  seed {}", game.seed()), dim));
+            }
+            Some(Outcome::Died { killer }) => {
+                lines.push(Line::styled(
+                    format!("thread 'main' panicked at depth {depth}, turn {turn}:"),
+                    head.fg(p.danger),
+                ));
+                lines.push(Line::styled(format!("  killed by {}", killer.name()), text));
+                lines.push(Line::default());
+                lines.push(Line::styled(
+                    "stack backtrace (most recent call first):",
+                    head,
+                ));
+                // Two rows stay free for the footer.
+                let room = usize::from(area.height).saturating_sub(lines.len() + 2);
+                let frames = trace(game);
+                let shown = frames.len().min(room);
+                for (i, (call, detail)) in frames.iter().take(shown).enumerate() {
+                    lines.push(Line::from(vec![
+                        Span::styled(format!("{i:>4}: "), dim),
+                        Span::styled(format!("{call:<32}"), text),
+                        Span::styled(detail.clone(), dim),
+                    ]));
+                }
+                if shown < frames.len() {
+                    lines.push(Line::styled(
+                        format!("      ... {} older frames", frames.len() - shown),
+                        dim,
+                    ));
+                }
+            }
+            None => {}
+        }
+        lines.push(Line::default());
+        lines.push(Line::styled(
+            format!("seed {}  any key: new run", game.seed()),
+            Style::new().fg(p.player).add_modifier(Modifier::BOLD),
+        ));
+        let inner = Rect {
+            x: area.x + 1,
+            y: area.y + 1,
+            width: area.width.saturating_sub(2),
+            height: area.height.saturating_sub(1),
+        };
+        Paragraph::new(lines).render(inner, buf);
+    }
+
     fn render_sidebar(&self, area: Rect, buf: &mut Buffer) {
         let p = self.palette;
         for y in area.top()..area.bottom() {
@@ -270,6 +343,81 @@ impl<'a> GameView<'a> {
             lines.push(Line::styled(format!("  {text}"), style));
         }
         Paragraph::new(lines).render(inner, buf);
+    }
+}
+
+/// The run's history as stack frames, newest first. Hits in a row from the
+/// same kind of bug fold into one frame.
+fn trace(game: &Game) -> Vec<(String, String)> {
+    let mut frames: Vec<(String, String)> = Vec::new();
+    // Kind, damage, hits, newest turn, oldest turn.
+    type Fold = Option<(Kind, i32, u32, u32, u32)>;
+    let mut fold: Fold = None;
+    let flush = |frames: &mut Vec<(String, String)>, fold: &mut Fold| {
+        if let Some((kind, damage, hits, newest, oldest)) = fold.take() {
+            let detail = if hits > 1 {
+                format!("-{damage} HP x{hits}  turns {oldest}-{newest}")
+            } else {
+                format!("-{damage} HP  turn {newest}")
+            };
+            frames.push((format!("{}::{}", type_name(kind), verb(kind)), detail));
+        }
+    };
+    for frame in game.history().iter().rev() {
+        match frame.what {
+            FrameKind::Hurt { by, damage } => match &mut fold {
+                Some((kind, total, hits, _, oldest)) if *kind == by => {
+                    *total += damage;
+                    *hits += 1;
+                    *oldest = frame.turn;
+                }
+                _ => {
+                    flush(&mut frames, &mut fold);
+                    fold = Some((by, damage, 1, frame.turn, frame.turn));
+                }
+            },
+            FrameKind::Killed { kind } => {
+                flush(&mut frames, &mut fold);
+                frames.push((
+                    format!("you::terminate({})", type_name(kind)),
+                    format!("turn {}", frame.turn),
+                ));
+            }
+            FrameKind::Descended => {
+                flush(&mut frames, &mut fold);
+                frames.push((
+                    format!("stairs::descend(depth {})", frame.depth),
+                    format!("turn {}", frame.turn),
+                ));
+            }
+            FrameKind::Boot => {
+                flush(&mut frames, &mut fold);
+                frames.push((format!("main::boot(seed {})", game.seed()), "turn 0".into()));
+            }
+        }
+    }
+    flush(&mut frames, &mut fold);
+    frames
+}
+
+/// A bug's name as a Rust type.
+const fn type_name(kind: Kind) -> &'static str {
+    match kind {
+        Kind::Player => "you",
+        Kind::InfiniteLoop => "InfiniteLoop",
+        Kind::NullPointer => "NullPointer",
+        Kind::MemoryLeak => "MemoryLeak",
+        Kind::LeakedBlock => "LeakedBlock",
+    }
+}
+
+/// What a bug's attack is called in a stack frame.
+const fn verb(kind: Kind) -> &'static str {
+    match kind {
+        Kind::InfiniteLoop => "iterate",
+        Kind::NullPointer => "dereference",
+        Kind::MemoryLeak => "alloc",
+        Kind::Player | Kind::LeakedBlock => "hit",
     }
 }
 
@@ -349,6 +497,16 @@ impl Widget for GameView<'_> {
             height: 1,
             ..area
         };
+        if self.game.is_over() {
+            let end_area = Rect {
+                height: play_height,
+                ..area
+            };
+            self.render_end(end_area, buf);
+            self.render_log(log_area, buf);
+            self.render_status(status_area, buf);
+            return;
+        }
         self.render_map(map_area, buf);
         if sidebar {
             let sidebar_area = Rect {
