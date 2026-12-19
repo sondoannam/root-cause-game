@@ -16,6 +16,8 @@ if [ -f Cargo.toml ]; then
   cargo clippy --workspace --all-targets -- -D warnings
   echo "== cargo test =="
   cargo test --workspace
+  echo "== core dependencies =="
+  bash scripts/check-core-deps.sh
 else
   echo "== rust checks skipped: no Cargo.toml yet (feature p0-workspace) =="
 fi

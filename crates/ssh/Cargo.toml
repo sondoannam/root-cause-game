@@ -1,0 +1,15 @@
+[package]
+name = "root-cause-ssh"
+description = "SSH server for Root Cause: one game per connection (russh)."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+root-cause-core.workspace = true
+
+[lints]
+workspace = true

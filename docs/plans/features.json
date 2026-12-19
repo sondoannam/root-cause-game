@@ -21,7 +21,7 @@
         "cargo build --workspace succeeds",
         "cargo tree -p root-cause-core shows no ratatui, crossterm, russh, ratzilla, or tokio"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "p0-ci-rust",
