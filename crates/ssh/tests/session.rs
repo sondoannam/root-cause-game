@@ -38,8 +38,22 @@ async fn read_until(
                     return true;
                 }
             }
-            Ok(Some(ChannelMsg::Close | ChannelMsg::Eof)) | Ok(None) | Err(_) => return false,
-            Ok(Some(_)) => {}
+            Ok(Some(msg @ (ChannelMsg::Close | ChannelMsg::Eof))) => {
+                eprintln!(
+                    "channel ended with {msg:?}; got {:?}",
+                    String::from_utf8_lossy(screen)
+                );
+                return false;
+            }
+            Ok(None) => {
+                eprintln!("channel dropped; got {:?}", String::from_utf8_lossy(screen));
+                return false;
+            }
+            Err(_) => {
+                eprintln!("timed out; got {:?}", String::from_utf8_lossy(screen));
+                return false;
+            }
+            Ok(Some(other)) => eprintln!("ignoring {other:?}"),
         }
     }
 }
@@ -61,10 +75,10 @@ async fn play_over_ssh() {
     );
     let mut channel = session.channel_open_session().await.unwrap();
     channel
-        .request_pty(false, "xterm-256color", 80, 24, 0, 0, &[])
+        .request_pty(true, "xterm-256color", 80, 24, 0, 0, &[])
         .await
         .unwrap();
-    channel.request_shell(false).await.unwrap();
+    channel.request_shell(true).await.unwrap();
 
     let mut screen = Vec::new();
     assert!(

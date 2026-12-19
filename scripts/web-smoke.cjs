@@ -28,8 +28,17 @@ async function playerColumn(page) {
   const page = await browser.newPage({ viewport: { width: 1100, height: 520 } });
   const errors = [];
   page.on("pageerror", (e) => errors.push(String(e)));
+  page.on("console", (m) => console.log(`[console.${m.type()}] ${m.text()}`));
   await page.goto(url);
-  await page.waitForFunction(() => document.body.innerText.includes("@"), null, { timeout: 15000 });
+  try {
+    await page.waitForFunction(() => document.body.innerText.includes("@"), null, { timeout: 15000 });
+  } catch (e) {
+    await page.screenshot({ path: path.join(outDir, "0-failure.png") });
+    const text = await page.evaluate(() => document.body.innerText.slice(0, 1500));
+    console.error(`no player on the page after 15 s; page errors: ${JSON.stringify(errors)}`);
+    console.error(`page text:\n${text}`);
+    throw e;
+  }
   const before = await playerColumn(page);
   await page.screenshot({ path: path.join(outDir, "1-start.png") });
 

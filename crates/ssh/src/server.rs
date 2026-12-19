@@ -40,6 +40,10 @@ impl Server for GameServer {
     fn new_client(&mut self, _peer: Option<std::net::SocketAddr>) -> Connection {
         Connection::new(self.seed)
     }
+
+    fn handle_session_error(&mut self, error: russh::Error) {
+        eprintln!("ssh session ended with an error: {error}");
+    }
 }
 
 /// Bytes Ratatui writes, held until the handler sends them on the channel.
