@@ -120,7 +120,7 @@
         "Unit tests on hand-made maps",
         "Bot sim shows no stuck bugs over 100 seeds"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "p2-items",
@@ -131,7 +131,7 @@
         "Unit tests per item",
         "A scripted run that uses each item"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "p2-packages",
@@ -142,7 +142,7 @@
         "The same seed gives the same names",
         "Identification carries across depths"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "p2-throwing",
@@ -153,7 +153,7 @@
         "Line and landing tests",
         "A thrown package identifies itself when seen"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "p2-environment",
@@ -186,7 +186,7 @@
         "Each bug's mechanic has a test",
         "Bot sims over 100 seeds without stalls"
       ],
-      "passes": false
+      "passes": true
     }
   ]
 }

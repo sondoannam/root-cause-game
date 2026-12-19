@@ -12,6 +12,13 @@ pub const MAX_LEAK_BLOCKS: usize = 8;
 /// How far a NullPointer that cannot see the player blinks.
 pub const BLINK_RADIUS: i32 = 5;
 
+/// Actions a Fork Bomb waits before it copies itself.
+pub const FORK_FUSE: u8 = 5;
+/// Most Fork Bombs one depth can hold; past it they stop copying.
+pub const MAX_FORK_BOMBS: usize = 6;
+/// Actions a dead Zombie Process lies defunct before it rises again.
+pub const ZOMBIE_RISE: u8 = 5;
+
 /// Energy an actor spends on one action. An actor with speed 100 acts once
 /// per player turn; speed 50 acts every other turn (Nystrom's energy system).
 pub const ACTION_COST: i32 = 100;
@@ -46,6 +53,11 @@ pub enum Kind {
     RaceCondition,
     /// Comes in pairs; while the two stand next to each other both are stuck.
     Deadlock,
+    /// Sits still and copies itself every few actions unless killed first.
+    ForkBomb,
+    /// Chases the player. Killed, it lies defunct and rises again unless the
+    /// player reaps it.
+    ZombieProcess,
 }
 
 /// The numbers behind a kind.
@@ -120,6 +132,18 @@ impl Kind {
                 attack_max: 2,
                 speed: 100,
             },
+            Kind::ForkBomb => Stats {
+                max_hp: 3,
+                attack_min: 1,
+                attack_max: 2,
+                speed: 100,
+            },
+            Kind::ZombieProcess => Stats {
+                max_hp: 5,
+                attack_min: 2,
+                attack_max: 3,
+                speed: 100,
+            },
             Kind::Deadlock => Stats {
                 max_hp: 6,
                 attack_min: 2,
@@ -142,6 +166,8 @@ impl Kind {
             Kind::FlakyTest => "Flaky Test",
             Kind::RaceCondition => "Race Condition",
             Kind::Deadlock => "Deadlock",
+            Kind::ForkBomb => "Fork Bomb",
+            Kind::ZombieProcess => "Zombie Process",
         }
     }
 }
@@ -192,6 +218,19 @@ pub enum Ai {
         /// The other one.
         partner: EntityId,
     },
+    /// Copies itself when `fuse` runs out, then starts again.
+    Fork {
+        /// Actions left before it copies itself.
+        fuse: u8,
+        /// Where the copy goes, chosen and shown one action ahead.
+        spot: Option<Pos>,
+    },
+    /// Chases the player while alive; once killed, `defunct` counts the
+    /// actions until it rises.
+    Zombie {
+        /// Actions left lying defunct; `None` while it walks.
+        defunct: Option<u8>,
+    },
 }
 
 /// What a bug will do on its next action, so front ends can show it before it
@@ -228,6 +267,16 @@ pub enum IntentKind {
     Absent,
     /// A Deadlock stuck next to its partner; `target` is its own tile.
     Deadlocked,
+    /// A Fork Bomb counting down; `target` is where the copy appears.
+    Fork {
+        /// Actions left before it copies itself.
+        actions_left: u8,
+    },
+    /// A defunct Zombie Process; `target` is its own tile.
+    Rise {
+        /// Actions left before it gets up.
+        actions_left: u8,
+    },
 }
 
 impl Ai {

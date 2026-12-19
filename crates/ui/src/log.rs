@@ -99,6 +99,32 @@ impl MessageLog {
                         self.push(format!("The {} is terminated.", kind.name()), false);
                     }
                 }
+                Event::Forked { entity, at } => {
+                    if seen(at) || game.entity(entity).is_some_and(|e| seen(e.pos)) {
+                        self.push("The Fork Bomb forks.".into(), false);
+                    }
+                }
+                Event::Defunct { entity } => {
+                    if game.entity(entity).is_some_and(|e| seen(e.pos)) {
+                        self.push(
+                            "The Zombie Process is defunct. Reap it (r) before it rises.".into(),
+                            false,
+                        );
+                    }
+                }
+                Event::Rose { entity } => {
+                    if game.entity(entity).is_some_and(|e| seen(e.pos)) {
+                        self.push("The Zombie Process rises again.".into(), true);
+                    }
+                }
+                Event::Reaped { count } => {
+                    let text = if count == 1 {
+                        "You reap the Zombie Process for good.".to_string()
+                    } else {
+                        format!("You reap {count} Zombie Processes for good.")
+                    };
+                    self.push(text, false);
+                }
                 Event::Sped { entity, kind } => {
                     if game.entity(entity).is_some_and(|e| seen(e.pos)) {
                         self.push(
@@ -211,6 +237,7 @@ const fn refused(reason: Refusal) -> &'static str {
         Refusal::AlreadyKnown => "You already know what that package does.",
         Refusal::NeedsTarget => "Pick a package to explain to the duck.",
         Refusal::OutOfRange => "You can only throw at a tile you see, up to 8 steps away.",
+        Refusal::NothingToReap => "There is no defunct process next to you to reap.",
     }
 }
 

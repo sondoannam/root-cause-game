@@ -92,7 +92,7 @@ One pull request per step, each playable:
 - [x] Throwing.
 - [x] Environment.
 - [x] Stealth.
-- [ ] New bugs.
+- [x] New bugs.
 
 ## Validation
 
@@ -102,4 +102,7 @@ One pull request per step, each playable:
 
 ## Result
 
-Pending.
+All seven features built and verified by their tests (PRs #13 to #20 and the
+Fork Bomb and Zombie Process PR). The bot wins about three runs in four over
+100 seeds with deaths spread across most kinds, and never stalls. Waiting on
+the owner's playtest (emergent stories) before this plan moves to completed.
