@@ -1,8 +1,10 @@
 //! SSH front end: `ssh -p 2222 host` plays Root Cause with nothing installed.
 
+mod backend;
 mod input;
 mod server;
 
+pub use backend::RemoteBackend;
 pub use input::decode;
 pub use server::{Connection, GameServer};
 

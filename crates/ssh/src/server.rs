@@ -8,17 +8,17 @@
 use std::io::{self, Write};
 use std::sync::{Arc, Mutex};
 
-use ratatui::backend::CrosstermBackend;
 use ratatui::crossterm::cursor::{Hide, Show};
 use ratatui::crossterm::execute;
 use ratatui::crossterm::terminal::{EnterAlternateScreen, LeaveAlternateScreen};
-use ratatui::layout::Rect;
+use ratatui::layout::{Rect, Size};
 use ratatui::{Terminal, TerminalOptions, Viewport};
 use root_cause_core::Game;
 use root_cause_ui::{ColorMode, Command, GameView, Palette, command_for};
 use russh::server::{Auth, Handler, Msg, Server, Session};
 use russh::{Channel, ChannelId, Pty};
 
+use crate::backend::RemoteBackend;
 use crate::input::decode;
 
 /// Accepts connections and gives each one a fresh game.
@@ -70,7 +70,7 @@ impl Write for Outbox {
     }
 }
 
-type SshTerminal = Terminal<CrosstermBackend<Outbox>>;
+type SshTerminal = Terminal<RemoteBackend<Outbox>>;
 
 /// The state of one connection.
 pub struct Connection {
@@ -119,15 +119,21 @@ impl Connection {
 
     fn resize(&mut self, cols: u32, rows: u32) -> Result<(), russh::Error> {
         let clamp = |v: u32| u16::try_from(v).unwrap_or(u16::MAX);
+        let (cols, rows) = (clamp(cols), clamp(rows));
         if let Some(terminal) = &mut self.terminal {
-            terminal.resize(Rect::new(0, 0, clamp(cols), clamp(rows)))?;
+            terminal.backend_mut().set_size(Size::new(cols, rows));
+            terminal.resize(Rect::new(0, 0, cols, rows))?;
         }
         Ok(())
     }
 
     fn quit(&mut self, channel: ChannelId, session: &mut Session) -> Result<(), russh::Error> {
         if let Some(terminal) = &mut self.terminal {
-            execute!(terminal.backend_mut(), Show, LeaveAlternateScreen)?;
+            execute!(
+                terminal.backend_mut().writer_mut(),
+                Show,
+                LeaveAlternateScreen
+            )?;
         }
         self.flush(channel, session)?;
         session.exit_status_request(channel, 0)?;
@@ -168,7 +174,7 @@ impl Handler for Connection {
             viewport: Viewport::Fixed(Rect::default()),
         };
         self.terminal = Some(Terminal::with_options(
-            CrosstermBackend::new(self.outbox.clone()),
+            RemoteBackend::new(self.outbox.clone(), Size::default()),
             options,
         )?);
         self.channel = Some(channel.id());
@@ -213,7 +219,11 @@ impl Handler for Connection {
         session: &mut Session,
     ) -> Result<(), Self::Error> {
         if let Some(terminal) = &mut self.terminal {
-            execute!(terminal.backend_mut(), EnterAlternateScreen, Hide)?;
+            execute!(
+                terminal.backend_mut().writer_mut(),
+                EnterAlternateScreen,
+                Hide
+            )?;
         }
         session.channel_success(channel)?;
         self.draw(channel, session)
