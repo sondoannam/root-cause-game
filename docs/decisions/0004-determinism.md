@@ -42,6 +42,7 @@ Tradeoffs:
 
 ## Follow-Up
 
-- Encode rules 1 and 3 mechanically once the `core` crate exists (clippy
-  `disallowed-types` / `disallowed-methods` scoped to `core`), tracked in
-  `docs/plans/features.json` as `p0-determinism-guard`.
+- Done (2026-12-19, `p0-determinism-guard`): rules 1, 3, 4 and 5 are encoded
+  in `crates/core/clippy.toml` and `scripts/check-core-deps.sh`. Rule 2 is
+  met by sampling only through `rng::GameRng`, whose algorithms live in this
+  repository (SplitMix64 key expansion, Lemire bounded integers).

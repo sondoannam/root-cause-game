@@ -52,7 +52,7 @@ Out of scope:
 
 - [x] Harness (PR #1, merged).
 - [x] Workspace and CI (PR #2; clippy-failure proof on throwaway PR #3).
-- [ ] RNG and determinism guard.
+- [ ] RNG and determinism guard (guard done; RNG golden waits for the CI matrix).
 - [ ] Local walk.
 - [ ] SSH walk.
 - [ ] Web walk.

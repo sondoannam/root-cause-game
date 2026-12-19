@@ -54,7 +54,7 @@
         "cargo clippy -p root-cause-core passes on the clean tree",
         "Adding a HashMap iteration to core on a throwaway change makes clippy fail with a message that cites decision 0004"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "p0-walk-local",
