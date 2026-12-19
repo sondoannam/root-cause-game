@@ -110,6 +110,83 @@
         "Three people who have not seen the game play it without instructions; observations recorded in docs/progress.md"
       ],
       "passes": false
+    },
+    {
+      "id": "p2-dijkstra-ai",
+      "phase": 2,
+      "priority": 1,
+      "description": "Dijkstra maps for chase, flee and desire; bugs path around each other and corners.",
+      "verify": [
+        "Unit tests on hand-made maps",
+        "Bot sim shows no stuck bugs over 100 seeds"
+      ],
+      "passes": false
+    },
+    {
+      "id": "p2-items",
+      "phase": 2,
+      "priority": 2,
+      "description": "Inventory of 10 slots with pick up, drop and use; coffee, rubber duck, rm -rf, sudo and log file.",
+      "verify": [
+        "Unit tests per item",
+        "A scripted run that uses each item"
+      ],
+      "passes": false
+    },
+    {
+      "id": "p2-packages",
+      "phase": 2,
+      "priority": 3,
+      "description": "Unidentified packages named by hash (pkg-7f3a), shuffled per seed, some malicious; the rubber duck or using one identifies it.",
+      "verify": [
+        "The same seed gives the same names",
+        "Identification carries across depths"
+      ],
+      "passes": false
+    },
+    {
+      "id": "p2-throwing",
+      "phase": 2,
+      "priority": 4,
+      "description": "Throw any item along a line; packages shatter and apply their effect in an area.",
+      "verify": [
+        "Line and landing tests",
+        "A thrown package identifies itself when seen"
+      ],
+      "passes": false
+    },
+    {
+      "id": "p2-environment",
+      "phase": 2,
+      "priority": 5,
+      "description": "Production fire (spreads on legacy floor, burns entities), memory fog (blocks sight, drifts, fades), data flood (slows, puts out fire).",
+      "verify": [
+        "Cellular rules unit-tested",
+        "Fire, flood and fog interactions snapshot-tested"
+      ],
+      "passes": false
+    },
+    {
+      "id": "p2-stealth",
+      "phase": 2,
+      "priority": 6,
+      "description": "Noise from actions; bugs sleep, wander or hunt; sleeping bugs show z.",
+      "verify": [
+        "A bug out of earshot stays asleep",
+        "A thrown item wakes bugs near where it lands"
+      ],
+      "passes": false
+    },
+    {
+      "id": "p2-bestiary-10",
+      "phase": 2,
+      "priority": 7,
+      "description": "Ten bugs: the three from phase 1 plus Heisenbug, Race Condition, Fork Bomb, Off-by-one, Deadlock, Flaky Test and Zombie Process (with a reap action).",
+      "verify": [
+        "Each bug's mechanic has a test",
+        "Bot sims over 100 seeds without stalls"
+      ],
+      "passes": false
     }
   ]
 }
