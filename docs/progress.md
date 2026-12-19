@@ -10,7 +10,8 @@ verified and how, what is next.
 - Verified `p0-workspace` by hand: `cargo build --workspace` ok; `cargo tree -p
   root-cause-core` has no forbidden crate. New `scripts/check-core-deps.sh`
   (in check.sh and CI) fails if one appears; proven by adding crossterm to core.
-- Next: prove `p0-ci-rust` on this PR, then `p0-rng` and `p0-determinism-guard`.
+- `p0-ci-rust`: all three OS green on PR #2; throwaway PR #3 with a
+  `needless_return` failed clippy on all three. Next: `p0-rng`, the guard.
 
 ## 2026-12-19: harness
 

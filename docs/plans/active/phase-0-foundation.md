@@ -51,7 +51,7 @@ Out of scope:
 ## Progress
 
 - [x] Harness (PR #1, merged).
-- [ ] Workspace and CI (workspace done; CI matrix proof pending).
+- [x] Workspace and CI (PR #2; clippy-failure proof on throwaway PR #3).
 - [ ] RNG and determinism guard.
 - [ ] Local walk.
 - [ ] SSH walk.

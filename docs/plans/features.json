@@ -32,7 +32,7 @@
         "All three OS jobs are green on a pull request",
         "A deliberate clippy warning on a throwaway branch makes the job fail"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "p0-rng",
