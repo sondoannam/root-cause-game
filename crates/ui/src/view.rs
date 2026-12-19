@@ -5,7 +5,9 @@ use ratatui::layout::{Alignment, Rect};
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Paragraph, Widget, Wrap};
-use root_cause_core::{FrameKind, Game, Intent, IntentKind, ItemKind, Kind, Outcome, Pos, Tile};
+use root_cause_core::{
+    Cause, Dir, FrameKind, Game, Intent, IntentKind, ItemKind, Kind, Outcome, Pos, Tile,
+};
 
 use crate::log::MessageLog;
 use crate::palette::Palette;
@@ -201,6 +203,7 @@ impl<'a> GameView<'a> {
                     Tile::Wall => ("#", p.wall),
                     Tile::Floor => (".", p.floor),
                     Tile::StairsDown => (">", p.stairs),
+                    Tile::Legacy => (":", p.legacy),
                 };
                 // Remembered cells keep their glyph but lose their color.
                 let cell = &mut buf[(area.x + sx, area.y + sy)];
@@ -222,6 +225,7 @@ impl<'a> GameView<'a> {
             };
             (sx < area.width && sy < area.height).then_some((area.x + sx, area.y + sy))
         };
+        self.render_fields(area, buf, origin);
         for (pos, item) in self.game.items() {
             if !self.game.visible().is_visible(pos) {
                 continue;
@@ -470,8 +474,8 @@ impl<'a> GameView<'a> {
 /// same kind of bug fold into one frame.
 fn trace(game: &Game) -> Vec<(String, String)> {
     let mut frames: Vec<(String, String)> = Vec::new();
-    // Kind, damage, hits, newest turn, oldest turn.
-    type Fold = Option<(Kind, i32, u32, u32, u32)>;
+    // Cause, damage, hits, newest turn, oldest turn.
+    type Fold = Option<(Cause, i32, u32, u32, u32)>;
     let mut fold: Fold = None;
     let flush = |frames: &mut Vec<(String, String)>, fold: &mut Fold| {
         if let Some((kind, damage, hits, newest, oldest)) = fold.take() {
@@ -480,7 +484,7 @@ fn trace(game: &Game) -> Vec<(String, String)> {
             } else {
                 format!("-{damage} HP  turn {newest}")
             };
-            frames.push((format!("{}::{}", type_name(kind), verb(kind)), detail));
+            frames.push((frame_name(kind), detail));
         }
     };
     for frame in game.history().iter().rev() {
@@ -518,6 +522,54 @@ fn trace(game: &Game) -> Vec<(String, String)> {
     }
     flush(&mut frames, &mut fold);
     frames
+}
+
+impl GameView<'_> {
+    /// Fire, flood and fog over the map. Items and creatures draw on top and
+    /// keep the background, so a bug standing in fire still shows it.
+    fn render_fields(&self, area: Rect, buf: &mut Buffer, origin: Pos) {
+        let fields = self.game.fields();
+        if fields.is_calm() {
+            return;
+        }
+        let p = self.palette;
+        let visible = self.game.visible();
+        for sy in 0..area.height {
+            for sx in 0..area.width {
+                let world = Pos::new(origin.x + i32::from(sx), origin.y + i32::from(sy));
+                let cell = &mut buf[(area.x + sx, area.y + sy)];
+                if visible.is_visible(world) {
+                    if fields.is_burning(world) {
+                        cell.set_symbol("^").set_style(
+                            Style::new()
+                                .fg(p.fire)
+                                .bg(p.ember)
+                                .add_modifier(Modifier::BOLD),
+                        );
+                    } else if fields.is_flooded(world) {
+                        cell.set_symbol("≈")
+                            .set_style(Style::new().fg(p.flood).bg(p.water));
+                    }
+                } else if fields.blocks_sight(world)
+                    && std::iter::once(world)
+                        .chain(Dir::ALL.iter().map(|d| world.step(*d)))
+                        .any(|q| visible.is_visible(q))
+                {
+                    // The wall of fog you can see, though not into.
+                    cell.set_symbol("░")
+                        .set_style(Style::new().fg(p.fog).remove_modifier(Modifier::DIM));
+                }
+            }
+        }
+    }
+}
+
+/// The stack frame for whatever hurt the player.
+fn frame_name(cause: Cause) -> String {
+    match cause {
+        Cause::Bug(kind) => format!("{}::{}", type_name(kind), verb(kind)),
+        Cause::Fire => "ProductionFire::burn".into(),
+    }
 }
 
 /// A bug's name as a Rust type.
@@ -778,7 +830,11 @@ mod tests {
     /// Seed 87 starts with an Infinite Loop in sight down the corridor.
     #[test]
     fn bugs_in_sight_show_their_plan_on_the_map_and_in_the_sidebar() {
-        let game = Game::new_run(87);
+        let mut game = Game::new_run(87);
+        // Wait for the first loop to walk into sight.
+        for _ in 0..14 {
+            game.apply(Action::Wait);
+        }
         let wide = draw(&game, 100, 30);
         assert_snapshot!("bug_in_sight_with_sidebar", wide.backend());
         let text = rows(&wide).join("\n");

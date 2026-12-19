@@ -99,6 +99,19 @@ impl MessageLog {
                         self.push(format!("The {} is terminated.", kind.name()), false);
                     }
                 }
+                Event::Burned {
+                    entity,
+                    kind,
+                    damage,
+                } => {
+                    if entity == player {
+                        self.push(format!("The production fire burns you for {damage}."), true);
+                    } else if kind != Kind::LeakedBlock
+                        && game.entity(entity).is_some_and(|e| seen(e.pos))
+                    {
+                        self.push(format!("The {} burns.", kind.name()), false);
+                    }
+                }
                 Event::Blinked { from, to, .. } => {
                     if seen(from) || seen(to) {
                         self.push("The NullPointer blinks.".into(), false);

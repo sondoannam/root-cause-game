@@ -52,6 +52,18 @@ pub struct Palette {
     pub danger: Color,
     /// Items on the floor and in menus.
     pub item: Color,
+    /// Legacy floor, which burns.
+    pub legacy: Color,
+    /// Flames.
+    pub fire: Color,
+    /// Behind flames.
+    pub ember: Color,
+    /// Flood ripples.
+    pub flood: Color,
+    /// Behind a flood.
+    pub water: Color,
+    /// Thick fog.
+    pub fog: Color,
 }
 
 impl Palette {
@@ -69,6 +81,12 @@ impl Palette {
                 bug: Color::Rgb(235, 110, 200),
                 danger: Color::Rgb(255, 95, 95),
                 item: Color::Rgb(110, 190, 255),
+                legacy: Color::Rgb(128, 104, 64),
+                fire: Color::Rgb(255, 176, 64),
+                ember: Color::Rgb(96, 28, 16),
+                flood: Color::Rgb(130, 180, 255),
+                water: Color::Rgb(18, 40, 84),
+                fog: Color::Rgb(150, 160, 172),
             },
             ColorMode::Ansi256 => Self {
                 player: Color::Indexed(221),
@@ -81,6 +99,12 @@ impl Palette {
                 bug: Color::Indexed(206),
                 danger: Color::Indexed(203),
                 item: Color::Indexed(75),
+                legacy: Color::Indexed(94),
+                fire: Color::Indexed(214),
+                ember: Color::Indexed(52),
+                flood: Color::Indexed(111),
+                water: Color::Indexed(17),
+                fog: Color::Indexed(250),
             },
             ColorMode::Ansi16 => Self {
                 player: Color::LightYellow,
@@ -93,6 +117,12 @@ impl Palette {
                 bug: Color::LightMagenta,
                 danger: Color::LightRed,
                 item: Color::LightCyan,
+                legacy: Color::Yellow,
+                fire: Color::LightYellow,
+                ember: Color::Red,
+                flood: Color::LightBlue,
+                water: Color::Blue,
+                fog: Color::Gray,
             },
         }
     }
@@ -124,7 +154,8 @@ mod tests {
     fn ansi16_uses_only_basic_colors() {
         let p = Palette::new(ColorMode::Ansi16);
         for c in [
-            p.player, p.wall, p.floor, p.stairs, p.memory, p.status, p.dim, p.bug, p.danger, p.item,
+            p.player, p.wall, p.floor, p.stairs, p.memory, p.status, p.dim, p.bug, p.danger,
+            p.item, p.legacy, p.fire, p.ember, p.flood, p.water, p.fog,
         ] {
             assert!(!matches!(c, Color::Rgb(..) | Color::Indexed(_)), "{c:?}");
         }

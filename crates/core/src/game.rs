@@ -10,11 +10,12 @@ use slotmap::{SlotMap, new_key_type};
 pub use crate::actor::{ACTION_COST, Ai, Intent, IntentKind, Kind, Stats};
 use crate::actor::{BLINK_CHARGE, BLINK_RADIUS, MAX_LEAK_BLOCKS};
 use crate::dijkstra::DijkstraMap;
+use crate::field::{FIRE_DAMAGE, FIRE_MAX_TURNS, FIRE_MIN_TURNS, FLOOD_TURNS, FOG_MAX, Fields};
 use crate::fov::{self, Visibility};
 use crate::geom::{Dir, Pos};
 use crate::items::{
-    COFFEE_HEAL, INVENTORY_SLOTS, ItemKind, LOG_SIGHT_BONUS, LOG_TURNS, MALWARE_DAMAGE,
-    PackageKind, SPEED_TURNS, SUDO_TURNS, THROW_RANGE,
+    COFFEE_HEAL, INVENTORY_SLOTS, ItemKind, LOG_SIGHT_BONUS, LOG_TURNS, PackageKind, SPEED_TURNS,
+    SUDO_TURNS, THROW_RANGE,
 };
 use crate::map::{Map, MapParseError, Tile};
 use crate::mapgen::{self, Level};
@@ -134,7 +135,16 @@ pub enum Event {
         /// What it was.
         kind: Kind,
         /// What killed it.
-        killer: Kind,
+        killer: Cause,
+    },
+    /// Fire burnt someone standing in it.
+    Burned {
+        /// Who burnt.
+        entity: EntityId,
+        /// What it is.
+        kind: Kind,
+        /// Hit points taken.
+        damage: i32,
     },
     /// A NullPointer jumped across the map.
     Blinked {
@@ -223,10 +233,29 @@ pub enum Outcome {
     /// The player ran out of hit points.
     Died {
         /// What landed the last hit.
-        killer: Kind,
+        killer: Cause,
     },
     /// The player took the stairs on the last depth.
     Won,
+}
+
+/// What hurt or killed someone.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Cause {
+    /// A creature's attack.
+    Bug(Kind),
+    /// Production fire.
+    Fire,
+}
+
+impl Cause {
+    /// Name for messages.
+    pub const fn name(self) -> &'static str {
+        match self {
+            Cause::Bug(kind) => kind.name(),
+            Cause::Fire => "production fire",
+        }
+    }
 }
 
 /// One entry in the run's history, the raw material of the death screen.
@@ -245,10 +274,10 @@ pub struct Frame {
 pub enum FrameKind {
     /// The run began.
     Boot,
-    /// A bug hit the player.
+    /// Something hurt the player.
     Hurt {
-        /// The bug.
-        by: Kind,
+        /// What did.
+        by: Cause,
         /// Hit points lost.
         damage: i32,
     },
@@ -288,10 +317,10 @@ pub enum Refusal {
 
 /// Six distinct hex codes per run, one per package kind, drawn from their
 /// own stream copy so they never shift the map or the fights.
-fn package_codes(seed: u64) -> [u16; 6] {
+fn package_codes(seed: u64) -> [u16; PackageKind::COUNT] {
     let mut rng = RunRng::new(seed);
     let names = rng.stream(Stream::Cosmetic);
-    let mut codes = [0u16; 6];
+    let mut codes = [0u16; PackageKind::COUNT];
     let mut i = 0;
     while i < codes.len() {
         let code = u16::try_from(names.next_u32() & 0xffff).unwrap_or(0);
@@ -343,8 +372,12 @@ pub struct Game {
     inventory: Vec<ItemKind>,
     sudo_turns: u32,
     log_turns: u32,
-    package_codes: [u16; 6],
-    identified: [bool; 6],
+    package_codes: [u16; PackageKind::COUNT],
+    identified: [bool; PackageKind::COUNT],
+    fields: Fields,
+    /// Fire started this turn; it catches at the end of the turn, so it
+    /// burns nobody before they can step out.
+    kindling: Vec<(Pos, u8)>,
 }
 
 impl Game {
@@ -372,7 +405,9 @@ impl Game {
             sudo_turns: 0,
             log_turns: 0,
             package_codes: package_codes(seed),
-            identified: [false; 6],
+            identified: [false; PackageKind::COUNT],
+            fields: Fields::new(w, h),
+            kindling: Vec::new(),
         };
         game.record(FrameKind::Boot);
         game.update_sight();
@@ -448,7 +483,16 @@ impl Game {
             } else {
                 0
             };
-        self.visible = fov::compute(&self.map, self.player_pos(), radius);
+        let fields = &self.fields;
+        let origin = self.player_pos();
+        let mut visible = fov::compute_with(&self.map, origin, radius, |p| fields.blocks_sight(p));
+        // Thick fog hides what's in it, not only what's behind it.
+        for p in self.fields.foggy() {
+            if p != origin {
+                visible.hide(p);
+            }
+        }
+        self.visible = visible;
         self.explored.merge(&self.visible);
     }
 
@@ -499,7 +543,7 @@ impl Game {
     }
 
     /// What killed the player, if that is how the run ended.
-    pub const fn killer(&self) -> Option<Kind> {
+    pub const fn killer(&self) -> Option<Cause> {
         match self.outcome {
             Some(Outcome::Died { killer }) => Some(killer),
             _ => None,
@@ -611,6 +655,9 @@ impl Game {
         }
         self.entities[self.player].energy -= ACTION_COST;
         self.run_bugs(&mut events);
+        if !self.is_over() {
+            self.environment_turn(&mut events);
+        }
         self.sudo_turns = self.sudo_turns.saturating_sub(1);
         self.log_turns = self.log_turns.saturating_sub(1);
         for e in self.entities.values_mut() {
@@ -638,6 +685,10 @@ impl Game {
                     self.attack(player, target, events);
                 } else if self.map.tile(to).is_walkable() {
                     self.entities[player].pos = to;
+                    if self.fields.is_flooded(to) {
+                        // Wading costs a second turn's energy.
+                        self.entities[player].energy -= ACTION_COST;
+                    }
                     events.push(Event::Moved {
                         entity: player,
                         from,
@@ -720,7 +771,7 @@ impl Game {
                 self.inventory.remove(slot);
                 events.push(Event::Used { item });
                 let me = self.player_pos();
-                self.install(package, &[self.player], me, self.player, events);
+                self.install(package, &[self.player], me, events);
                 if !self.identified[package.index()] {
                     self.identified[package.index()] = true;
                     events.push(Event::Identified { package });
@@ -769,14 +820,13 @@ impl Game {
         true
     }
 
-    /// Applies `package` to `targets`; a summoned bug appears next to
-    /// `origin`. `by` is who installed or threw it, for kill credit.
+    /// Applies `package` to `targets`; a summoned bug, fire, fog or flood
+    /// appears around `origin`.
     fn install(
         &mut self,
         package: PackageKind,
         targets: &[EntityId],
         origin: Pos,
-        by: EntityId,
         events: &mut Vec<Event>,
     ) {
         for &id in targets {
@@ -807,17 +857,13 @@ impl Game {
                 }
                 PackageKind::CronJob => self.entities[id].haste = SPEED_TURNS,
                 PackageKind::Cryptominer => self.entities[id].slow = SPEED_TURNS,
-                PackageKind::Malware => {
-                    if id == self.player {
-                        let p = &mut self.entities[id];
-                        p.hp = (p.hp - MALWARE_DAMAGE).max(1);
-                    } else {
-                        self.deal_damage(by, id, MALWARE_DAMAGE, events);
-                    }
-                }
-                PackageKind::DependencyConfusion => {}
+                PackageKind::Malware
+                | PackageKind::MemoryDump
+                | PackageKind::DataMigration
+                | PackageKind::DependencyConfusion => {}
             }
         }
+        self.spill(package, origin);
         if package == PackageKind::DependencyConfusion {
             let spot = Dir::ALL
                 .iter()
@@ -878,8 +924,10 @@ impl Game {
                     .filter(|(_, e)| e.pos.chebyshev(center) <= 1)
                     .map(|(id, _)| id)
                     .collect();
-                self.install(package, &targets, center, player, events);
-                if self.visible.is_visible(center) && !self.identified[package.index()] {
+                // Seen breaking, before any fog it lets out.
+                let seen = self.visible.is_visible(center);
+                self.install(package, &targets, center, events);
+                if seen && !self.identified[package.index()] {
                     self.identified[package.index()] = true;
                     events.push(Event::Identified { package });
                 }
@@ -1018,6 +1066,8 @@ impl Game {
         self.entities.retain(|id, _| id == player);
         self.explored = Visibility::empty(level.map.width(), level.map.height());
         self.map = level.map.clone();
+        self.fields = Fields::new(self.map.width(), self.map.height());
+        self.kindling.clear();
         self.entities[player].pos = level.start;
         self.depth += 1;
         self.items.clear();
@@ -1073,9 +1123,13 @@ impl Game {
                 if self.entity_at(target).is_some() || !self.map.tile(target).is_walkable() {
                     return;
                 }
+                let wading = self.fields.is_flooded(target);
                 let e = &mut self.entities[id];
                 let from = e.pos;
                 e.pos = target;
+                if wading {
+                    e.energy -= ACTION_COST;
+                }
                 if let Ai::Loop { cycle, at } = &mut e.ai {
                     *at = (*at + 1) % cycle.len();
                 }
@@ -1230,38 +1284,51 @@ impl Game {
         events: &mut Vec<Event>,
     ) {
         let attacker_kind = self.entities[attacker].kind;
+        events.push(Event::Attacked {
+            attacker,
+            attacker_kind,
+            target,
+            target_kind: self.entities[target].kind,
+            damage,
+        });
+        self.harm(
+            target,
+            damage,
+            Cause::Bug(attacker_kind),
+            attacker == self.player,
+            events,
+        );
+    }
+
+    /// Takes `damage` from `target`, and handles its death.
+    fn harm(
+        &mut self,
+        target: EntityId,
+        damage: i32,
+        cause: Cause,
+        by_player: bool,
+        events: &mut Vec<Event>,
+    ) {
         let target_kind = self.entities[target].kind;
         let t = &mut self.entities[target];
         t.hp -= damage;
         let dead = t.hp <= 0;
         if target == self.player {
-            self.record(FrameKind::Hurt {
-                by: attacker_kind,
-                damage,
-            });
+            self.record(FrameKind::Hurt { by: cause, damage });
         }
-        events.push(Event::Attacked {
-            attacker,
-            attacker_kind,
-            target,
-            target_kind,
-            damage,
-        });
         if !dead {
             return;
         }
         events.push(Event::Died {
             entity: target,
             kind: target_kind,
-            killer: attacker_kind,
+            killer: cause,
         });
         if target == self.player {
-            self.outcome = Some(Outcome::Died {
-                killer: attacker_kind,
-            });
+            self.outcome = Some(Outcome::Died { killer: cause });
             return;
         }
-        if attacker == self.player && target_kind != Kind::LeakedBlock {
+        if by_player && target_kind != Kind::LeakedBlock {
             self.record(FrameKind::Killed { kind: target_kind });
         }
         self.entities.remove(target);
@@ -1272,6 +1339,84 @@ impl Game {
             let blocks = u32::try_from(before - self.entities.len()).unwrap_or(u32::MAX);
             events.push(Event::Freed { blocks });
         }
+    }
+
+    /// The end of a turn for the environment: fire burns whoever stands in
+    /// it, the fields spread and fade, then this turn's fire catches.
+    fn environment_turn(&mut self, events: &mut Vec<Event>) {
+        let burning: Vec<EntityId> = self
+            .entities
+            .iter()
+            .filter(|(_, e)| self.fields.is_burning(e.pos))
+            .map(|(id, _)| id)
+            .collect();
+        for id in burning {
+            if self.is_over() {
+                break;
+            }
+            // A Memory Leak burning to death takes its blocks with it.
+            let Some(kind) = self.entities.get(id).map(|e| e.kind) else {
+                continue;
+            };
+            events.push(Event::Burned {
+                entity: id,
+                kind,
+                damage: FIRE_DAMAGE,
+            });
+            self.harm(id, FIRE_DAMAGE, Cause::Fire, false, events);
+        }
+        self.fields
+            .tick(&self.map, self.rng.stream(Stream::Environment));
+        for (p, turns) in std::mem::take(&mut self.kindling) {
+            self.fields.ignite(p, turns);
+        }
+    }
+
+    /// The walkable cells around `center`, itself included.
+    fn blast_area(&self, center: Pos) -> Vec<Pos> {
+        std::iter::once(center)
+            .chain(Dir::ALL.iter().map(|d| center.step(*d)))
+            .filter(|p| self.map.tile(*p).is_walkable())
+            .collect()
+    }
+
+    /// Fire, fog or flood from a package installed at `origin`.
+    fn spill(&mut self, package: PackageKind, origin: Pos) {
+        let area = self.blast_area(origin);
+        match package {
+            PackageKind::Malware => {
+                let turns = self
+                    .rng
+                    .stream(Stream::Environment)
+                    .range_inclusive(i32::from(FIRE_MIN_TURNS), i32::from(FIRE_MAX_TURNS));
+                let turns = u8::try_from(turns).unwrap_or(FIRE_MIN_TURNS);
+                // Never under the player: an unknown package can trap you,
+                // but it doesn't burn you before you can move.
+                let player = self.player_pos();
+                self.kindling.extend(
+                    area.into_iter()
+                        .filter(|p| *p != player)
+                        .map(|p| (p, turns)),
+                );
+            }
+            PackageKind::MemoryDump => {
+                for p in area {
+                    self.fields.add_fog(p, FOG_MAX);
+                }
+                self.update_sight();
+            }
+            PackageKind::DataMigration => {
+                for p in area {
+                    self.fields.add_flood(p, FLOOD_TURNS);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// The environment fields of this depth.
+    pub const fn fields(&self) -> &Fields {
+        &self.fields
     }
 
     fn entity_at(&self, pos: Pos) -> Option<EntityId> {
@@ -1515,11 +1660,11 @@ mod tests {
         assert!(events.contains(&Event::Died {
             entity: id,
             kind: Kind::Player,
-            killer: Kind::InfiniteLoop
+            killer: Cause::Bug(Kind::InfiniteLoop)
         }));
         assert!(!events.iter().any(|e| matches!(e, Event::TurnEnded { .. })));
         assert!(game.is_over());
-        assert_eq!(game.killer(), Some(Kind::InfiniteLoop));
+        assert_eq!(game.killer(), Some(Cause::Bug(Kind::InfiniteLoop)));
         assert_eq!(game.apply(Action::Wait), vec![]);
     }
 
@@ -1717,7 +1862,7 @@ mod tests {
         assert!(matches!(
             game.history()[1].what,
             FrameKind::Hurt {
-                by: Kind::InfiniteLoop,
+                by: Cause::Bug(Kind::InfiniteLoop),
                 ..
             }
         ));
@@ -1926,7 +2071,7 @@ mod tests {
         let mut unique = names(&a);
         unique.sort();
         unique.dedup();
-        assert_eq!(unique.len(), 6);
+        assert_eq!(unique.len(), PackageKind::COUNT);
         for n in names(&a) {
             assert!(n.starts_with("pkg-") && n.len() == 8, "{n}");
         }
@@ -1972,15 +2117,36 @@ mod tests {
     }
 
     #[test]
-    fn malicious_packages_hurt_but_never_kill_slow_or_summon() {
+    fn malicious_packages_ring_you_with_fire_or_summon() {
         let (map, start) = Map::parse(HALL).unwrap();
         let mut game = Game::new(1, map, start);
         let id = game.player;
         game.entities[id].hp = 3;
+        let me = game.player_pos();
         let slot = give(&mut game, pkg(PackageKind::Malware));
         game.apply(Action::Use { slot, dir: None });
-        assert_eq!(game.player_hp().0, 1, "malware leaves 1 HP");
-        assert!(!game.is_over());
+        assert!(!game.fields().is_burning(me), "never under the player");
+        assert!(game.fields().is_burning(me.step(Dir::E)));
+        assert!(game.fields().is_burning(me.step(Dir::SE)));
+        // Standing still in the eye of the fire is safe on plain floor.
+        game.apply(Action::Wait);
+        assert_eq!(game.player_hp().0, 3);
+        // Walking into it is not.
+        game.apply(Action::Move(Dir::E));
+        assert!(game.is_over());
+        assert_eq!(game.killer(), Some(Cause::Fire));
+        assert!(matches!(
+            game.history().last().map(|f| f.what),
+            Some(FrameKind::Hurt {
+                by: Cause::Fire,
+                damage: 3
+            })
+        ));
+
+        let (map, start) = Map::parse(HALL).unwrap();
+        let mut game = Game::new(1, map, start);
+        let id = game.player;
+        game.entities[id].hp = 1;
 
         let slot = give(&mut game, pkg(PackageKind::DependencyConfusion));
         game.apply(Action::Use { slot, dir: None });
@@ -2168,19 +2334,22 @@ mod tests {
                 target: None,
             },
         );
-        let slot = give(&mut game, pkg(PackageKind::Malware));
+        for id in [a, b, far] {
+            game.entities[id].hp = 1;
+        }
+        let slot = give(&mut game, pkg(PackageKind::Hotfix));
         let events = game.apply(Action::Throw {
             slot,
             at: Pos::new(9, 1),
         });
         assert!(events.contains(&Event::Shattered {
-            package: PackageKind::Malware,
+            package: PackageKind::Hotfix,
             at: Pos::new(5, 1)
         }));
-        assert!(game.entity(a).is_none(), "4 HP, 5 damage");
-        assert!(game.entity(b).is_none());
-        assert!(game.entity(far).is_some(), "out of the blast");
-        assert!(game.is_identified(PackageKind::Malware), "seen breaking");
+        assert_eq!(game.entity(a).map(|e| e.hp), Some(4), "healed");
+        assert_eq!(game.entity(b).map(|e| e.hp), Some(4));
+        assert_eq!(game.entity(far).map(|e| e.hp), Some(1), "out of the blast");
+        assert!(game.is_identified(PackageKind::Hotfix), "seen breaking");
         assert_eq!(game.player_hp(), (20, 20));
     }
 
@@ -2239,5 +2408,107 @@ mod tests {
         let eb: Vec<_> = script.iter().flat_map(|x| b.apply(*x)).collect();
         assert_eq!(ea, eb);
         assert_eq!(a.player_pos(), b.player_pos());
+    }
+
+    fn block(game: &mut Game, x: i32, y: i32) -> EntityId {
+        let owner = game.player;
+        add(game, Kind::LeakedBlock, Pos::new(x, y), Ai::Block { owner })
+    }
+
+    #[test]
+    fn thrown_malware_burns_whatever_stays_in_it_from_the_next_turn() {
+        let mut game = field_game();
+        let a = block(&mut game, 6, 1);
+        let b = block(&mut game, 7, 2);
+        let far = block(&mut game, 9, 1);
+        let slot = give(&mut game, pkg(PackageKind::Malware));
+        game.apply(Action::Throw {
+            slot,
+            at: Pos::new(9, 1),
+        });
+        assert!(game.fields().is_burning(Pos::new(6, 1)));
+        assert!(game.fields().is_burning(Pos::new(7, 2)));
+        assert!(game.entity(a).is_some(), "fresh fire burns nobody yet");
+        let events = game.apply(Action::Wait);
+        assert!(events.contains(&Event::Burned {
+            entity: a,
+            kind: Kind::LeakedBlock,
+            damage: FIRE_DAMAGE
+        }));
+        assert!(events.contains(&Event::Died {
+            entity: b,
+            kind: Kind::LeakedBlock,
+            killer: Cause::Fire
+        }));
+        assert!(game.entity(a).is_none() && game.entity(b).is_none());
+        assert!(game.entity(far).is_some());
+        assert!(
+            !game
+                .history()
+                .iter()
+                .any(|f| matches!(f.what, FrameKind::Killed { .. })),
+            "fire kills are nobody's"
+        );
+    }
+
+    #[test]
+    fn wading_through_a_flood_gives_bugs_a_second_turn() {
+        let bug_moves = |flooded: bool| {
+            let (mut game, bug) = with_loop(ARENA, &[(4, 1), (5, 1), (5, 2), (4, 2)]);
+            if flooded {
+                game.fields.add_flood(Pos::new(2, 1), 5);
+            }
+            game.apply(Action::Move(Dir::E))
+                .iter()
+                .filter(|e| matches!(e, Event::Moved { entity, .. } if *entity == bug))
+                .count()
+        };
+        assert_eq!(bug_moves(false), 1);
+        assert_eq!(bug_moves(true), 2);
+    }
+
+    #[test]
+    fn a_memory_dump_hides_the_room_behind_its_fog() {
+        let mut game = field_game();
+        let behind = Pos::new(8, 2);
+        assert!(game.visible().is_visible(behind));
+        let slot = give(&mut game, pkg(PackageKind::MemoryDump));
+        game.apply(Action::Throw {
+            slot,
+            at: Pos::new(4, 2),
+        });
+        assert!(game.fields().blocks_sight(Pos::new(4, 2)));
+        assert!(
+            !game.visible().is_visible(Pos::new(4, 2)),
+            "fog hides its own cell"
+        );
+        assert!(!game.visible().is_visible(behind));
+        assert!(game.is_identified(PackageKind::MemoryDump));
+    }
+
+    #[test]
+    fn a_data_migration_puts_out_a_fire() {
+        let mut game = field_game();
+        for x in 4..=6 {
+            game.fields.ignite(Pos::new(x, 2), FIRE_MAX_TURNS);
+        }
+        let slot = give(&mut game, pkg(PackageKind::DataMigration));
+        game.apply(Action::Throw {
+            slot,
+            at: Pos::new(5, 2),
+        });
+        assert!((4..=6).all(|x| !game.fields().is_burning(Pos::new(x, 2))));
+        assert!(game.fields().is_flooded(Pos::new(5, 2)));
+    }
+
+    #[test]
+    fn each_depth_starts_calm() {
+        let mut game = Game::new_run(3);
+        let here = game.player_pos();
+        game.fields.add_fog(here, FOG_MAX);
+        let stairs = find(game.map(), Tile::StairsDown);
+        teleport_player(&mut game, stairs);
+        game.apply(Action::Descend);
+        assert!(game.fields().is_calm());
     }
 }

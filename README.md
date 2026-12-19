@@ -19,8 +19,11 @@ waits, `>` takes the stairs, `g` picks up, `i` uses an item, `t` throws one,
 `d` drops one, `q` quits. Walk into a bug to hit it. Take the
 stairs on depth 5 to win. Every bug shows its next move on the map (`+` step,
 `!` hit, `*` blink, `~` leak) and, on screens 70 columns or wider, in a
-sidebar. When you die, the death screen is the stack trace of how it happened;
-any key starts a new run.
+sidebar. Some rooms have legacy floor (`:`), which burns: production fire
+(`^`) spreads across it and hurts whatever stands in it, a data flood (`≈`) is
+slow to wade and puts fire out, and thick fog (`░`) blocks sight. When you die,
+the death screen is the stack trace of how it happened; any key starts a new
+run.
 
 Headless runs, for testing and balancing:
 

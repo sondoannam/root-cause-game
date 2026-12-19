@@ -530,4 +530,47 @@ mod tests {
         let mut play = Play::new(1);
         assert_eq!(play.handle(Command::Quit, || 0), Flow::Quit);
     }
+
+    /// Feature p2-environment: a thrown malware package sets the floor
+    /// alight, drawn as flames over the map.
+    #[test]
+    fn thrown_malware_draws_a_fire() {
+        let malware = ItemKind::Package(root_cause_core::PackageKind::Malware);
+        let (mut play, at) = (0..500)
+            .find_map(|seed| {
+                let play = Play::new(seed);
+                let at = play
+                    .game()
+                    .items()
+                    .find(|(_, item)| *item == malware)
+                    .map(|(p, _)| p)?;
+                Some((play, at))
+            })
+            .expect("some seed has malware on depth 1");
+        assert!(walk_to(&mut play, at));
+        play.handle(Command::Act(Action::PickUp), || unreachable!());
+        let me = play.game().player_pos();
+        let target = play
+            .game()
+            .visible()
+            .iter()
+            .find(|p| p.chebyshev(me) == 3 && play.game().map().tile(*p).is_walkable())
+            .expect("open floor three steps away");
+        let slot = play.game().inventory().len() - 1;
+        play.handle(
+            Command::Act(Action::Throw { slot, at: target }),
+            || unreachable!(),
+        );
+        let text: String = {
+            let terminal = screen(&play, 80, 24);
+            let buf = terminal.backend().buffer();
+            buf.content().iter().map(|c| c.symbol()).collect()
+        };
+        assert!(text.contains('^'), "flames on the map");
+        assert!(
+            play.game()
+                .is_identified(root_cause_core::PackageKind::Malware)
+        );
+        insta::assert_snapshot!("malware_fire", screen(&play, 80, 24).backend());
+    }
 }

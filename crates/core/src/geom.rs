@@ -86,6 +86,9 @@ impl Dir {
         Dir::NW,
     ];
 
+    /// The four directions that share a side, clockwise from north.
+    pub const ORTHOGONAL: [Dir; 4] = [Dir::N, Dir::E, Dir::S, Dir::W];
+
     /// Column and row offsets of one step.
     pub const fn delta(self) -> (i32, i32) {
         match self {
