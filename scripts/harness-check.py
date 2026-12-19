@@ -147,7 +147,8 @@ def check_features() -> None:
         if not isinstance(feature, dict):
             fail(f"feature #{index} must be an object.")
             continue
-        label = feature.get("id", f"#{index}")
+        raw_id = feature.get("id", f"#{index}")
+        label = raw_id if isinstance(raw_id, str) else f"#{index}"
         missing = FEATURE_KEYS - feature.keys()
         if missing:
             fail(f"feature {label} is missing {sorted(missing)}.")
@@ -160,9 +161,10 @@ def check_features() -> None:
         verify = feature.get("verify")
         if isinstance(verify, list) and (not verify or not all(isinstance(s, str) and s for s in verify)):
             fail(f"feature {label}: 'verify' must be a non-empty list of non-empty strings.")
-        if label in seen:
-            fail(f"feature id {label} appears twice.")
-        seen.add(label)
+        if isinstance(label, str):
+            if label in seen:
+                fail(f"feature id {label} appears twice.")
+            seen.add(label)
 
 
 def check_improvement_records() -> None:
