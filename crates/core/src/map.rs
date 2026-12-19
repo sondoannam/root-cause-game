@@ -64,7 +64,9 @@ impl Map {
     /// Parses `#` (wall), `.` (floor) and one `@` (floor, the start). Returns
     /// the map and the start.
     pub fn parse(text: &str) -> Result<(Self, Pos), MapParseError> {
-        let rows: Vec<&str> = text.lines().filter(|l| !l.is_empty()).collect();
+        // `lines()` already drops one final newline; an empty row inside the map is
+        // kept so the width check rejects it.
+        let rows: Vec<&str> = text.lines().collect();
         let first = rows.first().ok_or(MapParseError::Empty)?;
         let width = first.chars().count();
         let mut tiles = Vec::with_capacity(width * rows.len());
@@ -160,6 +162,10 @@ mod tests {
     fn rejects_bad_maps() {
         assert_eq!(Map::parse(""), Err(MapParseError::Empty));
         assert_eq!(Map::parse("@.\n."), Err(MapParseError::Ragged { row: 1 }));
+        assert_eq!(
+            Map::parse("@.\n\n.."),
+            Err(MapParseError::Ragged { row: 1 })
+        );
         assert_eq!(Map::parse(".."), Err(MapParseError::StartCount(0)));
         assert_eq!(
             Map::parse("@x"),

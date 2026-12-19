@@ -19,12 +19,24 @@ pub const MIN_HEIGHT: u16 = 10;
 pub struct GameView<'a> {
     game: &'a Game,
     palette: Palette,
+    quit_hint: bool,
 }
 
 impl<'a> GameView<'a> {
     /// A view of `game` drawn with `palette`.
     pub const fn new(game: &'a Game, palette: Palette) -> Self {
-        Self { game, palette }
+        Self {
+            game,
+            palette,
+            quit_hint: true,
+        }
+    }
+
+    /// Leaves "q quit" out of the hints, for front ends with nothing to quit
+    /// to (a browser tab).
+    pub const fn without_quit_hint(mut self) -> Self {
+        self.quit_hint = false;
+        self
     }
 
     fn render_too_small(&self, area: Rect, buf: &mut Buffer) {
@@ -46,11 +58,20 @@ impl<'a> GameView<'a> {
                 " Root Cause ",
                 Style::new().fg(p.status).add_modifier(Modifier::BOLD),
             ),
+            // The turn comes before the seed: a 20-digit seed must not push
+            // the counter off a 40-column screen.
             Span::styled(
-                format!(" seed {}  turn {} ", self.game.seed(), self.game.turn()),
+                format!(" turn {}  seed {} ", self.game.turn(), self.game.seed()),
                 Style::new().fg(p.status),
             ),
-            Span::styled(" hjkl/arrows move  . wait  q quit", Style::new().fg(p.dim)),
+            Span::styled(
+                if self.quit_hint {
+                    " hjkl/arrows move  . wait  q quit"
+                } else {
+                    " hjkl/arrows move  . wait"
+                },
+                Style::new().fg(p.dim),
+            ),
         ]);
         line.render(area, buf);
     }
@@ -172,6 +193,34 @@ mod tests {
     fn too_small_shows_a_message() {
         let game = Game::sandbox(42).unwrap();
         assert_snapshot!("too_small", draw(&game, 30, 6).backend());
+    }
+
+    #[test]
+    fn turn_counter_survives_the_largest_seed_at_minimum_width() {
+        let mut game = Game::sandbox(u64::MAX).unwrap();
+        game.apply(Action::Wait);
+        let terminal = draw(&game, MIN_WIDTH, MIN_HEIGHT);
+        let buf = terminal.backend().buffer();
+        let last: String = (0..MIN_WIDTH)
+            .map(|x| buf[(x, MIN_HEIGHT - 1)].symbol())
+            .collect();
+        assert!(last.contains("turn 1"), "{last:?}");
+    }
+
+    #[test]
+    fn quit_hint_can_be_left_out() {
+        let game = Game::sandbox(1).unwrap();
+        let mut terminal = Terminal::new(TestBackend::new(80, 12)).unwrap();
+        let palette = Palette::new(ColorMode::TrueColor);
+        terminal
+            .draw(|f| f.render_widget(GameView::new(&game, palette).without_quit_hint(), f.area()))
+            .unwrap();
+        let buf = terminal.backend().buffer();
+        let last: String = (0..80).map(|x| buf[(x, 11)].symbol()).collect();
+        assert!(
+            last.contains(". wait") && !last.contains("quit"),
+            "{last:?}"
+        );
     }
 
     #[test]

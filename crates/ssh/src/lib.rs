@@ -5,7 +5,7 @@ mod input;
 mod server;
 
 pub use backend::RemoteBackend;
-pub use input::decode;
+pub use input::{Decoder, decode};
 pub use server::{Connection, GameServer};
 
 use std::path::Path;

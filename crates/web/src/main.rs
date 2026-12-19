@@ -70,7 +70,10 @@ mod browser {
         let terminal = Terminal::new(DomBackend::new()?)?;
         let palette = Palette::new(ColorMode::TrueColor);
         terminal.draw_web(move |f| {
-            f.render_widget(GameView::new(&game.borrow(), palette), f.area());
+            f.render_widget(
+                GameView::new(&game.borrow(), palette).without_quit_hint(),
+                f.area(),
+            );
         });
         Ok(())
     }

@@ -19,7 +19,7 @@ use russh::server::{Auth, Handler, Msg, Server, Session};
 use russh::{Channel, ChannelId, Pty};
 
 use crate::backend::RemoteBackend;
-use crate::input::decode;
+use crate::input::Decoder;
 
 /// Accepts connections and gives each one a fresh game.
 #[derive(Clone, Debug)]
@@ -72,11 +72,23 @@ impl Write for Outbox {
 
 type SshTerminal = Terminal<RemoteBackend<Outbox>>;
 
+/// Largest terminal a client may ask for. Anyone can connect without an
+/// account, so the size a client sends must not decide how much memory the
+/// shared server allocates (two Ratatui buffers of cols x rows cells).
+const MAX_COLS: u16 = 400;
+/// See [`MAX_COLS`].
+const MAX_ROWS: u16 = 200;
+
+fn clamp_dimension(requested: u32, max: u16) -> u16 {
+    u16::try_from(requested).map_or(max, |v| v.min(max))
+}
+
 /// The state of one connection.
 pub struct Connection {
     game: Game,
     palette: Palette,
     outbox: Outbox,
+    input: Decoder,
     terminal: Option<SshTerminal>,
     channel: Option<ChannelId>,
 }
@@ -95,6 +107,7 @@ impl Connection {
             game: Game::sandbox(seed).expect("the built-in sandbox map parses"),
             palette: Palette::new(ColorMode::Ansi256),
             outbox: Outbox::default(),
+            input: Decoder::default(),
             terminal: None,
             channel: None,
         }
@@ -118,8 +131,10 @@ impl Connection {
     }
 
     fn resize(&mut self, cols: u32, rows: u32) -> Result<(), russh::Error> {
-        let clamp = |v: u32| u16::try_from(v).unwrap_or(u16::MAX);
-        let (cols, rows) = (clamp(cols), clamp(rows));
+        let (cols, rows) = (
+            clamp_dimension(cols, MAX_COLS),
+            clamp_dimension(rows, MAX_ROWS),
+        );
         if let Some(terminal) = &mut self.terminal {
             terminal.backend_mut().set_size(Size::new(cols, rows));
             terminal.resize(Rect::new(0, 0, cols, rows))?;
@@ -248,7 +263,7 @@ impl Handler for Connection {
         data: &[u8],
         session: &mut Session,
     ) -> Result<(), Self::Error> {
-        for key in decode(data) {
+        for key in self.input.feed(data) {
             match command_for(key) {
                 Some(Command::Act(action)) => {
                     self.game.apply(action);
@@ -258,5 +273,17 @@ impl Handler for Connection {
             }
         }
         self.draw(channel, session)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn client_sizes_are_bounded() {
+        assert_eq!(clamp_dimension(80, MAX_COLS), 80);
+        assert_eq!(clamp_dimension(65_535, MAX_COLS), MAX_COLS);
+        assert_eq!(clamp_dimension(u32::MAX, MAX_ROWS), MAX_ROWS);
     }
 }

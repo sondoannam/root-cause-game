@@ -10,7 +10,7 @@ Status: pre-alpha. Phase 0 sets up the agent harness and the foundations.
 ## Play (phase 0)
 
 ```sh
-cargo run -p root-cause-tui            # or: --seed 7
+cargo run -p root-cause-tui            # or: cargo run -p root-cause-tui -- --seed 7
 ```
 
 Move with `hjkl` (`yubn` diagonals), the arrow keys or the number row; `.`
