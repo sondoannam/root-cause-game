@@ -39,3 +39,4 @@ decisions and the plan.
 - `scripts/session-start.sh`: orientation, read-only.
 - `scripts/check.sh`: the one command that must pass before a pull request.
 - `scripts/harness-check.py`: validates the harness itself; `check.sh` runs it.
+- `scripts/next-features.py`: the next open features by priority.

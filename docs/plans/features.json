@@ -10,7 +10,7 @@
         "python3 scripts/harness-check.py exits 0",
         "The `harness` job in .github/workflows/ci.yml is green on the pull request that changed it"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "p0-workspace",

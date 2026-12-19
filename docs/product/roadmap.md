@@ -1,7 +1,7 @@
 # Roadmap
 
 Every phase ends with something playable or demonstrable. Exit criteria are
-what make a phase done; they map to entries in `plans/features.json`.
+what make a phase done; they map to entries in `docs/plans/features.json`.
 
 | Phase | Goal | Exit criteria | Fun measure |
 | --- | --- | --- | --- |

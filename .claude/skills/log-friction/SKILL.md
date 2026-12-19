@@ -14,6 +14,10 @@ description: Append one entry to docs/harness/friction-log.md when something cos
 4. Keep it under ten lines. Do not propose or make harness changes here.
 5. Carry on with your task.
 
-If the same friction is already logged, append a one-line "Seen again" under
-that entry with the date and task instead of a new entry. Repetition is the
-signal the improvement loop looks for.
+If the same friction is already logged and still open (`Handled by:` empty),
+append a one-line "Seen again" under that entry with the date and task.
+Repetition is the signal the improvement loop looks for.
+
+If it was already handled (`Handled by:` names a record), the fix did not
+hold: write a new entry, and link the earlier entry and its record in the
+evidence line.

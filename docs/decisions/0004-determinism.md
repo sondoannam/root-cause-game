@@ -44,4 +44,4 @@ Tradeoffs:
 
 - Encode rules 1 and 3 mechanically once the `core` crate exists (clippy
   `disallowed-types` / `disallowed-methods` scoped to `core`), tracked in
-  `plans/features.json` as `p0-determinism-guard`.
+  `docs/plans/features.json` as `p0-determinism-guard`.

@@ -1,7 +1,12 @@
 #!/usr/bin/env bash
 # Read-only orientation for a fresh agent session. Prints a short summary;
 # never changes files. Run by the Claude Code SessionStart hook.
+# Pass --strict (as CI does) to exit non-zero when guidance cannot be produced.
 set -u
+
+strict=0
+[ "${1:-}" = "--strict" ] && strict=1
+status=0
 
 root="${CLAUDE_PROJECT_DIR:-$(git rev-parse --show-toplevel 2>/dev/null || pwd)}"
 cd "$root" || exit 0
@@ -35,24 +40,21 @@ done
 
 if command -v python3 >/dev/null 2>&1 && [ -f docs/plans/features.json ]; then
   echo
-  python3 - <<'PY'
-import json
-with open("docs/plans/features.json", encoding="utf-8") as fh:
-    data = json.load(fh)
-todo = sorted((f for f in data["features"] if not f["passes"]), key=lambda f: f["priority"])
-done = len(data["features"]) - len(todo)
-print(f"Features: {done} passing, {len(todo)} open.")
-for f in todo[:3]:
-    print(f"  next: {f['id']} (phase {f['phase']}): {f['description']}")
-PY
+  if ! python3 scripts/next-features.py; then
+    status=1
+  fi
 fi
 
 if [ -f docs/harness/friction-log.md ]; then
-  open_friction=$(grep -c '^- Handled by: *$' docs/harness/friction-log.md || true)
+  open_friction=$(grep -cE '^- Handled by: *(.*\(removed\))? *$' docs/harness/friction-log.md || true)
+  pending_friction=$(grep -cE '^- Handled by: .*\(pending rerun\)' docs/harness/friction-log.md || true)
   echo
-  echo "Unhandled friction entries: ${open_friction:-0}"
+  echo "Friction entries: ${open_friction:-0} open, ${pending_friction:-0} pending a fresh rerun"
 fi
 
 echo
 echo "Before changing anything, run scripts/check.sh."
+if [ "$strict" = 1 ]; then
+  exit "$status"
+fi
 exit 0

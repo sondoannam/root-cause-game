@@ -45,7 +45,10 @@ steering?
 
 ## Decision
 
-Keep | Revise | Remove | Pending fresh rerun
+Pending fresh rerun
+
+<!-- After the rerun, replace the line above with exactly one of:
+Keep, Revise, Remove. -->
 
 ## Result
 

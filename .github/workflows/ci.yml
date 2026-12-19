@@ -26,7 +26,7 @@ jobs:
       - name: Harness self-check
         run: python3 scripts/harness-check.py
       - name: Session-start script runs cleanly
-        run: bash scripts/session-start.sh
+        run: bash scripts/session-start.sh --strict
 
   rust:
     name: rust (${{ matrix.os }})

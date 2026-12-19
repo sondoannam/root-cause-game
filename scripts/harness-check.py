@@ -20,6 +20,8 @@ BUDGETS = {"AGENTS.md": 80, "CLAUDE.md": 40}
 FEATURE_KEYS = {"id", "phase", "priority", "description", "verify", "passes"}
 DECISION_STATES = ("Keep", "Revise", "Remove", "Pending fresh rerun")
 LINK_RE = re.compile(r"\[[^\]]*\]\(([^)\s]+)\)")
+REF_DEF_RE = re.compile(r"^\s{0,3}\[[^\]]+\]:\s*<?([^\s>]+)>?", re.MULTILINE)
+FEATURE_TYPES = {"id": str, "phase": int, "priority": int, "description": str, "verify": list, "passes": bool}
 
 errors: list[str] = []
 
@@ -50,6 +52,14 @@ def check_budgets() -> None:
         fail("CLAUDE.md must import AGENTS.md with a bare '@AGENTS.md' line, or Claude Code will not load it.")
 
 
+def unquote(value: str) -> str:
+    """Decode a plain or quoted YAML scalar, enough for name and description."""
+    if len(value) >= 2 and value[0] == value[-1] and value[0] in "'\"":
+        inner = value[1:-1]
+        return inner.replace("''", "'") if value[0] == "'" else inner.replace('\\"', '"')
+    return value
+
+
 def frontmatter(path: Path) -> dict[str, str] | None:
     text = path.read_text(encoding="utf-8")
     if not text.startswith("---\n"):
@@ -61,7 +71,7 @@ def frontmatter(path: Path) -> dict[str, str] | None:
     for line in text[4:end].splitlines():
         match = re.match(r"^([A-Za-z_-]+):\s*(.*)$", line)
         if match:
-            fields[match.group(1)] = match.group(2).strip()
+            fields[match.group(1)] = unquote(match.group(2).strip())
     return fields
 
 
@@ -110,7 +120,7 @@ def check_links() -> None:
     for path in markdown_files():
         text = path.read_text(encoding="utf-8")
         text = re.sub(r"```.*?```", "", text, flags=re.DOTALL)
-        for target in LINK_RE.findall(text):
+        for target in LINK_RE.findall(text) + REF_DEF_RE.findall(text):
             if re.match(r"^[a-z]+:", target) or target.startswith("#"):
                 continue
             target_path = (path.parent / target.split("#", 1)[0]).resolve()
@@ -134,14 +144,22 @@ def check_features() -> None:
         return
     seen: set[str] = set()
     for index, feature in enumerate(features):
+        if not isinstance(feature, dict):
+            fail(f"feature #{index} must be an object.")
+            continue
         label = feature.get("id", f"#{index}")
         missing = FEATURE_KEYS - feature.keys()
         if missing:
             fail(f"feature {label} is missing {sorted(missing)}.")
-        if not isinstance(feature.get("passes"), bool):
-            fail(f"feature {label}: 'passes' must be true or false.")
-        if not isinstance(feature.get("verify"), list) or not feature.get("verify"):
-            fail(f"feature {label}: 'verify' must be a non-empty list of steps.")
+        for key, expected in FEATURE_TYPES.items():
+            value = feature.get(key)
+            # bool is a subclass of int in Python; reject it where an int is expected
+            wrong = not isinstance(value, expected) or (expected is int and isinstance(value, bool))
+            if key in feature and wrong:
+                fail(f"feature {label}: '{key}' must be of type {expected.__name__}.")
+        verify = feature.get("verify")
+        if isinstance(verify, list) and (not verify or not all(isinstance(s, str) and s for s in verify)):
+            fail(f"feature {label}: 'verify' must be a non-empty list of non-empty strings.")
         if label in seen:
             fail(f"feature id {label} appears twice.")
         seen.add(label)
@@ -153,10 +171,12 @@ def check_improvement_records() -> None:
             continue
         text = record.read_text(encoding="utf-8")
         section = re.search(r"^## Decision\s*\n(.*?)(?=^## |\Z)", text, re.MULTILINE | re.DOTALL)
-        if not section or not any(state in section.group(1) for state in DECISION_STATES):
+        body = re.sub(r"<!--.*?-->", "", section.group(1), flags=re.DOTALL) if section else ""
+        named = [state for state in DECISION_STATES if re.search(rf"\b{state}\b", body)]
+        if len(named) != 1:
             fail(
-                f"{rel(record)} needs a Decision section naming one of {', '.join(DECISION_STATES)} "
-                "(docs/templates/harness-improvement.md)."
+                f"{rel(record)}: its Decision section must name exactly one of "
+                f"{', '.join(DECISION_STATES)} (docs/templates/harness-improvement.md)."
             )
 
 

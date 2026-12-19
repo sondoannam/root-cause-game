@@ -48,11 +48,16 @@ The harness improves only from evidence, one change at a time.
 5. **Keep, revise, or remove**, with the evidence recorded.
 6. **Prune (periodically, and after every model upgrade).** `audit-harness`
    treats each part as an assumption about what the model cannot do alone,
-   tries removing parts one at a time, and proposes removals that did not
-   hurt.
+   classifies each by the evidence it still earns its place, and proposes
+   removal experiments, one part at a time. It removes nothing itself; a
+   proposal stays untested until the owner approves it and a fresh session
+   runs without that part.
 
-Friction entries that led to a change are marked with the improvement record
-that handled them, so the log doubles as a history.
+Friction entries carry a `Handled by:` state: empty while open, then
+`<record id> (pending rerun)` during an experiment, then `<record id> (kept)`,
+`(revised)` or `(removed)`. The record id is the file name without `.md`, so
+it stays valid when the record moves from `active/` to `completed/`. An entry
+whose experiment was removed counts as open again.
 
 ## Budgets the self-check enforces
 

@@ -1,7 +1,7 @@
 # Bestiary
 
 Pillar 6 applies: each bug must express a mechanic no other bug has. The
-"Status" column is `idea` until a feature in `plans/features.json` implements
+"Status" column is `idea` until a feature in `docs/plans/features.json` implements
 it.
 
 | Bug | Mechanic | Systems it touches | Status |
