@@ -223,6 +223,7 @@ impl Game {
                     return events;
                 }
                 self.entities[player].pos = to;
+                self.update_sight();
                 events.push(Event::Moved {
                     entity: player,
                     from,
@@ -343,6 +344,21 @@ mod tests {
         let id = game.player;
         game.entities[id].pos = to;
         game.update_sight();
+    }
+
+    #[test]
+    fn walking_moves_sight_with_the_player() {
+        let (map, start) =
+            Map::parse("#######################\n#@....................#\n#######################")
+                .unwrap();
+        let mut game = Game::new(1, map, start);
+        let far = Pos::new(21, 1);
+        assert!(!game.visible().is_visible(far), "beyond radius 10");
+        for _ in 0..11 {
+            game.apply(Action::Move(Dir::E));
+        }
+        assert!(game.visible().is_visible(far));
+        assert!(game.explored().is_visible(far));
     }
 
     #[test]

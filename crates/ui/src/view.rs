@@ -107,10 +107,16 @@ impl<'a> GameView<'a> {
                     Tile::StairsDown => (">", p.stairs),
                 };
                 // Remembered cells keep their glyph but lose their color.
-                let color = if seen { color } else { p.memory };
-                buf[(area.x + sx, area.y + sy)]
-                    .set_symbol(glyph)
-                    .set_fg(color);
+                let cell = &mut buf[(area.x + sx, area.y + sy)];
+                cell.set_symbol(glyph);
+                if seen {
+                    cell.set_fg(color);
+                } else {
+                    // Dim as well as recolored: in 16 colors the memory and
+                    // floor colors can be the same.
+                    cell.set_fg(p.memory)
+                        .set_style(Style::new().add_modifier(Modifier::DIM));
+                }
             }
         }
         for (_, entity) in self.game.entities() {
