@@ -603,6 +603,8 @@ const fn type_name(kind: Kind) -> &'static str {
         Kind::Heisenbug => "Heisenbug",
         Kind::OffByOne => "OffByOne",
         Kind::FlakyTest => "FlakyTest",
+        Kind::RaceCondition => "RaceCondition",
+        Kind::Deadlock => "Deadlock",
     }
 }
 
@@ -615,6 +617,8 @@ const fn verb(kind: Kind) -> &'static str {
         Kind::Heisenbug => "observe",
         Kind::OffByOne => "index",
         Kind::FlakyTest => "assert",
+        Kind::RaceCondition => "race",
+        Kind::Deadlock => "acquire",
         Kind::Player | Kind::LeakedBlock => "hit",
     }
 }
@@ -642,6 +646,8 @@ const fn glyph_of(kind: Kind) -> &'static str {
         Kind::Heisenbug => "H",
         Kind::OffByOne => "1",
         Kind::FlakyTest => "F",
+        Kind::RaceCondition => "R",
+        Kind::Deadlock => "D",
     }
 }
 
@@ -653,9 +659,11 @@ const fn marker(kind: IntentKind) -> Option<&'static str> {
         IntentKind::Attack => Some("!"),
         IntentKind::Blink => Some("*"),
         IntentKind::Grow => Some("~"),
-        IntentKind::Charge { .. } | IntentKind::Sleep | IntentKind::Frozen | IntentKind::Absent => {
-            None
-        }
+        IntentKind::Charge { .. }
+        | IntentKind::Sleep
+        | IntentKind::Frozen
+        | IntentKind::Absent
+        | IntentKind::Deadlocked => None,
     }
 }
 
@@ -685,6 +693,7 @@ fn describe(intent: Option<Intent>, player: Pos, game: &Game) -> (String, bool) 
         IntentKind::Sleep => ("asleep (z)".into(), false),
         IntentKind::Frozen => ("frozen while you watch".into(), false),
         IntentKind::Absent => ("not there right now".into(), false),
+        IntentKind::Deadlocked => ("deadlocked with its pair".into(), false),
     }
 }
 

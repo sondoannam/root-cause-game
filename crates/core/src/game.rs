@@ -18,7 +18,7 @@ use crate::items::{
     SUDO_TURNS, THROW_RANGE,
 };
 use crate::map::{Map, MapParseError, Tile};
-use crate::mapgen::{self, Level};
+use crate::mapgen::{self, Level, Rect};
 use crate::rng::{RunRng, Stream};
 
 new_key_type! {
@@ -147,6 +147,13 @@ pub enum Event {
         kind: Kind,
         /// What killed it.
         killer: Cause,
+    },
+    /// A Race Condition's twin died, and it now runs twice as fast.
+    Sped {
+        /// The survivor.
+        entity: EntityId,
+        /// Its kind.
+        kind: Kind,
     },
     /// A noise or a hit woke a sleeping bug.
     Woke {
@@ -471,7 +478,8 @@ impl Game {
         let kinds = match self.depth {
             1 => 4,
             2 => 5,
-            _ => 8,
+            3 => 8,
+            _ => 10,
         };
         for i in 0..wanted {
             let rng = self.rng.stream(Stream::Mapgen);
@@ -507,11 +515,52 @@ impl Game {
                 4 => (Kind::MemoryLeak, Ai::Leak { next: None }, spot),
                 5 => (Kind::Heisenbug, Ai::Heisen, spot),
                 6 => (Kind::OffByOne, Ai::Lunge, spot),
-                _ => (Kind::FlakyTest, Ai::Flaky { here: true }, spot),
+                7 => (Kind::FlakyTest, Ai::Flaky { here: true }, spot),
+                roll => {
+                    let kind = if roll == 8 {
+                        Kind::RaceCondition
+                    } else {
+                        Kind::Deadlock
+                    };
+                    self.spawn_pair(kind, room, level.stairs);
+                    continue;
+                }
             };
             let id = self.entities.insert(Entity::new(kind, pos, ai));
             self.plan_leak(id);
         }
+    }
+
+    /// Two bugs of `kind` that know each other. Race Conditions start side by
+    /// side; Deadlocks in opposite corners of the room, so they don't start
+    /// stuck.
+    fn spawn_pair(&mut self, kind: Kind, room: Rect, stairs: Pos) {
+        let center = room.center();
+        let (a, b) = if kind == Kind::Deadlock {
+            (
+                Pos::new(room.x, room.y),
+                Pos::new(room.x + room.w - 1, room.y + room.h - 1),
+            )
+        } else {
+            (center, Pos::new(center.x + 1, center.y))
+        };
+        let ok =
+            |p: Pos| self.map.tile(p).is_walkable() && p != stairs && self.entity_at(p).is_none();
+        if !ok(a) || !ok(b) || a == b {
+            return;
+        }
+        let placeholder = self.player;
+        let first = self.entities.insert(Entity::new(
+            kind,
+            a,
+            Ai::Pair {
+                partner: placeholder,
+            },
+        ));
+        let second = self
+            .entities
+            .insert(Entity::new(kind, b, Ai::Pair { partner: first }));
+        self.entities[first].ai = Ai::Pair { partner: second };
     }
 
     /// Recomputes what the player sees and adds it to what they remember.
@@ -686,6 +735,23 @@ impl Game {
                 kind: IntentKind::Step,
             }),
             Ai::Lunge => self.lunge_intent(id),
+            Ai::Pair { partner }
+                if e.kind == Kind::Deadlock
+                    && self
+                        .entities
+                        .get(*partner)
+                        .is_some_and(|p| p.pos.chebyshev(e.pos) == 1) =>
+            {
+                Some(Intent {
+                    target: e.pos,
+                    kind: IntentKind::Deadlocked,
+                })
+            }
+            Ai::Pair { .. } if hits_player => Some(attack(player)),
+            Ai::Pair { .. } => self.chase_step(id).map(|target| Intent {
+                target,
+                kind: IntentKind::Step,
+            }),
         }
     }
 
@@ -1226,7 +1292,10 @@ impl Game {
                     });
                 }
             }
-            IntentKind::Sleep | IntentKind::Frozen | IntentKind::Absent => {}
+            IntentKind::Sleep
+            | IntentKind::Frozen
+            | IntentKind::Absent
+            | IntentKind::Deadlocked => {}
             IntentKind::Charge { actions_left } => {
                 let target = if actions_left <= 1 {
                     self.pick_blink(id)
@@ -1496,7 +1565,22 @@ impl Game {
         if by_player && target_kind != Kind::LeakedBlock {
             self.record(FrameKind::Killed { kind: target_kind });
         }
+        let pair = match self.entities[target].ai {
+            Ai::Pair { partner } => Some(partner),
+            _ => None,
+        };
         self.entities.remove(target);
+        if target_kind == Kind::RaceCondition
+            && let Some(survivor) = pair.and_then(|p| self.entities.get_mut(p))
+        {
+            // The race is lost: the twin runs twice as fast for good.
+            survivor.haste = u32::MAX;
+            survivor.asleep = false;
+            events.push(Event::Sped {
+                entity: pair.unwrap_or(target),
+                kind: target_kind,
+            });
+        }
         if target_kind == Kind::MemoryLeak {
             let before = self.entities.len();
             self.entities
@@ -2987,5 +3071,109 @@ mod tests {
             }
         }
         assert!(here > 5 && gone > 5, "{here} here, {gone} gone");
+    }
+
+    fn pair(game: &mut Game, kind: Kind, a: Pos, b: Pos) -> (EntityId, EntityId) {
+        let placeholder = game.player;
+        let first = add(
+            game,
+            kind,
+            a,
+            Ai::Pair {
+                partner: placeholder,
+            },
+        );
+        let second = add(game, kind, b, Ai::Pair { partner: first });
+        game.entities[first].ai = Ai::Pair { partner: second };
+        (first, second)
+    }
+
+    #[test]
+    fn killing_one_race_condition_speeds_up_the_other() {
+        let (map, start) = Map::parse(HALL).unwrap();
+        let mut game = Game::new(1, map, start);
+        let (a, b) = pair(
+            &mut game,
+            Kind::RaceCondition,
+            Pos::new(2, 1),
+            Pos::new(8, 3),
+        );
+        game.entities[a].hp = 1;
+        let events = game.apply(Action::Move(Dir::E));
+        assert!(game.entity(a).is_none());
+        assert!(events.contains(&Event::Sped {
+            entity: b,
+            kind: Kind::RaceCondition
+        }));
+        // From now on it takes two steps for each of the player's turns.
+        let before = game.entity(b).unwrap().pos;
+        let moves = game
+            .apply(Action::Wait)
+            .iter()
+            .filter(|e| matches!(e, Event::Moved { entity, .. } if *entity == b))
+            .count();
+        assert_eq!(moves, 2, "from {before:?}");
+    }
+
+    #[test]
+    fn deadlocks_next_to_each_other_are_stuck() {
+        let (map, start) = Map::parse(HALL).unwrap();
+        let mut game = Game::new(1, map, start);
+        let (a, b) = pair(&mut game, Kind::Deadlock, Pos::new(2, 2), Pos::new(3, 2));
+        assert_eq!(game.intent(a).map(|i| i.kind), Some(IntentKind::Deadlocked));
+        for _ in 0..5 {
+            game.apply(Action::Wait);
+        }
+        assert_eq!(game.player_hp().0, 20, "stuck, even next to the player");
+        assert_eq!(game.entity(b).unwrap().pos, Pos::new(3, 2));
+    }
+
+    #[test]
+    fn deadlocks_apart_hunt_and_lock_when_they_meet_in_a_corridor() {
+        let (map, start) = Map::parse(
+            "\
+###############
+#@............#
+###############",
+        )
+        .unwrap();
+        let mut game = Game::new(1, map, start);
+        let (a, b) = pair(&mut game, Kind::Deadlock, Pos::new(6, 1), Pos::new(9, 1));
+        // The front one walks up to the player and stops; the back one
+        // catches up right behind it, and then both are stuck.
+        let mut turns = 0;
+        while game.intent(b).map(|i| i.kind) != Some(IntentKind::Deadlocked) {
+            game.apply(Action::Wait);
+            turns += 1;
+            assert!(turns < 10, "never locked");
+        }
+        let hp = game.player_hp().0;
+        for _ in 0..5 {
+            game.apply(Action::Wait);
+        }
+        assert_eq!(game.player_hp().0, hp, "no more hits once locked");
+        assert_eq!(game.entity(a).unwrap().pos, Pos::new(2, 1));
+    }
+
+    #[test]
+    fn deep_depths_spawn_pairs_that_know_each_other() {
+        let mut found = 0;
+        for seed in 0..60 {
+            let mut game = Game::new_run(seed);
+            game.depth = 4;
+            let level = mapgen::generate(game.rng.stream(Stream::Mapgen));
+            game.entities.retain(|id, _| id == game.player);
+            game.map = level.map.clone();
+            game.spawn_bugs(&level);
+            for (id, e) in game.entities() {
+                if let Ai::Pair { partner } = e.ai {
+                    found += 1;
+                    let other = game.entity(partner).expect("partner exists");
+                    assert_eq!(other.kind, e.kind);
+                    assert!(matches!(other.ai, Ai::Pair { partner: p } if p == id));
+                }
+            }
+        }
+        assert!(found > 0);
     }
 }
