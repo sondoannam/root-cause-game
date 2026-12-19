@@ -161,10 +161,10 @@ def check_features() -> None:
         verify = feature.get("verify")
         if isinstance(verify, list) and (not verify or not all(isinstance(s, str) and s for s in verify)):
             fail(f"feature {label}: 'verify' must be a non-empty list of non-empty strings.")
-        if isinstance(label, str):
-            if label in seen:
-                fail(f"feature id {label} appears twice.")
-            seen.add(label)
+        if isinstance(raw_id, str):
+            if raw_id in seen:
+                fail(f"feature id {raw_id} appears twice.")
+            seen.add(raw_id)
 
 
 def check_improvement_records() -> None:
