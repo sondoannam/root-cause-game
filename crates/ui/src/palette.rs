@@ -46,6 +46,10 @@ pub struct Palette {
     pub status: Color,
     /// Hints and less important text.
     pub dim: Color,
+    /// Bugs.
+    pub bug: Color,
+    /// Damage to the player and low health.
+    pub danger: Color,
 }
 
 impl Palette {
@@ -60,6 +64,8 @@ impl Palette {
                 memory: Color::Rgb(44, 50, 60),
                 status: Color::Rgb(210, 220, 230),
                 dim: Color::Rgb(120, 130, 140),
+                bug: Color::Rgb(235, 110, 200),
+                danger: Color::Rgb(255, 95, 95),
             },
             ColorMode::Ansi256 => Self {
                 player: Color::Indexed(221),
@@ -69,6 +75,8 @@ impl Palette {
                 memory: Color::Indexed(236),
                 status: Color::Indexed(253),
                 dim: Color::Indexed(244),
+                bug: Color::Indexed(206),
+                danger: Color::Indexed(203),
             },
             ColorMode::Ansi16 => Self {
                 player: Color::LightYellow,
@@ -78,6 +86,8 @@ impl Palette {
                 memory: Color::DarkGray,
                 status: Color::White,
                 dim: Color::DarkGray,
+                bug: Color::LightMagenta,
+                danger: Color::LightRed,
             },
         }
     }
@@ -109,7 +119,7 @@ mod tests {
     fn ansi16_uses_only_basic_colors() {
         let p = Palette::new(ColorMode::Ansi16);
         for c in [
-            p.player, p.wall, p.floor, p.stairs, p.memory, p.status, p.dim,
+            p.player, p.wall, p.floor, p.stairs, p.memory, p.status, p.dim, p.bug, p.danger,
         ] {
             assert!(!matches!(c, Color::Rgb(..) | Color::Indexed(_)), "{c:?}");
         }

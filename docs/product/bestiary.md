@@ -6,7 +6,7 @@ it.
 
 | Bug | Mechanic | Systems it touches | Status |
 | --- | --- | --- | --- |
-| Infinite Loop | Walks a fixed cycle; fully predictable; useful as a trap for other bugs | telegraph, pathing | idea |
+| Infinite Loop | Walks a fixed cycle; fully predictable; useful as a trap for other bugs | telegraph, pathing | built (p1-core-loop) |
 | NullPointer | Blinks to a random tile in sight every few turns | telegraph, FOV | idea |
 | Memory Leak | Grows by one tile each turn; slow but blocks corridors | map, movement | idea |
 | Heisenbug | Only moves while outside the player's field of view | FOV | idea |
