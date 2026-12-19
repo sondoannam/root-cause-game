@@ -62,6 +62,19 @@ fn choose(game: &Game) -> Action {
     }) {
         return Action::Move(dir);
     }
+    // Close in on an Off-by-one two steps away, so it backs into a corner
+    // instead of lunging at our back.
+    if let Some((_, e)) = game
+        .entities()
+        .find(|(_, e)| e.kind == Kind::OffByOne && e.pos.chebyshev(me) == 2)
+    {
+        let dir = Dir::ALL.iter().copied().find(|d| {
+            me.step(*d).chebyshev(e.pos) == 1 && game.map().tile(me.step(*d)).is_walkable()
+        });
+        if let Some(dir) = dir {
+            return Action::Move(dir);
+        }
+    }
     if game.map().tile(me) == Tile::StairsDown {
         return Action::Descend;
     }
@@ -202,17 +215,14 @@ fn main() -> ExitCode {
         (total_depth * 10 / n) % 10,
         total_turns / n,
     );
-    let causes = [
-        Cause::Bug(Kind::InfiniteLoop),
-        Cause::Bug(Kind::NullPointer),
-        Cause::Bug(Kind::MemoryLeak),
-        Cause::Fire,
-    ];
-    for cause in causes {
-        let deaths = count(&|r| r.end == End::Died(cause));
-        if deaths > 0 {
-            println!("  killed by {}: {deaths}", cause.name());
+    let mut causes: std::collections::BTreeMap<Cause, usize> = std::collections::BTreeMap::new();
+    for r in &reports {
+        if let End::Died(cause) = r.end {
+            *causes.entry(cause).or_default() += 1;
         }
+    }
+    for (cause, deaths) in causes {
+        println!("  killed by {}: {deaths}", cause.name());
     }
     ExitCode::SUCCESS
 }

@@ -48,6 +48,11 @@ pub struct Entity {
 }
 
 impl Entity {
+    /// Whether it is on the map right now: a Flaky Test sometimes isn't.
+    pub const fn is_present(&self) -> bool {
+        !matches!(self.ai, Ai::Flaky { here: false })
+    }
+
     fn new(kind: Kind, pos: Pos, ai: Ai) -> Self {
         Self {
             kind,
@@ -461,7 +466,13 @@ impl Game {
     fn spawn_bugs(&mut self, level: &Level) {
         let mut rooms: Vec<_> = level.rooms.iter().skip(1).copied().collect();
         let wanted = (1 + self.depth as usize).min(rooms.len());
-        let kinds = if self.depth >= 2 { 5 } else { 4 };
+        // Deeper depths add kinds: the Memory Leak from depth 2, the bugs that
+        // play with sight from depth 3.
+        let kinds = match self.depth {
+            1 => 4,
+            2 => 5,
+            _ => 8,
+        };
         for i in 0..wanted {
             let rng = self.rng.stream(Stream::Mapgen);
             // Partial Fisher-Yates: rooms[..=i] are the picks so far.
@@ -493,7 +504,10 @@ impl Game {
                     };
                     (Kind::NullPointer, ai, spot)
                 }
-                _ => (Kind::MemoryLeak, Ai::Leak { next: None }, spot),
+                4 => (Kind::MemoryLeak, Ai::Leak { next: None }, spot),
+                5 => (Kind::Heisenbug, Ai::Heisen, spot),
+                6 => (Kind::OffByOne, Ai::Lunge, spot),
+                _ => (Kind::FlakyTest, Ai::Flaky { here: true }, spot),
             };
             let id = self.entities.insert(Entity::new(kind, pos, ai));
             self.plan_leak(id);
@@ -656,6 +670,22 @@ impl Game {
                     })
                 }
             }
+            Ai::Heisen if hits_player => Some(attack(player)),
+            // Sight is symmetric: if the player sees it, it is being watched.
+            Ai::Heisen if self.visible.is_visible(e.pos) => Some(Intent {
+                target: e.pos,
+                kind: IntentKind::Frozen,
+            }),
+            Ai::Flaky { here: false } => Some(Intent {
+                target: e.pos,
+                kind: IntentKind::Absent,
+            }),
+            Ai::Heisen | Ai::Flaky { .. } if hits_player => Some(attack(player)),
+            Ai::Heisen | Ai::Flaky { .. } => self.chase_step(id).map(|target| Intent {
+                target,
+                kind: IntentKind::Step,
+            }),
+            Ai::Lunge => self.lunge_intent(id),
         }
     }
 
@@ -685,6 +715,9 @@ impl Game {
             return events;
         }
         self.entities[self.player].energy -= ACTION_COST;
+        // Bugs act on what the player sees after their move (a Heisenbug
+        // freezes the moment it comes into view).
+        self.update_sight();
         self.run_bugs(&mut events);
         if !self.is_over() {
             self.environment_turn(&mut events);
@@ -954,7 +987,7 @@ impl Game {
                 let targets: Vec<EntityId> = self
                     .entities
                     .iter()
-                    .filter(|(_, e)| e.pos.chebyshev(center) <= 1)
+                    .filter(|(_, e)| e.pos.chebyshev(center) <= 1 && e.is_present())
                     .map(|(id, _)| id)
                     .collect();
                 // Seen breaking, before any fog it lets out.
@@ -1136,6 +1169,7 @@ impl Game {
                         .is_some_and(|e| e.energy >= ACTION_COST)
                 {
                     self.bug_acts(id, events);
+                    self.reroll_flaky(id);
                     if let Some(e) = self.entities.get_mut(id) {
                         e.energy -= ACTION_COST;
                     }
@@ -1192,7 +1226,7 @@ impl Game {
                     });
                 }
             }
-            IntentKind::Sleep => {}
+            IntentKind::Sleep | IntentKind::Frozen | IntentKind::Absent => {}
             IntentKind::Charge { actions_left } => {
                 let target = if actions_left <= 1 {
                     self.pick_blink(id)
@@ -1224,6 +1258,23 @@ impl Game {
     /// Where the NullPointer `id` blinks: next to the player if it sees them,
     /// else a free tile it sees within [`BLINK_RADIUS`]. `None` if no tile is
     /// free.
+    /// After each of its actions, a Flaky Test is there or not, at random.
+    /// It can't come back onto a tile someone else is standing on.
+    fn reroll_flaky(&mut self, id: EntityId) {
+        let Some(e) = self.entities.get(id) else {
+            return;
+        };
+        if e.asleep || !matches!(e.ai, Ai::Flaky { .. }) {
+            return;
+        }
+        let pos = e.pos;
+        let coin = self.rng.stream(Stream::Ai).chance(1, 2);
+        let blocked = self.entity_at(pos).is_some_and(|other| other != id);
+        self.entities[id].ai = Ai::Flaky {
+            here: coin && !blocked,
+        };
+    }
+
     /// Some bugs start each depth asleep.
     fn put_some_to_sleep(&mut self) {
         let player = self.player;
@@ -1461,7 +1512,7 @@ impl Game {
         let burning: Vec<EntityId> = self
             .entities
             .iter()
-            .filter(|(_, e)| self.fields.is_burning(e.pos))
+            .filter(|(_, e)| self.fields.is_burning(e.pos) && e.is_present())
             .map(|(id, _)| id)
             .collect();
         for id in burning {
@@ -1536,8 +1587,46 @@ impl Game {
     fn entity_at(&self, pos: Pos) -> Option<EntityId> {
         self.entities
             .iter()
-            .find(|(_, e)| e.pos == pos)
+            .find(|(_, e)| e.pos == pos && e.is_present())
             .map(|(id, _)| id)
+    }
+
+    /// The step that brings `id` closest to the player by walking distance,
+    /// onto a free tile.
+    fn chase_step(&self, id: EntityId) -> Option<Pos> {
+        let from = self.entities[id].pos;
+        self.player_field()
+            .downhill(from, |p| self.is_free(p))
+            .map(|d| from.step(d))
+    }
+
+    /// The Off-by-one's plan: lunge at the tile two steps off in a straight
+    /// line, step back from an adjacent player, or close in.
+    fn lunge_intent(&self, id: EntityId) -> Option<Intent> {
+        let from = self.entities[id].pos;
+        let player = self.player_pos();
+        let (dx, dy) = (player.x - from.x, player.y - from.y);
+        let in_line = from.chebyshev(player) == 2 && dx % 2 == 0 && dy % 2 == 0;
+        let middle = Pos::new(from.x + dx / 2, from.y + dy / 2);
+        if in_line && self.map.tile(middle).is_walkable() {
+            return Some(Intent {
+                target: player,
+                kind: IntentKind::Attack,
+            });
+        }
+        let step = if from.chebyshev(player) == 1 {
+            // Too close: back off to a free tile two away in a line, if any.
+            Dir::ALL.iter().map(|d| from.step(*d)).find(|p| {
+                let (dx, dy) = (player.x - p.x, player.y - p.y);
+                self.is_free(*p) && p.chebyshev(player) == 2 && dx % 2 == 0 && dy % 2 == 0
+            })
+        } else {
+            self.chase_step(id)
+        };
+        step.map(|target| Intent {
+            target,
+            kind: IntentKind::Step,
+        })
     }
 }
 
@@ -2783,5 +2872,120 @@ mod tests {
             })
             .sum();
         assert!(asleep > 0);
+    }
+
+    const TWO_ROOMS: &str = "\
+###############
+#@....#.......#
+#.....#.......#
+#.............#
+###############";
+
+    #[test]
+    fn a_heisenbug_moves_only_while_unseen() {
+        let (map, start) = Map::parse(TWO_ROOMS).unwrap();
+        let mut game = Game::new(1, map, start);
+        let bug = add(&mut game, Kind::Heisenbug, Pos::new(12, 1), Ai::Heisen);
+        assert!(!game.visible().is_visible(Pos::new(12, 1)));
+        // Unseen, it creeps closer until it comes into view.
+        let mut seen_at = None;
+        for _ in 0..20 {
+            game.apply(Action::Wait);
+            let pos = game.entity(bug).unwrap().pos;
+            if game.visible().is_visible(pos) {
+                seen_at = Some(pos);
+                break;
+            }
+        }
+        let seen_at = seen_at.expect("it walks into view");
+        assert_eq!(game.intent(bug).map(|i| i.kind), Some(IntentKind::Frozen));
+        // Watched, it doesn't move.
+        for _ in 0..5 {
+            game.apply(Action::Wait);
+        }
+        assert_eq!(game.entity(bug).unwrap().pos, seen_at);
+    }
+
+    #[test]
+    fn a_watched_heisenbug_still_hits_when_adjacent() {
+        let (map, start) = Map::parse(HALL).unwrap();
+        let mut game = Game::new(1, map, start);
+        add(&mut game, Kind::Heisenbug, Pos::new(2, 2), Ai::Heisen);
+        game.apply(Action::Wait);
+        assert!(game.player_hp().0 < 20);
+    }
+
+    #[test]
+    fn an_off_by_one_hits_two_tiles_away_in_a_line_and_never_adjacent() {
+        let (map, start) = Map::parse(HALL).unwrap();
+        // Two away in a straight line: it lunges.
+        let mut game = Game::new(1, map.clone(), start);
+        let obo = add(&mut game, Kind::OffByOne, Pos::new(3, 1), Ai::Lunge);
+        assert_eq!(
+            game.intent(obo),
+            Some(Intent {
+                target: game.player_pos(),
+                kind: IntentKind::Attack
+            })
+        );
+        game.apply(Action::Wait);
+        assert!(game.player_hp().0 < 20);
+
+        // Adjacent: it steps back to two away in a line instead of hitting.
+        let mut game = Game::new(1, map.clone(), start);
+        let obo = add(&mut game, Kind::OffByOne, Pos::new(2, 2), Ai::Lunge);
+        game.apply(Action::Wait);
+        assert_eq!(game.player_hp().0, 20);
+        let at = game.entity(obo).unwrap().pos;
+        let (dx, dy) = (at.x - 1, at.y - 1);
+        assert_eq!(at.chebyshev(Pos::new(1, 1)), 2);
+        assert!(dx % 2 == 0 && dy % 2 == 0, "{at:?} is in line");
+
+        // A knight's move away is not a line: it closes in, no hit.
+        let mut game = Game::new(1, map, start);
+        let obo = add(&mut game, Kind::OffByOne, Pos::new(3, 2), Ai::Lunge);
+        assert_eq!(game.intent(obo).map(|i| i.kind), Some(IntentKind::Step));
+    }
+
+    #[test]
+    fn a_flaky_test_that_isnt_there_cant_be_hit_or_block() {
+        let (map, start) = Map::parse(HALL).unwrap();
+        let mut game = Game::new(1, map, start);
+        let flaky = add(
+            &mut game,
+            Kind::FlakyTest,
+            Pos::new(2, 1),
+            Ai::Flaky { here: false },
+        );
+        assert_eq!(game.intent(flaky).map(|i| i.kind), Some(IntentKind::Absent));
+        // Walking "into" it walks onto its tile.
+        let events = game.apply(Action::Move(Dir::E));
+        assert!(!events.iter().any(|e| matches!(e, Event::Attacked { .. })));
+        assert_eq!(game.player_pos(), Pos::new(2, 1));
+        // It can't come back where the player stands.
+        assert!(game.entity(flaky).is_some_and(|e| !e.is_present()));
+    }
+
+    #[test]
+    fn a_flaky_test_comes_and_goes() {
+        let (map, start) = Map::parse(HALL).unwrap();
+        let mut game = Game::new(1, map, start);
+        let flaky = add(
+            &mut game,
+            Kind::FlakyTest,
+            Pos::new(8, 3),
+            Ai::Flaky { here: true },
+        );
+        game.entities[game.player].hp = 1_000;
+        let (mut here, mut gone) = (0, 0);
+        for _ in 0..40 {
+            game.apply(Action::Wait);
+            match game.entity(flaky).map(Entity::is_present) {
+                Some(true) => here += 1,
+                Some(false) => gone += 1,
+                None => {}
+            }
+        }
+        assert!(here > 5 && gone > 5, "{here} here, {gone} gone");
     }
 }

@@ -9,12 +9,12 @@ it.
 | Infinite Loop | Walks a fixed cycle; fully predictable; useful as a trap for other bugs | telegraph, pathing | built (p1-core-loop) |
 | NullPointer | Blinks to a random tile in sight every few turns | telegraph, FOV | built (p1-core-loop) |
 | Memory Leak | Grows by one tile each turn; slow but blocks corridors | map, movement | built (p1-core-loop) |
-| Heisenbug | Only moves while outside the player's field of view | FOV | idea |
+| Heisenbug | Only moves while outside the player's field of view | FOV | built (p2-bestiary-10) |
 | Race Condition | Two copies act on the same tick; killing one empowers the other | scheduler | idea |
 | Fork Bomb | Duplicates itself if not handled within a few turns | spawning | idea |
-| Off-by-one | Always strikes one tile off its telegraphed target | telegraph | idea |
+| Off-by-one | Always strikes one tile off its telegraphed target | telegraph | built (p2-bestiary-10) |
 | Deadlock | Comes in pairs; adjacent pair freezes both | AI, positioning | idea |
-| Flaky Test | Each turn has a 50% chance to exist | RNG, targeting | idea |
+| Flaky Test | Each turn has a 50% chance to exist | RNG, targeting | built (p2-bestiary-10) |
 | Zombie Process | Rises after death until reaped with a dedicated action | actions | idea |
 | Legacy Code | Cannot be killed; avoid it or refactor it with a rare item | items | idea |
 
@@ -28,6 +28,21 @@ it.
 - Memory Leak `M`: speed 50; each action fills the free tile beside it or its
   blocks that is closest to the player with a leaked block `%` (3 HP, up to
   eight). Killing the leak frees every block. Appears from depth 2.
+
+## As built in phase 2
+
+All of these appear from depth 3. Any bug may start a depth asleep (`z`).
+
+- Heisenbug `H`: walks the shortest way towards the player while the player
+  can't see it, and freezes the moment it comes into view ("frozen while you
+  watch"). Hits when adjacent, watched or not.
+- Off-by-one `1`: hits the tile two steps away in a straight line, never the
+  one next to it. The telegraph is honest about this: it shows the hit on the
+  real target. Next to the player it backs off to two away in a line, so
+  chasing it into a corner is how you get to hit it.
+- Flaky Test `F`: after each of its actions it is there or not, at random.
+  While it isn't, it is drawn faint, can't hit or be hit, and doesn't block;
+  it can't come back onto a tile someone is standing on.
 
 Telegraph glyphs (pillar 4: a glyph, never color alone): `+` step, `!` hit,
 `*` blink, `~` leak. A bug about to hit the player turns the `@` inside out
