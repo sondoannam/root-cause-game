@@ -187,6 +187,85 @@
         "Bot sims over 100 seeds without stalls"
       ],
       "passes": true
+    },
+    {
+      "id": "p3-animation-layer",
+      "phase": 3,
+      "priority": 1,
+      "description": "Frame clock and effect queue fed by core events; 30 fps locally and on the web, 20 over SSH; input applies at once and skips effects.",
+      "verify": [
+        "Effects expire and input skips them in unit tests",
+        "SSH frame bytes under 8 KB in a test",
+        "Render bench runs in CI"
+      ],
+      "passes": false
+    },
+    {
+      "id": "p3-juice",
+      "phase": 3,
+      "priority": 2,
+      "description": "Hit flash, hurt flash, flying throws, blink trail, kill particles, fire flicker; a border pulse instead of full-screen tint over SSH.",
+      "verify": [
+        "One snapshot per effect at a fixed frame",
+        "Same seed plays the same with effects on or off"
+      ],
+      "passes": false
+    },
+    {
+      "id": "p3-lighting",
+      "phase": 3,
+      "priority": 3,
+      "description": "Colored light: fire glows, the player's light fades with distance, per-depth ambient tint; 16 colors keep today's look.",
+      "verify": [
+        "Snapshots in truecolor and 16 colors",
+        "Light never changes what is visible"
+      ],
+      "passes": false
+    },
+    {
+      "id": "p3-auto-explore",
+      "phase": 3,
+      "priority": 4,
+      "description": "x explores to the nearest unexplored tile; > off the stairs travels to known stairs; both stop on a bug in sight, a noise, an item or a hit.",
+      "verify": [
+        "A test per stop condition",
+        "The bot uses auto-explore and wins as often"
+      ],
+      "passes": false
+    },
+    {
+      "id": "p3-inspect-mouse",
+      "phase": 3,
+      "priority": 5,
+      "description": "; look mode describes a tile, item or bug and its plan; mouse hover does the same and a click walks there, on all three surfaces.",
+      "verify": [
+        "Description text tests",
+        "Mouse events decode the same on terminal, SSH and web"
+      ],
+      "passes": false
+    },
+    {
+      "id": "p3-keybinds",
+      "phase": 3,
+      "priority": 6,
+      "description": "? help screen with every key; rebindable keys from a config file or saved web settings; conflicts refused.",
+      "verify": [
+        "Config round-trip test",
+        "A conflicting binding is rejected with a message"
+      ],
+      "passes": false
+    },
+    {
+      "id": "p3-accessibility",
+      "phase": 3,
+      "priority": 7,
+      "description": "o options: reduced motion, animation speed, color-blind-safe palettes; remembered.",
+      "verify": [
+        "Snapshot per palette",
+        "Reduced motion turns every effect static",
+        "Options persist"
+      ],
+      "passes": false
     }
   ]
 }
