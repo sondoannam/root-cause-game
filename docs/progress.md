@@ -3,6 +3,14 @@
 One entry per session, newest first, five lines at most: what changed, what was
 verified and how, what is next.
 
+## 2026-12-19: phase 1, full run
+
+- Five depths; the last stairs win ("process exited with code 0"). Death
+  shows the run's history as a stack trace, hits folded per bug. `sim` bot
+  plays 100 seeds in CI: 98 won, 2 died, 0 stalled (it knows the map).
+- Fixed on the way: a Memory Leak spawned on the stairs blocked runs forever.
+  Next: owner's three-player playtest (feature p1-core-loop, verify step 2).
+
 ## 2026-12-19: phase 1, three bugs and telegraphs
 
 - NullPointer (charge, announced blink, hit) and Memory Leak (speed 50,

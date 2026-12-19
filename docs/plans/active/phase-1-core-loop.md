@@ -77,7 +77,8 @@ One pull request per step, each playable:
 - [x] Scheduler and combat (with Infinite Loop as the first bug, so there is
   something to fight).
 - [x] Three bugs with telegraphs.
-- [ ] Depths, death screen, restart, bot.
+- [x] Depths, death screen, restart, bot.
+- [ ] Owner playtest with three fresh players.
 
 ## Validation
 
@@ -87,4 +88,8 @@ One pull request per step, each playable:
 
 ## Result
 
-Pending.
+Built (PRs #7 to #11). The bot (`root-cause-sim`) knows the whole map and
+rushes the stairs; on seeds 0 to 99 it wins 98, dies 2, never stalls. That
+says the rules hold up, not that the balance is right: a human explores
+blind. Balance waits for the playtest; the plan closes when the owner records
+it.

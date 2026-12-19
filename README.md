@@ -5,7 +5,8 @@ you are a debug process descending the call stack to find the root cause.
 Bugs are monsters, and every bug is a mechanic: a Heisenbug only moves when you
 are not looking at it, a Race Condition acts twice, a Memory Leak keeps growing.
 
-Status: pre-alpha. Phase 0 sets up the agent harness and the foundations.
+Status: pre-alpha. Phase 1, the first playable run, is built and waiting for
+playtests.
 
 ## Play
 
@@ -14,8 +15,17 @@ cargo run -p root-cause-tui            # or: cargo run -p root-cause-tui -- --se
 ```
 
 Move with `hjkl` (`yubn` diagonals), the arrow keys or the number row; `.`
-waits, `>` takes the stairs, `q` quits. For now you explore generated levels;
-monsters and combat come next.
+waits, `>` takes the stairs, `q` quits. Walk into a bug to hit it. Take the
+stairs on depth 5 to win. Every bug shows its next move on the map (`+` step,
+`!` hit, `*` blink, `~` leak) and, on screens 70 columns or wider, in a
+sidebar. When you die, the death screen is the stack trace of how it happened;
+any key starts a new run.
+
+Headless runs, for testing and balancing:
+
+```sh
+cargo run --release -p root-cause-sim -- --runs 100 -v
+```
 
 Over SSH, with nothing installed on the player's side:
 
