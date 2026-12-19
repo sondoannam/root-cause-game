@@ -8,6 +8,7 @@
 /// produce a different game. Replays record it.
 pub const RULES_VERSION: u32 = 0;
 
+pub mod fov;
 pub mod game;
 pub mod geom;
 pub mod map;

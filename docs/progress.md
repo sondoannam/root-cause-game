@@ -3,6 +3,15 @@
 One entry per session, newest first, five lines at most: what changed, what was
 verified and how, what is next.
 
+## 2026-12-19: phase 1, field of view
+
+- `core::fov`: Albert Ford's symmetric shadowcasting with exact integer
+  slopes (no floats), radius 10. `Game` keeps what is visible now and what
+  was seen on this depth; the view dims remembered cells, hides the rest,
+  and draws entities only when visible.
+- Verified: symmetry checked on 6 generated levels for every sampled pair;
+  walls block; radius limits; tmux run. Next: scheduler and combat.
+
 ## 2026-12-19: phase 1, map generation
 
 - `core::mapgen`: BSP rooms, L corridors joining siblings, 3 extra loops,

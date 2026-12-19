@@ -97,17 +97,32 @@ impl<'a> GameView<'a> {
                 if !map.contains(world) {
                     continue;
                 }
+                let seen = self.game.visible().is_visible(world);
+                if !seen && !self.game.explored().is_visible(world) {
+                    continue;
+                }
                 let (glyph, color) = match map.tile(world) {
                     Tile::Wall => ("#", p.wall),
                     Tile::Floor => (".", p.floor),
                     Tile::StairsDown => (">", p.stairs),
                 };
-                buf[(area.x + sx, area.y + sy)]
-                    .set_symbol(glyph)
-                    .set_fg(color);
+                // Remembered cells keep their glyph but lose their color.
+                let cell = &mut buf[(area.x + sx, area.y + sy)];
+                cell.set_symbol(glyph);
+                if seen {
+                    cell.set_fg(color);
+                } else {
+                    // Dim as well as recolored: in 16 colors the memory and
+                    // floor colors can be the same.
+                    cell.set_fg(p.memory)
+                        .set_style(Style::new().add_modifier(Modifier::DIM));
+                }
             }
         }
         for (_, entity) in self.game.entities() {
+            if !self.game.visible().is_visible(entity.pos) {
+                continue;
+            }
             let (sx, sy) = (entity.pos.x - origin.x, entity.pos.y - origin.y);
             let (Ok(sx), Ok(sy)) = (u16::try_from(sx), u16::try_from(sy)) else {
                 continue;

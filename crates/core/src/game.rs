@@ -5,6 +5,7 @@
 
 use slotmap::{SlotMap, new_key_type};
 
+use crate::fov::{self, Visibility};
 use crate::geom::{Dir, Pos};
 use crate::map::{Map, MapParseError, Tile};
 use crate::mapgen;
@@ -107,6 +108,8 @@ pub struct Game {
     player: EntityId,
     turn: u32,
     depth: u32,
+    visible: Visibility,
+    explored: Visibility,
 }
 
 impl Game {
@@ -117,7 +120,8 @@ impl Game {
             kind: Kind::Player,
             pos: start,
         });
-        Self {
+        let (w, h) = (map.width(), map.height());
+        let mut game = Self {
             seed,
             rng: RunRng::new(seed),
             map,
@@ -125,7 +129,27 @@ impl Game {
             player,
             turn: 0,
             depth: 1,
-        }
+            visible: Visibility::empty(w, h),
+            explored: Visibility::empty(w, h),
+        };
+        game.update_sight();
+        game
+    }
+
+    /// Recomputes what the player sees and adds it to what they remember.
+    fn update_sight(&mut self) {
+        self.visible = fov::compute(&self.map, self.player_pos(), fov::FOV_RADIUS);
+        self.explored.merge(&self.visible);
+    }
+
+    /// Cells the player sees now.
+    pub const fn visible(&self) -> &Visibility {
+        &self.visible
+    }
+
+    /// Cells the player has seen on this depth.
+    pub const fn explored(&self) -> &Visibility {
+        &self.explored
     }
 
     /// A new run: depth 1 generated from `seed`.
@@ -199,6 +223,7 @@ impl Game {
                     return events;
                 }
                 self.entities[player].pos = to;
+                self.update_sight();
                 events.push(Event::Moved {
                     entity: player,
                     from,
@@ -212,9 +237,11 @@ impl Game {
                     return events;
                 }
                 let level = mapgen::generate(self.rng.stream(Stream::Mapgen));
+                self.explored = Visibility::empty(level.map.width(), level.map.height());
                 self.map = level.map;
                 self.entities[player].pos = level.start;
                 self.depth += 1;
+                self.update_sight();
                 events.push(Event::Descended { depth: self.depth });
             }
         }
@@ -316,6 +343,36 @@ mod tests {
     fn teleport_player(game: &mut Game, to: Pos) {
         let id = game.player;
         game.entities[id].pos = to;
+        game.update_sight();
+    }
+
+    #[test]
+    fn walking_moves_sight_with_the_player() {
+        let (map, start) =
+            Map::parse("#######################\n#@....................#\n#######################")
+                .unwrap();
+        let mut game = Game::new(1, map, start);
+        let far = Pos::new(21, 1);
+        assert!(!game.visible().is_visible(far), "beyond radius 10");
+        for _ in 0..11 {
+            game.apply(Action::Move(Dir::E));
+        }
+        assert!(game.visible().is_visible(far));
+        assert!(game.explored().is_visible(far));
+    }
+
+    #[test]
+    fn sight_follows_the_player_and_memory_stays() {
+        let mut game = Game::new_run(42);
+        let start = game.player_pos();
+        assert!(game.visible().is_visible(start));
+        let far = (0..game.map().height())
+            .flat_map(|y| (0..game.map().width()).map(move |x| Pos::new(x, y)))
+            .find(|p| game.map().tile(*p).is_walkable() && !game.visible().is_visible(*p))
+            .unwrap();
+        teleport_player(&mut game, far);
+        assert!(!game.visible().is_visible(start));
+        assert!(game.explored().is_visible(start), "remembered");
     }
 
     #[test]
