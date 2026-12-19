@@ -1,0 +1,133 @@
+//! The message log: what happened, in words, with repeats folded together.
+
+use root_cause_core::{Event, Game, Kind};
+
+/// How many lines the log keeps.
+pub const LOG_CAPACITY: usize = 100;
+
+/// One line of the log.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Message {
+    /// What happened.
+    pub text: String,
+    /// How many times in a row; shown as "x3" when above one.
+    pub count: u32,
+    /// Whether it hurt the player, so the view can mark it.
+    pub danger: bool,
+}
+
+impl Message {
+    /// The line as shown, with its repeat count.
+    pub fn display(&self) -> String {
+        if self.count > 1 {
+            format!("{} x{}", self.text, self.count)
+        } else {
+            self.text.clone()
+        }
+    }
+}
+
+/// Recent messages, oldest first.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct MessageLog {
+    lines: Vec<Message>,
+}
+
+impl MessageLog {
+    /// An empty log.
+    pub const fn new() -> Self {
+        Self { lines: Vec::new() }
+    }
+
+    /// Adds a line, or bumps the count of the last one if it says the same.
+    pub fn push(&mut self, text: String, danger: bool) {
+        if let Some(last) = self.lines.last_mut()
+            && last.text == text
+        {
+            last.count += 1;
+            last.danger |= danger;
+            return;
+        }
+        if self.lines.len() == LOG_CAPACITY {
+            self.lines.remove(0);
+        }
+        self.lines.push(Message {
+            text,
+            count: 1,
+            danger,
+        });
+    }
+
+    /// Adds a line for each event worth reading about.
+    pub fn record(&mut self, game: &Game, events: &[Event]) {
+        let player = game.player();
+        for event in events {
+            match *event {
+                Event::Attacked {
+                    attacker,
+                    attacker_kind,
+                    target,
+                    target_kind,
+                    damage,
+                } => {
+                    let text = if attacker == player {
+                        format!("You hit the {} for {damage}.", target_kind.name())
+                    } else if target == player {
+                        format!("The {} hits you for {damage}.", attacker_kind.name())
+                    } else {
+                        format!(
+                            "The {} hits the {} for {damage}.",
+                            attacker_kind.name(),
+                            target_kind.name()
+                        )
+                    };
+                    self.push(text, target == player);
+                }
+                Event::Died { kind, killer, .. } => {
+                    if kind == Kind::Player {
+                        self.push(format!("You crash. The {} got you.", killer.name()), true);
+                    } else {
+                        self.push(format!("The {} is terminated.", kind.name()), false);
+                    }
+                }
+                Event::Descended { depth } => {
+                    self.push(format!("You descend to depth {depth}."), false);
+                }
+                Event::NoStairsHere => self.push("There are no stairs here.".into(), false),
+                Event::Moved { .. } | Event::Bumped { .. } | Event::TurnEnded { .. } => {}
+            }
+        }
+    }
+
+    /// The last `n` lines, oldest first.
+    pub fn recent(&self, n: usize) -> &[Message] {
+        &self.lines[self.lines.len().saturating_sub(n)..]
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn repeats_fold_into_a_count() {
+        let mut log = MessageLog::new();
+        log.push("a".into(), false);
+        log.push("a".into(), false);
+        log.push("a".into(), true);
+        log.push("b".into(), false);
+        let shown: Vec<_> = log.recent(5).iter().map(Message::display).collect();
+        assert_eq!(shown, ["a x3", "b"]);
+        assert!(log.recent(5)[0].danger);
+    }
+
+    #[test]
+    fn keeps_only_the_newest_lines() {
+        let mut log = MessageLog::new();
+        for i in 0..LOG_CAPACITY + 5 {
+            log.push(i.to_string(), false);
+        }
+        assert_eq!(log.recent(usize::MAX).len(), LOG_CAPACITY);
+        assert_eq!(log.recent(1)[0].text, (LOG_CAPACITY + 4).to_string());
+    }
+}

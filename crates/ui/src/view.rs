@@ -7,29 +7,40 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Paragraph, Widget, Wrap};
 use root_cause_core::{Game, Kind, Pos, Tile};
 
+use crate::log::MessageLog;
 use crate::palette::Palette;
 
 /// Smallest area the game screen draws into. Smaller areas get a message.
 pub const MIN_WIDTH: u16 = 40;
 /// See [`MIN_WIDTH`].
 pub const MIN_HEIGHT: u16 = 10;
+/// Rows of the message log under the map.
+pub const LOG_ROWS: u16 = 2;
 
-/// Draws the map, the entities on it, and a status line.
+/// Draws the map, the entities on it, the latest messages and a status line.
 #[derive(Debug)]
 pub struct GameView<'a> {
     game: &'a Game,
+    log: Option<&'a MessageLog>,
     palette: Palette,
     quit_hint: bool,
 }
 
 impl<'a> GameView<'a> {
-    /// A view of `game` drawn with `palette`.
+    /// A view of `game` drawn with `palette`, with an empty log.
     pub const fn new(game: &'a Game, palette: Palette) -> Self {
         Self {
             game,
+            log: None,
             palette,
             quit_hint: true,
         }
+    }
+
+    /// Shows the last lines of `log` under the map.
+    pub const fn with_log(mut self, log: &'a MessageLog) -> Self {
+        self.log = Some(log);
+        self
     }
 
     /// Leaves "q quit" out of the hints, for front ends with nothing to quit
@@ -53,13 +64,33 @@ impl<'a> GameView<'a> {
 
     fn render_status(&self, area: Rect, buf: &mut Buffer) {
         let p = self.palette;
-        let line = Line::from(vec![
+        let (hp, max_hp) = self.game.player_hp();
+        // Low health is spelled out as well as colored (pillar 4).
+        let hp_style = if hp * 4 <= max_hp {
+            Style::new().fg(p.danger).add_modifier(Modifier::BOLD)
+        } else {
+            Style::new().fg(p.status).add_modifier(Modifier::BOLD)
+        };
+        let hints = if self.game.is_over() {
             Span::styled(
-                " Root Cause ",
-                Style::new().fg(p.status).add_modifier(Modifier::BOLD),
-            ),
-            // The turn comes before the seed: a 20-digit seed must not push
-            // the counter off a 40-column screen.
+                " crashed: any key restarts",
+                Style::new().fg(p.danger).add_modifier(Modifier::BOLD),
+            )
+        } else if self.quit_hint {
+            Span::styled(
+                " hjkl/arrows move  > descend  . wait  q quit",
+                Style::new().fg(p.dim),
+            )
+        } else {
+            Span::styled(
+                " hjkl/arrows move  > descend  . wait",
+                Style::new().fg(p.dim),
+            )
+        };
+        // Health and the turn come first: a 20-digit seed must not push them
+        // off a 40-column screen.
+        let line = Line::from(vec![
+            Span::styled(format!(" HP {}/{max_hp} ", hp.max(0)), hp_style),
             Span::styled(
                 format!(
                     " depth {}  turn {}  seed {} ",
@@ -69,16 +100,28 @@ impl<'a> GameView<'a> {
                 ),
                 Style::new().fg(p.status),
             ),
-            Span::styled(
-                if self.quit_hint {
-                    " hjkl/arrows move  > descend  . wait  q quit"
-                } else {
-                    " hjkl/arrows move  > descend  . wait"
-                },
-                Style::new().fg(p.dim),
-            ),
+            hints,
         ]);
         line.render(area, buf);
+    }
+
+    fn render_log(&self, area: Rect, buf: &mut Buffer) {
+        let Some(log) = self.log else { return };
+        let p = self.palette;
+        let lines = log.recent(usize::from(area.height));
+        for (row, message) in (area.y..).zip(lines) {
+            let style = if message.danger {
+                Style::new().fg(p.danger)
+            } else {
+                Style::new().fg(p.status)
+            };
+            let line_area = Rect {
+                y: row,
+                height: 1,
+                ..area
+            };
+            Line::styled(format!(" {}", message.display()), style).render(line_area, buf);
+        }
     }
 
     fn render_map(&self, area: Rect, buf: &mut Buffer) {
@@ -132,6 +175,7 @@ impl<'a> GameView<'a> {
             }
             let (glyph, style) = match entity.kind {
                 Kind::Player => ("@", Style::new().fg(p.player).add_modifier(Modifier::BOLD)),
+                Kind::InfiniteLoop => ("O", Style::new().fg(p.bug).add_modifier(Modifier::BOLD)),
             };
             buf[(area.x + sx, area.y + sy)]
                 .set_symbol(glyph)
@@ -147,7 +191,12 @@ impl Widget for GameView<'_> {
             return;
         }
         let map_area = Rect {
-            height: area.height - 1,
+            height: area.height - 1 - LOG_ROWS,
+            ..area
+        };
+        let log_area = Rect {
+            y: area.y + map_area.height,
+            height: LOG_ROWS,
             ..area
         };
         let status_area = Rect {
@@ -156,6 +205,7 @@ impl Widget for GameView<'_> {
             ..area
         };
         self.render_map(map_area, buf);
+        self.render_log(log_area, buf);
         self.render_status(status_area, buf);
     }
 }

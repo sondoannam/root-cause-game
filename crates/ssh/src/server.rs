@@ -13,8 +13,7 @@ use ratatui::crossterm::execute;
 use ratatui::crossterm::terminal::{EnterAlternateScreen, LeaveAlternateScreen};
 use ratatui::layout::{Rect, Size};
 use ratatui::{Terminal, TerminalOptions, Viewport};
-use root_cause_core::Game;
-use root_cause_ui::{ColorMode, Command, GameView, Palette, command_for};
+use root_cause_ui::{ColorMode, Flow, GameView, Palette, Play, command_for};
 use russh::server::{Auth, Handler, Msg, Server, Session};
 use russh::{Channel, ChannelId, Pty};
 
@@ -86,7 +85,7 @@ fn clamp_dimension(requested: u32, max: u16) -> u16 {
 
 /// The state of one connection.
 pub struct Connection {
-    game: Game,
+    play: Play,
     palette: Palette,
     outbox: Outbox,
     input: Decoder,
@@ -105,7 +104,7 @@ impl std::fmt::Debug for Connection {
 impl Connection {
     fn new(seed: u64) -> Self {
         Self {
-            game: Game::new_run(seed),
+            play: Play::new(seed),
             palette: Palette::new(ColorMode::Ansi256),
             outbox: Outbox::default(),
             input: Decoder::default(),
@@ -125,8 +124,11 @@ impl Connection {
 
     fn draw(&mut self, channel: ChannelId, session: &mut Session) -> Result<(), russh::Error> {
         if let Some(terminal) = &mut self.terminal {
-            let (game, palette) = (&self.game, self.palette);
-            terminal.draw(|f| f.render_widget(GameView::new(game, palette), f.area()))?;
+            let (play, palette) = (&self.play, self.palette);
+            terminal.draw(|f| {
+                let view = GameView::new(play.game(), palette).with_log(play.log());
+                f.render_widget(view, f.area());
+            })?;
         }
         self.flush(channel, session)
     }
@@ -265,12 +267,11 @@ impl Handler for Connection {
         session: &mut Session,
     ) -> Result<(), Self::Error> {
         for key in self.input.feed(data) {
-            match command_for(key) {
-                Some(Command::Act(action)) => {
-                    self.game.apply(action);
-                }
-                Some(Command::Quit) => return self.quit(channel, session),
-                None => {}
+            let Some(command) = command_for(key) else {
+                continue;
+            };
+            if self.play.handle(command, rand::random) == Flow::Quit {
+                return self.quit(channel, session);
             }
         }
         self.draw(channel, session)

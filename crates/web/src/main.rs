@@ -9,8 +9,7 @@ mod browser {
 
     use ratzilla::ratatui::Terminal;
     use ratzilla::{DomBackend, WebRenderer};
-    use root_cause_core::Game;
-    use root_cause_ui::{ColorMode, Command, GameView, Key, Palette, command_for};
+    use root_cause_ui::{ColorMode, Command, GameView, Key, Palette, Play, command_for};
     use wasm_bindgen::JsCast;
     use wasm_bindgen::closure::Closure;
     use web_sys::KeyboardEvent;
@@ -44,19 +43,20 @@ mod browser {
     pub fn run() -> io::Result<()> {
         // A fresh seed per page load; the core itself never reads a clock.
         let seed = web_sys::js_sys::Date::now().to_bits();
-        let game = Rc::new(RefCell::new(Game::new_run(seed)));
+        let play = Rc::new(RefCell::new(Play::new(seed)));
 
         // Keys are read on the whole window rather than through Ratzilla's
         // grid handler: Ratzilla 0.3.1 rebuilds the grid element after a
         // window resize and the handler attached to the old one is lost, and
         // a grid handler also needs focus before any key works.
         let on_key = Closure::<dyn FnMut(KeyboardEvent)>::new({
-            let game = Rc::clone(&game);
+            let play = Rc::clone(&play);
             move |event: KeyboardEvent| {
                 // A browser tab has nothing to quit to; q is ignored.
-                if let Some(Command::Act(action)) = decode(&event).and_then(command_for) {
+                if let Some(command @ Command::Act(_)) = decode(&event).and_then(command_for) {
                     event.prevent_default();
-                    game.borrow_mut().apply(action);
+                    play.borrow_mut()
+                        .handle(command, || web_sys::js_sys::Date::now().to_bits());
                 }
             }
         });
@@ -70,10 +70,11 @@ mod browser {
         let terminal = Terminal::new(DomBackend::new()?)?;
         let palette = Palette::new(ColorMode::TrueColor);
         terminal.draw_web(move |f| {
-            f.render_widget(
-                GameView::new(&game.borrow(), palette).without_quit_hint(),
-                f.area(),
-            );
+            let play = play.borrow();
+            let view = GameView::new(play.game(), palette)
+                .with_log(play.log())
+                .without_quit_hint();
+            f.render_widget(view, f.area());
         });
         Ok(())
     }

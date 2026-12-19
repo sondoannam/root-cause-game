@@ -3,6 +3,15 @@
 One entry per session, newest first, five lines at most: what changed, what was
 verified and how, what is next.
 
+## 2026-12-19: phase 1, turns and combat
+
+- Energy scheduler (Nystrom, cost 100), integer HP, bump combat rolled on the
+  Combat stream, death ends the run. First bug: Infinite Loop walks its
+  room's edge and hits whatever is on its next tile, bugs included.
+- `ui::Play` session (log with "x3" folding, restart on any key after death)
+  shared by tui, SSH and web; status line shows HP. Verified: unit tests,
+  400-action reproducibility on 20 seeds, tmux fight. Next: telegraphs.
+
 ## 2026-12-19: phase 1, field of view
 
 - `core::fov`: Albert Ford's symmetric shadowcasting with exact integer

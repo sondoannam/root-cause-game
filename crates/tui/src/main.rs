@@ -4,8 +4,7 @@ use std::io;
 
 use ratatui::DefaultTerminal;
 use ratatui::crossterm::event::{self, Event, KeyCode, KeyEvent, KeyModifiers};
-use root_cause_core::Game;
-use root_cause_ui::{ColorMode, Command, GameView, Key, Palette, command_for};
+use root_cause_ui::{ColorMode, Flow, GameView, Key, Palette, Play, command_for};
 
 fn main() -> io::Result<()> {
     let seed = parse_seed(std::env::args().skip(1)).unwrap_or_else(|message| {
@@ -16,13 +15,16 @@ fn main() -> io::Result<()> {
         std::env::var("COLORTERM").ok().as_deref(),
         std::env::var("TERM").ok().as_deref(),
     );
-    let game = Game::new_run(seed);
-    ratatui::run(|terminal| run(terminal, game, Palette::new(mode)))
+    let play = Play::new(seed);
+    ratatui::run(|terminal| run(terminal, play, Palette::new(mode)))
 }
 
-fn run(terminal: &mut DefaultTerminal, mut game: Game, palette: Palette) -> io::Result<()> {
+fn run(terminal: &mut DefaultTerminal, mut play: Play, palette: Palette) -> io::Result<()> {
     loop {
-        terminal.draw(|frame| frame.render_widget(GameView::new(&game, palette), frame.area()))?;
+        terminal.draw(|frame| {
+            let view = GameView::new(play.game(), palette).with_log(play.log());
+            frame.render_widget(view, frame.area());
+        })?;
         // Resize events need no handling beyond the redraw at the top of the loop.
         let Event::Key(key) = event::read()? else {
             continue;
@@ -30,13 +32,12 @@ fn run(terminal: &mut DefaultTerminal, mut game: Game, palette: Palette) -> io::
         if !key.is_press() {
             continue;
         }
-        let Some(key) = decode(key) else { continue };
-        match command_for(key) {
-            Some(Command::Act(action)) => {
-                game.apply(action);
-            }
-            Some(Command::Quit) => return Ok(()),
-            None => {}
+        let Some(command) = decode(key).and_then(command_for) else {
+            continue;
+        };
+        // A restart after death gets a new seed, even under --seed.
+        if play.handle(command, fresh_seed) == Flow::Quit {
+            return Ok(());
         }
     }
 }

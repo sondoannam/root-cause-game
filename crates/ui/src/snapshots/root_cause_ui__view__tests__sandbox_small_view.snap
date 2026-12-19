@@ -2,7 +2,6 @@
 source: crates/ui/src/view.rs
 expression: "draw(&game, 40, 10).backend()"
 ---
-"            #...............#           "
 "           ...................          "
 "            #...............#           "
 "            #...............#           "
@@ -10,5 +9,6 @@ expression: "draw(&game, 40, 10).backend()"
 "            #...............#           "
 "            #...............#           "
 "            #...............#           "
-"            #######.#########           "
-" Root Cause  depth 1  turn 0  seed 42  h"
+"                                        "
+"                                        "
+" HP 20/20  depth 1  turn 0  seed 42  hjk"

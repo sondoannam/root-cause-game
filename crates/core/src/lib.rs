@@ -8,6 +8,7 @@
 /// produce a different game. Replays record it.
 pub const RULES_VERSION: u32 = 0;
 
+pub mod actor;
 pub mod fov;
 pub mod game;
 pub mod geom;
@@ -15,7 +16,7 @@ pub mod map;
 pub mod mapgen;
 pub mod rng;
 
-pub use game::{Action, EntityId, Event, Game, Kind};
+pub use game::{Action, Entity, EntityId, Event, Game, Kind};
 pub use geom::{Dir, Pos};
 pub use map::{Map, Tile};
 
