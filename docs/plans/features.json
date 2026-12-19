@@ -1,0 +1,115 @@
+{
+  "rules": "Agents may change only the `passes` field, and only after running every `verify` step in the current session. Adding, removing, or rewording features is the owner's decision.",
+  "features": [
+    {
+      "id": "p0-harness",
+      "phase": 0,
+      "priority": 1,
+      "description": "Agent harness: AGENTS.md, CLAUDE.md, docs map, decisions, plans, skills, subagents, hooks, and a self-check.",
+      "verify": [
+        "python3 scripts/harness-check.py exits 0",
+        "The `harness` job in .github/workflows/ci.yml is green on the pull request that changed it"
+      ],
+      "passes": false
+    },
+    {
+      "id": "p0-workspace",
+      "phase": 0,
+      "priority": 2,
+      "description": "Cargo workspace with crates core, tui, ssh, web, sim; core depends on no UI, network, or I/O crate.",
+      "verify": [
+        "cargo build --workspace succeeds",
+        "cargo tree -p root-cause-core shows no ratatui, crossterm, russh, ratzilla, or tokio"
+      ],
+      "passes": false
+    },
+    {
+      "id": "p0-ci-rust",
+      "phase": 0,
+      "priority": 3,
+      "description": "CI runs cargo fmt --check, clippy with warnings denied, and tests on Linux, macOS, and Windows.",
+      "verify": [
+        "All three OS jobs are green on a pull request",
+        "A deliberate clippy warning on a throwaway branch makes the job fail"
+      ],
+      "passes": false
+    },
+    {
+      "id": "p0-rng",
+      "phase": 0,
+      "priority": 4,
+      "description": "Deterministic RNG: ChaCha8Rng with separate streams for mapgen, combat, AI, and cosmetics.",
+      "verify": [
+        "A golden test pins the first 16 values of each stream for seed 42",
+        "The golden test passes on all three CI operating systems"
+      ],
+      "passes": false
+    },
+    {
+      "id": "p0-determinism-guard",
+      "phase": 0,
+      "priority": 5,
+      "description": "Mechanical guard for decision 0004: HashMap, HashSet, StdRng, SmallRng, and thread_rng are rejected in the core crate.",
+      "verify": [
+        "cargo clippy -p root-cause-core passes on the clean tree",
+        "Adding a HashMap iteration to core on a throwaway change makes clippy fail with a message that cites decision 0004"
+      ],
+      "passes": false
+    },
+    {
+      "id": "p0-walk-local",
+      "phase": 0,
+      "priority": 6,
+      "description": "The player glyph walks a static map in the terminal with vi-keys and arrows, and handles resize.",
+      "verify": [
+        "A test renders the map to Ratatui's TestBackend and snapshots the buffer before and after a move",
+        "Manual run in a real terminal recorded in docs/progress.md"
+      ],
+      "passes": false
+    },
+    {
+      "id": "p0-walk-ssh",
+      "phase": 0,
+      "priority": 7,
+      "description": "The same game is playable over SSH via russh, one game per connection.",
+      "verify": [
+        "ssh -p 2222 localhost opens the game and the glyph moves",
+        "Median key-to-frame latency over local SSH recorded in docs/progress.md"
+      ],
+      "passes": false
+    },
+    {
+      "id": "p0-walk-web",
+      "phase": 0,
+      "priority": 8,
+      "description": "A Ratzilla web build shows the same map and the glyph moves.",
+      "verify": [
+        "The web crate builds for wasm32-unknown-unknown",
+        "A headless browser screenshot after one move is attached to the pull request"
+      ],
+      "passes": false
+    },
+    {
+      "id": "p0-render-budget",
+      "phase": 0,
+      "priority": 9,
+      "description": "Measured cost of a full 80x40 truecolor redraw, to decide the animation frame budget.",
+      "verify": [
+        "A benchmark reports the median redraw time",
+        "The result and the chosen frame budget are recorded in a decision record"
+      ],
+      "passes": false
+    },
+    {
+      "id": "p1-core-loop",
+      "phase": 1,
+      "priority": 10,
+      "description": "First playable: BSP maps, symmetric shadowcasting, energy scheduler, bump combat, three telegraphing bugs, stairs, five depths, stack-trace death screen, message log.",
+      "verify": [
+        "A headless bot completes 100 seeded runs without panics",
+        "Three people who have not seen the game play it without instructions; observations recorded in docs/progress.md"
+      ],
+      "passes": false
+    }
+  ]
+}

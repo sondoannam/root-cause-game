@@ -1,0 +1,63 @@
+# The Harness
+
+The harness is everything that helps a fresh agent session do correct work in
+this repository: instructions, maps, decisions, plans, checks, skills,
+subagents and hooks. Decision 0005 records why it is built this way.
+
+Credits: the repository-as-system-of-record model, the decision and plan
+templates, and the evidence-based improvement procedure are adapted from
+[hoangnb24/repository-harness](https://github.com/hoangnb24/repository-harness)
+(MIT). Session continuity (feature list, progress log, start routine) follows
+Anthropic's "Effective harnesses for long-running agents"; the separate
+verifier and the habit of pruning follow "Harness design for long-running
+application development".
+
+## Parts
+
+| Part | Where | Job |
+| --- | --- | --- |
+| Entrypoint | `AGENTS.md`, `CLAUDE.md` | The few rules every session needs. Size-capped by the self-check. |
+| Map | `docs/README.md` | Where knowledge lives, so the entrypoint stays small. |
+| Authority | `docs/decisions/`, `docs/product/` | What agents must not reinterpret. |
+| Continuity | `docs/plans/features.json`, `docs/progress.md`, `docs/plans/active/` | Pick up exactly where the last session stopped. |
+| Path rules | `.claude/rules/` | Load only when matching files are touched. |
+| Judges | `.claude/agents/verifier.md`, `.claude/agents/design-reviewer.md` | A second opinion that is not the author. |
+| Skills | `.claude/skills/` | Repeatable procedures, most of them explicit-only. |
+| Hooks | `.claude/settings.json` | Things that must happen every time, not when remembered. |
+| Self-check | `scripts/harness-check.py` | The harness cannot rot silently. |
+
+## The improvement loop
+
+The harness improves only from evidence, one change at a time.
+
+1. **Capture (every session, cheap).** When something costs an agent time,
+   it appends one entry to `friction-log.md` with the `log-friction` skill:
+   what happened, the evidence, and a guess at the gap.
+2. **Select (owner-triggered).** `improve-harness` picks a pattern: the same
+   gap twice, or once if it caused wrong work to be claimed done.
+3. **Intervene (one change).** It writes a record from
+   `docs/templates/harness-improvement.md` in `improvements/active/` and makes
+   the smallest change at the earliest owner. Preference order:
+   1. a mechanical check (test, lint, script) via `encode-invariant`;
+   2. a clearer route to knowledge that already exists;
+   3. a fact in the document that owns it;
+   4. last, a new line in `AGENTS.md`.
+4. **Verify (fresh rerun).** A new session on an equivalent task shows whether
+   the change was used and helped. Until then the record says
+   "Pending fresh rerun" and nobody claims improvement.
+5. **Keep, revise, or remove**, with the evidence recorded.
+6. **Prune (periodically, and after every model upgrade).** `audit-harness`
+   treats each part as an assumption about what the model cannot do alone,
+   tries removing parts one at a time, and proposes removals that did not
+   hurt.
+
+Friction entries that led to a change are marked with the improvement record
+that handled them, so the log doubles as a history.
+
+## Budgets the self-check enforces
+
+- `AGENTS.md`: at most 80 lines. `CLAUDE.md`: at most 40 lines.
+- Every skill and subagent has `name` and `description` frontmatter.
+- Every relative link in `docs/` and the entrypoints resolves.
+- `features.json` matches its schema; `passes` is a boolean.
+- Every active improvement record names a decision state.
