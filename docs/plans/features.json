@@ -98,7 +98,7 @@
         "A benchmark reports the median redraw time",
         "The result and the chosen frame budget are recorded in a decision record"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "p1-core-loop",

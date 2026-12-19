@@ -12,3 +12,4 @@ an accepted decision's meaning in place. New records start from
 | [0004](0004-determinism.md) | The core is deterministic | Accepted |
 | [0005](0005-agent-harness.md) | Agent harness with an evidence-based improvement loop | Proposed |
 | [0006](0006-shared-ui-crate.md) | One shared UI crate for every front end | Accepted |
+| [0007](0007-frame-budget.md) | Animation frame budget | Accepted |
