@@ -38,6 +38,8 @@ pub struct Palette {
     pub wall: Color,
     /// Floor dots.
     pub floor: Color,
+    /// The way down.
+    pub stairs: Color,
     /// Status line text.
     pub status: Color,
     /// Hints and less important text.
@@ -52,6 +54,7 @@ impl Palette {
                 player: Color::Rgb(255, 214, 102),
                 wall: Color::Rgb(118, 132, 150),
                 floor: Color::Rgb(58, 66, 78),
+                stairs: Color::Rgb(120, 220, 160),
                 status: Color::Rgb(210, 220, 230),
                 dim: Color::Rgb(120, 130, 140),
             },
@@ -59,6 +62,7 @@ impl Palette {
                 player: Color::Indexed(221),
                 wall: Color::Indexed(103),
                 floor: Color::Indexed(238),
+                stairs: Color::Indexed(115),
                 status: Color::Indexed(253),
                 dim: Color::Indexed(244),
             },
@@ -66,6 +70,7 @@ impl Palette {
                 player: Color::LightYellow,
                 wall: Color::Gray,
                 floor: Color::DarkGray,
+                stairs: Color::LightGreen,
                 status: Color::White,
                 dim: Color::DarkGray,
             },
@@ -98,7 +103,7 @@ mod tests {
     #[test]
     fn ansi16_uses_only_basic_colors() {
         let p = Palette::new(ColorMode::Ansi16);
-        for c in [p.player, p.wall, p.floor, p.status, p.dim] {
+        for c in [p.player, p.wall, p.floor, p.stairs, p.status, p.dim] {
             assert!(!matches!(c, Color::Rgb(..) | Color::Indexed(_)), "{c:?}");
         }
     }

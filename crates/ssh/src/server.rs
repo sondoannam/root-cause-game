@@ -24,12 +24,13 @@ use crate::input::Decoder;
 /// Accepts connections and gives each one a fresh game.
 #[derive(Clone, Debug)]
 pub struct GameServer {
-    seed: u64,
+    seed: Option<u64>,
 }
 
 impl GameServer {
-    /// Every connection plays the sandbox with `seed` (phase 0).
-    pub const fn new(seed: u64) -> Self {
+    /// Every connection plays a run with `seed`, or a fresh random seed each
+    /// when `None`.
+    pub const fn new(seed: Option<u64>) -> Self {
         Self { seed }
     }
 }
@@ -38,7 +39,7 @@ impl Server for GameServer {
     type Handler = Connection;
 
     fn new_client(&mut self, _peer: Option<std::net::SocketAddr>) -> Connection {
-        Connection::new(self.seed)
+        Connection::new(self.seed.unwrap_or_else(rand::random))
     }
 
     fn handle_session_error(&mut self, error: russh::Error) {
@@ -104,7 +105,7 @@ impl std::fmt::Debug for Connection {
 impl Connection {
     fn new(seed: u64) -> Self {
         Self {
-            game: Game::sandbox(seed).expect("the built-in sandbox map parses"),
+            game: Game::new_run(seed),
             palette: Palette::new(ColorMode::Ansi256),
             outbox: Outbox::default(),
             input: Decoder::default(),

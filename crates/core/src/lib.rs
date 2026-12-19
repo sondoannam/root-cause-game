@@ -11,6 +11,7 @@ pub const RULES_VERSION: u32 = 0;
 pub mod game;
 pub mod geom;
 pub mod map;
+pub mod mapgen;
 pub mod rng;
 
 pub use game::{Action, EntityId, Event, Game, Kind};
