@@ -700,6 +700,34 @@ mod tests {
         assert_snapshot!("sandbox_after_move_east", draw(&game, 60, 18).backend());
     }
 
+    /// In 16 colors the memory and floor colors can be the same, so
+    /// remembered cells must also be dimmed to stay distinct.
+    #[test]
+    fn remembered_cells_are_dimmed_in_16_colors() {
+        let mut game = Game::sandbox(42).unwrap();
+        for dir in [Dir::E; 6].into_iter().chain([Dir::W; 6]) {
+            game.apply(Action::Move(dir));
+        }
+        let mut terminal = Terminal::new(TestBackend::new(60, 18)).unwrap();
+        terminal
+            .draw(|f| {
+                f.render_widget(
+                    GameView::new(&game, Palette::new(ColorMode::Ansi16)),
+                    f.area(),
+                )
+            })
+            .unwrap();
+        let buf = terminal.backend().buffer();
+        let floors: Vec<bool> = buf
+            .content()
+            .iter()
+            .filter(|c| c.symbol() == ".")
+            .map(|c| c.modifier.contains(Modifier::DIM))
+            .collect();
+        assert!(floors.contains(&true), "no remembered floor was dimmed");
+        assert!(floors.contains(&false), "lit floor was dimmed too");
+    }
+
     #[test]
     fn small_view_follows_the_player() {
         let game = Game::sandbox(42).unwrap();
