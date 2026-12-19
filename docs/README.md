@@ -1,0 +1,42 @@
+# Documentation Map
+
+Start with the smallest source that answers your question. Code, tests and
+commands are the authority on current behavior; these documents hold intent,
+decisions and the plan.
+
+## Product
+
+- [`product/vision.md`](product/vision.md): concept, design pillars, what the
+  game is and is not.
+- [`product/roadmap.md`](product/roadmap.md): phases with exit criteria.
+- [`product/bestiary.md`](product/bestiary.md): every bug and the mechanic it
+  must express. A bug without a unique mechanic does not ship.
+
+## Decisions
+
+- [`decisions/`](decisions/README.md): accepted, lasting choices. These are the
+  authority agents must not reinterpret.
+
+## Work in flight
+
+- [`plans/features.json`](plans/features.json): the checklist of verifiable
+  features. Agents only flip `passes`.
+- [`plans/active/`](plans/active/): the current execution plan.
+- [`progress.md`](progress.md): one short entry per session, newest first.
+
+## How agents work here
+
+- [`WORKFLOW.md`](WORKFLOW.md): authority, scope, evidence.
+- [`harness/README.md`](harness/README.md): how the harness is built and how it
+  improves itself.
+- [`harness/friction-log.md`](harness/friction-log.md): raw input to that loop.
+- [`patterns/encoding-invariants.md`](patterns/encoding-invariants.md): turning
+  an accepted rule into a mechanical check.
+- [`templates/`](templates/): decision, plan, and harness-improvement templates.
+
+## Commands
+
+- `scripts/session-start.sh`: orientation, read-only.
+- `scripts/check.sh`: the one command that must pass before a pull request.
+- `scripts/harness-check.py`: validates the harness itself; `check.sh` runs it.
+- `scripts/next-features.py`: the next open features by priority.
