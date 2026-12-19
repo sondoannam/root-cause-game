@@ -7,14 +7,15 @@ are not looking at it, a Race Condition acts twice, a Memory Leak keeps growing.
 
 Status: pre-alpha. Phase 0 sets up the agent harness and the foundations.
 
-## Play (phase 0)
+## Play
 
 ```sh
 cargo run -p root-cause-tui            # or: cargo run -p root-cause-tui -- --seed 7
 ```
 
 Move with `hjkl` (`yubn` diagonals), the arrow keys or the number row; `.`
-waits, `q` quits. For now you walk an `@` around a static map.
+waits, `>` takes the stairs, `q` quits. For now you explore generated levels;
+monsters and combat come next.
 
 Over SSH, with nothing installed on the player's side:
 

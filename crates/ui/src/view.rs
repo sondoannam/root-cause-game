@@ -61,14 +61,19 @@ impl<'a> GameView<'a> {
             // The turn comes before the seed: a 20-digit seed must not push
             // the counter off a 40-column screen.
             Span::styled(
-                format!(" turn {}  seed {} ", self.game.turn(), self.game.seed()),
+                format!(
+                    " depth {}  turn {}  seed {} ",
+                    self.game.depth(),
+                    self.game.turn(),
+                    self.game.seed()
+                ),
                 Style::new().fg(p.status),
             ),
             Span::styled(
                 if self.quit_hint {
-                    " hjkl/arrows move  . wait  q quit"
+                    " hjkl/arrows move  > descend  . wait  q quit"
                 } else {
-                    " hjkl/arrows move  . wait"
+                    " hjkl/arrows move  > descend  . wait"
                 },
                 Style::new().fg(p.dim),
             ),
@@ -95,6 +100,7 @@ impl<'a> GameView<'a> {
                 let (glyph, color) = match map.tile(world) {
                     Tile::Wall => ("#", p.wall),
                     Tile::Floor => (".", p.floor),
+                    Tile::StairsDown => (">", p.stairs),
                 };
                 buf[(area.x + sx, area.y + sy)]
                     .set_symbol(glyph)

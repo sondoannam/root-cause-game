@@ -9,21 +9,21 @@ use russh::server::Server;
 struct Args {
     listen: SocketAddr,
     host_key: PathBuf,
-    seed: u64,
+    seed: Option<u64>,
 }
 
 fn parse(mut args: impl Iterator<Item = String>) -> Result<Args, String> {
     let mut out = Args {
         listen: SocketAddr::from(([127, 0, 0, 1], 2222)),
         host_key: PathBuf::from(".root-cause/ssh_host_ed25519_key"),
-        seed: 42,
+        seed: None,
     };
     while let Some(arg) = args.next() {
         let mut value = || args.next().ok_or(format!("{arg} needs a value"));
         match arg.as_str() {
             "--listen" => out.listen = value()?.parse().map_err(|e| format!("--listen: {e}"))?,
             "--host-key" => out.host_key = PathBuf::from(value()?),
-            "--seed" => out.seed = value()?.parse().map_err(|e| format!("--seed: {e}"))?,
+            "--seed" => out.seed = Some(value()?.parse().map_err(|e| format!("--seed: {e}"))?),
             "-h" | "--help" => {
                 return Err("usage: root-cause-ssh [--listen 127.0.0.1:2222] \
                             [--host-key PATH] [--seed N]"

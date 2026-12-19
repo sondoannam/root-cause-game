@@ -6,8 +6,9 @@
 use slotmap::{SlotMap, new_key_type};
 
 use crate::geom::{Dir, Pos};
-use crate::map::{Map, MapParseError};
-use crate::rng::RunRng;
+use crate::map::{Map, MapParseError, Tile};
+use crate::mapgen;
+use crate::rng::{RunRng, Stream};
 
 new_key_type! {
     /// Stable id of an entity. Hold this, never a reference.
@@ -37,6 +38,8 @@ pub enum Action {
     Move(Dir),
     /// Let a turn pass.
     Wait,
+    /// Take the stairs down, when standing on them.
+    Descend,
 }
 
 /// What happened as a result of an action.
@@ -58,6 +61,13 @@ pub enum Event {
         /// The blocked cell.
         at: Pos,
     },
+    /// The player went down to `depth`.
+    Descended {
+        /// The new depth, from 1.
+        depth: u32,
+    },
+    /// `Descend` was asked for away from the stairs; no turn was spent.
+    NoStairsHere,
     /// A turn passed.
     TurnEnded {
         /// Turns completed so far.
@@ -89,14 +99,14 @@ pub const SANDBOX_MAP: &str = "\
 #[derive(Clone, Debug)]
 pub struct Game {
     seed: u64,
-    // Read by the rules from phase 1 (combat, AI); never handed out, so random
-    // state only changes inside `apply` (decision 0004).
-    #[expect(dead_code, reason = "first used by phase 1 rules")]
+    // Never handed out, so random state only changes inside `apply`
+    // (decision 0004).
     rng: RunRng,
     map: Map,
     entities: SlotMap<EntityId, Entity>,
     player: EntityId,
     turn: u32,
+    depth: u32,
 }
 
 impl Game {
@@ -114,7 +124,17 @@ impl Game {
             entities,
             player,
             turn: 0,
+            depth: 1,
         }
+    }
+
+    /// A new run: depth 1 generated from `seed`.
+    pub fn new_run(seed: u64) -> Self {
+        let mut rng = RunRng::new(seed);
+        let level = mapgen::generate(rng.stream(Stream::Mapgen));
+        let mut game = Self::new(seed, level.map, level.start);
+        game.rng = rng;
+        game
     }
 
     /// The phase 0 sandbox.
@@ -131,6 +151,11 @@ impl Game {
     /// Turns completed.
     pub const fn turn(&self) -> u32 {
         self.turn
+    }
+
+    /// Current depth, from 1.
+    pub const fn depth(&self) -> u32 {
+        self.depth
     }
 
     /// The current map.
@@ -181,6 +206,17 @@ impl Game {
                 });
             }
             Action::Wait => {}
+            Action::Descend => {
+                if self.map.tile(self.entities[player].pos) != Tile::StairsDown {
+                    events.push(Event::NoStairsHere);
+                    return events;
+                }
+                let level = mapgen::generate(self.rng.stream(Stream::Mapgen));
+                self.map = level.map;
+                self.entities[player].pos = level.start;
+                self.depth += 1;
+                events.push(Event::Descended { depth: self.depth });
+            }
         }
         self.turn += 1;
         events.push(Event::TurnEnded { turn: self.turn });
@@ -238,6 +274,48 @@ mod tests {
     fn waiting_ends_the_turn() {
         let mut game = tiny();
         assert_eq!(game.apply(Action::Wait), vec![Event::TurnEnded { turn: 1 }]);
+    }
+
+    #[test]
+    fn descending_needs_stairs_and_generates_the_next_depth() {
+        let mut game = Game::new_run(42);
+        let first = game.map().clone();
+        assert_eq!(game.apply(Action::Descend), vec![Event::NoStairsHere]);
+        // Walk the shortest path to the stairs.
+        let stairs = (0..first.height())
+            .flat_map(|y| (0..first.width()).map(move |x| Pos::new(x, y)))
+            .find(|p| first.tile(*p) == Tile::StairsDown)
+            .unwrap();
+        teleport_player(&mut game, stairs);
+        let events = game.apply(Action::Descend);
+        assert!(events.contains(&Event::Descended { depth: 2 }));
+        assert_eq!(game.depth(), 2);
+        assert_ne!(game.map(), &first);
+        assert!(game.map().tile(game.player_pos()).is_walkable());
+    }
+
+    #[test]
+    fn runs_are_reproducible_across_depths() {
+        let descend = |seed| {
+            let mut g = Game::new_run(seed);
+            let stairs = find(g.map(), Tile::StairsDown);
+            teleport_player(&mut g, stairs);
+            g.apply(Action::Descend);
+            g.map().clone()
+        };
+        assert_eq!(descend(7), descend(7));
+    }
+
+    fn find(map: &Map, tile: Tile) -> Pos {
+        (0..map.height())
+            .flat_map(|y| (0..map.width()).map(move |x| Pos::new(x, y)))
+            .find(|p| map.tile(*p) == tile)
+            .unwrap()
+    }
+
+    fn teleport_player(game: &mut Game, to: Pos) {
+        let id = game.player;
+        game.entities[id].pos = to;
     }
 
     #[test]

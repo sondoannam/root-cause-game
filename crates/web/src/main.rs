@@ -42,9 +42,9 @@ mod browser {
     }
 
     pub fn run() -> io::Result<()> {
-        let game = Rc::new(RefCell::new(
-            Game::sandbox(42).map_err(|e| io::Error::other(format!("{e:?}")))?,
-        ));
+        // A fresh seed per page load; the core itself never reads a clock.
+        let seed = web_sys::js_sys::Date::now().to_bits();
+        let game = Rc::new(RefCell::new(Game::new_run(seed)));
 
         // Keys are read on the whole window rather than through Ratzilla's
         // grid handler: Ratzilla 0.3.1 rebuilds the grid element after a

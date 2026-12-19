@@ -16,7 +16,7 @@ fn main() -> io::Result<()> {
         std::env::var("COLORTERM").ok().as_deref(),
         std::env::var("TERM").ok().as_deref(),
     );
-    let game = Game::sandbox(seed).map_err(|e| io::Error::other(format!("{e:?}")))?;
+    let game = Game::new_run(seed);
     ratatui::run(|terminal| run(terminal, game, Palette::new(mode)))
 }
 
@@ -57,24 +57,42 @@ fn decode(key: KeyEvent) -> Option<Key> {
     })
 }
 
-/// `--seed N`; defaults to 42 until runs get random seeds in phase 1.
+/// `--seed N`; without it, a fresh seed from the clock.
 fn parse_seed(mut args: impl Iterator<Item = String>) -> Result<u64, String> {
-    let mut seed = 42;
+    parse_seed_or(args.by_ref(), fresh_seed)
+}
+
+/// A seed for a new run. Front ends may use the clock; the core never does.
+fn fresh_seed() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| {
+            u64::try_from(d.as_nanos() & u128::from(u64::MAX)).unwrap_or(0)
+        })
+}
+
+fn parse_seed_or(
+    mut args: impl Iterator<Item = String>,
+    default: impl FnOnce() -> u64,
+) -> Result<u64, String> {
+    let mut seed = None;
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "--seed" => {
                 let value = args.next().ok_or("--seed needs a number")?;
-                seed = value
-                    .parse()
-                    .map_err(|_| format!("--seed: not a number: {value}"))?;
+                seed = Some(
+                    value
+                        .parse()
+                        .map_err(|_| format!("--seed: not a number: {value}"))?,
+                );
             }
             "-h" | "--help" => {
-                return Err("usage: root-cause [--seed N]\nkeys: hjkl/yubn or arrows move, . waits, q quits".into());
+                return Err("usage: root-cause [--seed N]\nkeys: hjkl/yubn or arrows move, > descends, . waits, q quits".into());
             }
             other => return Err(format!("unknown argument: {other} (try --help)")),
         }
     }
-    Ok(seed)
+    Ok(seed.unwrap_or_else(default))
 }
 
 #[cfg(test)]
@@ -90,7 +108,7 @@ mod tests {
 
     #[test]
     fn seed_argument() {
-        assert_eq!(parse_seed(args(&[])), Ok(42));
+        assert_eq!(parse_seed_or(args(&[]), || 42), Ok(42));
         assert_eq!(parse_seed(args(&["--seed", "7"])), Ok(7));
         assert!(parse_seed(args(&["--seed"])).is_err());
         assert!(parse_seed(args(&["--seed", "x"])).is_err());

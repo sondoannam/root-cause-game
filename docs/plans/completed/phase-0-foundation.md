@@ -4,7 +4,7 @@ Date: 2026-12-19
 
 ## Status
 
-Done, pending merge of PRs #4, #5 and #6
+Completed
 
 ## Outcome
 

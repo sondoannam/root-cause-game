@@ -63,7 +63,7 @@ async fn play_over_ssh() {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
     let key = PrivateKey::random(&mut rand::rng(), Algorithm::Ed25519).unwrap();
-    let mut server = GameServer::new(42);
+    let mut server = GameServer::new(Some(42));
     tokio::spawn(async move { server.run_on_socket(config(key), &listener).await });
 
     let mut session = client::connect(Arc::new(client::Config::default()), addr, TrustAll)

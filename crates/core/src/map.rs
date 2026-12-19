@@ -9,12 +9,14 @@ pub enum Tile {
     Floor,
     /// Blocks movement.
     Wall,
+    /// Walkable; leads to the next depth.
+    StairsDown,
 }
 
 impl Tile {
     /// Whether an actor can stand here.
     pub const fn is_walkable(self) -> bool {
-        matches!(self, Tile::Floor)
+        matches!(self, Tile::Floor | Tile::StairsDown)
     }
 }
 
@@ -83,6 +85,7 @@ impl Map {
                 tiles.push(match glyph {
                     '#' => Tile::Wall,
                     '.' => Tile::Floor,
+                    '>' => Tile::StairsDown,
                     '@' => {
                         starts.push(at);
                         Tile::Floor

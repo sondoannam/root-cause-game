@@ -3,6 +3,14 @@
 One entry per session, newest first, five lines at most: what changed, what was
 verified and how, what is next.
 
+## 2026-12-19: phase 1, map generation
+
+- `core::mapgen`: BSP rooms, L corridors joining siblings, 3 extra loops,
+  stairs in the room farthest to walk from the start; 80x40 levels.
+- `Game::new_run(seed)` and `Action::Descend` (`>`); front ends start real
+  runs with a fresh seed (`--seed` to pin one). Tests: 300 seeds fully
+  connected, walls on the border, seed 42 snapshot. Next: field of view.
+
 ## 2026-12-19: review follow-ups
 
 - From the PR #5 review: `Game::rng()` removed (random state changes only in
