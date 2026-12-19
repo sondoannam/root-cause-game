@@ -55,7 +55,7 @@ Out of scope:
 - [x] RNG and determinism guard (PR #4; golden green on all three OS).
 - [x] Local walk (`cargo run -p root-cause-tui`).
 - [x] SSH walk (`cargo run -p root-cause-ssh`, then `ssh -p 2222 127.0.0.1`).
-- [ ] Web walk.
+- [ ] Web walk (built; headless screenshot proof from the CI `web` job).
 - [ ] Render budget.
 
 ## Decisions
