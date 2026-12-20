@@ -9,7 +9,7 @@ use slotmap::{SlotMap, new_key_type};
 
 pub use crate::actor::{ACTION_COST, Ai, Intent, IntentKind, Kind, Stats};
 use crate::actor::{
-    BLINK_CHARGE, BLINK_RADIUS, FORK_FUSE, MAX_FORK_BOMBS, MAX_LEAK_BLOCKS, ZOMBIE_RISE,
+    BLINK_CHARGE, BLINK_RADIUS, FORK_FUSE, MAX_FORK_BOMBS, MAX_LEAK_BLOCKS, Spawn, ZOMBIE_RISE,
 };
 use crate::dijkstra::DijkstraMap;
 use crate::door::{Door, DoorKind, RATE_COOLDOWN, RATE_LIMIT, TIMEOUT_TURNS, TIMEOUT_WARNING};
@@ -23,7 +23,7 @@ use crate::items::{
 use crate::layer::Layer;
 use crate::map::{Map, MapParseError, Tile};
 use crate::mapgen::{self, Level, Rect};
-use crate::rng::{RunRng, Stream};
+use crate::rng::{GameRng, RunRng, Stream};
 
 new_key_type! {
     /// Stable id of an entity. Hold this, never a reference.
@@ -45,6 +45,8 @@ pub struct Entity {
     pub slow: u32,
     /// Asleep until a noise or a hit wakes it.
     pub asleep: bool,
+    /// From deeper down than this depth: announced on arrival and marked.
+    pub out_of_depth: bool,
     energy: i32,
     ai: Ai,
     /// Where it last heard a noise it couldn't see the cause of.
@@ -73,6 +75,7 @@ impl Entity {
             haste: 0,
             slow: 0,
             asleep: false,
+            out_of_depth: false,
             energy: 0,
             ai,
             heard: None,
@@ -251,6 +254,14 @@ pub enum Event {
     TimeoutSoon {
         /// Turns left.
         turns: u32,
+    },
+    /// A bug from deeper down is on this depth: announced on arrival,
+    /// wherever it is.
+    OutOfDepth {
+        /// What it is.
+        kind: Kind,
+        /// Where it waits.
+        at: Pos,
     },
     /// A NullPointer jumped across the map.
     Blinked {
@@ -478,6 +489,51 @@ pub const SANDBOX_MAP: &str = "\
 ################################################
 ";
 
+#[cfg(feature = "testing")]
+impl Game {
+    /// Test support: puts a sleeping `kind` at `at` that freezes while
+    /// watched, out of depth if asked.
+    pub fn put_bug(&mut self, kind: Kind, at: Pos, out_of_depth: bool) -> EntityId {
+        let mut bug = Entity::new(kind, at, Ai::Heisen);
+        bug.asleep = true;
+        bug.out_of_depth = out_of_depth;
+        self.entities.insert(bug)
+    }
+}
+
+/// Picks of a kind that fail to place, in a row, before a depth stops
+/// spawning.
+const SPAWN_MISSES: u32 = 8;
+/// Chance, out of 4, that a depth from 2 down gets one bug from deeper.
+const OUT_OF_DEPTH_CHANCE: u32 = 1;
+/// How many depths deeper an out-of-depth bug may come from.
+const OUT_OF_DEPTH_REACH: u32 = 2;
+
+/// What a depth can spend on bugs.
+pub const fn threat_budget(depth: u32) -> u32 {
+    1 + 3 * depth
+}
+
+/// A kind picked by weight among those `fits` allows; `None` if none does.
+fn pick_kind(rng: &mut GameRng, fits: impl Fn(Spawn) -> bool) -> Option<Kind> {
+    let fitting: Vec<(Kind, u32)> = Kind::SPAWNED
+        .iter()
+        .filter_map(|k| k.spawn().filter(|s| fits(*s)).map(|s| (*k, s.weight)))
+        .collect();
+    let total: u32 = fitting.iter().map(|(_, w)| w).sum();
+    if total == 0 {
+        return None;
+    }
+    let mut roll = rng.below(total);
+    for (kind, weight) in fitting {
+        if roll < weight {
+            return Some(kind);
+        }
+        roll -= weight;
+    }
+    None
+}
+
 /// One run.
 #[derive(Clone, Debug)]
 pub struct Game {
@@ -570,79 +626,108 @@ impl Game {
     /// Puts bugs in the rooms of `level`, never in the first room, where the
     /// player starts. Deeper levels get more, and Memory Leaks from depth 2.
     fn spawn_bugs(&mut self, level: &Level) {
-        let mut rooms: Vec<_> = level.rooms.iter().skip(1).copied().collect();
-        let wanted = (1 + self.depth as usize).min(rooms.len());
-        // Deeper depths add kinds: the Memory Leak from depth 2, the bugs that
-        // play with sight from depth 3.
-        let kinds = match self.depth {
-            1 => 4,
-            2 => 5,
-            3 => 8,
-            _ => 12,
-        };
-        for i in 0..wanted {
-            let rng = self.rng.stream(Stream::Mapgen);
-            // Partial Fisher-Yates: rooms[..=i] are the picks so far.
-            let left = u32::try_from(rooms.len() - i).unwrap_or(u32::MAX);
-            let j = i + rng.below(left) as usize;
-            rooms.swap(i, j);
-            let room = rooms[i];
-            // Never on the stairs: a Memory Leak there would never move.
-            let spot = if room.center() == level.stairs {
-                Pos::new(room.center().x - 1, room.center().y)
-            } else {
-                room.center()
-            };
-            let (kind, ai, pos) = match rng.below(kinds) {
-                0 | 1 => {
-                    let Some(ai) = Ai::loop_around(room, rng) else {
-                        continue;
-                    };
-                    let Some(pos) = ai.loop_current() else {
-                        continue;
-                    };
-                    (Kind::InfiniteLoop, ai, pos)
-                }
-                2 | 3 => {
-                    let charge = u8::try_from(rng.below(u32::from(BLINK_CHARGE))).unwrap_or(0);
-                    let ai = Ai::Blink {
-                        charge,
-                        target: None,
-                    };
-                    (Kind::NullPointer, ai, spot)
-                }
-                4 => (Kind::MemoryLeak, Ai::Leak { next: None }, spot),
-                5 => (Kind::Heisenbug, Ai::Heisen, spot),
-                6 => (Kind::OffByOne, Ai::Lunge, spot),
-                7 => (Kind::FlakyTest, Ai::Flaky { here: true }, spot),
-                10 => (
-                    Kind::ForkBomb,
-                    Ai::Fork {
-                        fuse: FORK_FUSE,
-                        spot: None,
-                    },
-                    spot,
-                ),
-                11 => (Kind::ZombieProcess, Ai::Zombie { defunct: None }, spot),
-                roll => {
-                    let kind = if roll == 8 {
-                        Kind::RaceCondition
-                    } else {
-                        Kind::Deadlock
-                    };
-                    self.spawn_pair(kind, room, level.stairs);
-                    continue;
-                }
-            };
-            let id = self.entities.insert(Entity::new(kind, pos, ai));
-            self.plan_leak(id);
+        let rooms: Vec<Rect> = level.rooms.iter().skip(1).copied().collect();
+        if rooms.is_empty() {
+            return;
         }
+        let pick_room =
+            |rng: &mut GameRng| rooms[rng.below(u32::try_from(rooms.len()).unwrap_or(1)) as usize];
+        let mut left = threat_budget(self.depth);
+        // Every pick spends budget or fails to place; a few failures in a
+        // row mean the rooms are full.
+        let mut misses = 0;
+        while misses < SPAWN_MISSES {
+            let rng = self.rng.stream(Stream::Mapgen);
+            let Some(kind) = pick_kind(rng, |s| s.first_depth <= self.depth && s.cost <= left)
+            else {
+                break;
+            };
+            let room = pick_room(rng);
+            if self.place_bug(kind, room, level.stairs).is_empty() {
+                misses += 1;
+                continue;
+            }
+            left -= kind.spawn().map_or(0, |s| s.cost);
+        }
+        // Now and then, one from deeper down, on top of the budget.
+        let depth = self.depth;
+        let rng = self.rng.stream(Stream::Mapgen);
+        if depth >= 2 && rng.chance(OUT_OF_DEPTH_CHANCE, 4) {
+            let deeper = pick_kind(rng, |s| {
+                s.first_depth > depth && s.first_depth <= depth + OUT_OF_DEPTH_REACH
+            });
+            if let Some(kind) = deeper {
+                let room = pick_room(self.rng.stream(Stream::Mapgen));
+                for id in self.place_bug(kind, room, level.stairs) {
+                    self.entities[id].out_of_depth = true;
+                }
+            }
+        }
+    }
+
+    /// Places `kind` in `room`, a pair for the kinds that come in pairs.
+    /// Returns the new bugs; none if there was no room for them.
+    fn place_bug(&mut self, kind: Kind, room: Rect, stairs: Pos) -> Vec<EntityId> {
+        if matches!(kind, Kind::RaceCondition | Kind::Deadlock) {
+            return self.spawn_pair(kind, room, stairs);
+        }
+        let rng = self.rng.stream(Stream::Mapgen);
+        let ai = match kind {
+            Kind::InfiniteLoop => match Ai::loop_around(room, rng) {
+                Some(ai) => ai,
+                None => return Vec::new(),
+            },
+            Kind::NullPointer => Ai::Blink {
+                charge: u8::try_from(rng.below(u32::from(BLINK_CHARGE))).unwrap_or(0),
+                target: None,
+            },
+            Kind::MemoryLeak => Ai::Leak { next: None },
+            Kind::Heisenbug => Ai::Heisen,
+            Kind::OffByOne => Ai::Lunge,
+            Kind::FlakyTest => Ai::Flaky { here: true },
+            Kind::ForkBomb => Ai::Fork {
+                fuse: FORK_FUSE,
+                spot: None,
+            },
+            Kind::ZombieProcess => Ai::Zombie { defunct: None },
+            _ => return Vec::new(),
+        };
+        // An Infinite Loop starts on its loop; anything else in the middle,
+        // or anywhere free in the room if that is taken. Never on the
+        // stairs: a Memory Leak there would never move.
+        let free = |g: &Self, p: Pos| {
+            g.map.tile(p).is_walkable() && p != stairs && g.entity_at(p).is_none()
+        };
+        let pos = match ai.loop_current() {
+            Some(p) => Some(p).filter(|p| free(self, *p)),
+            None if free(self, room.center()) => Some(room.center()),
+            None => {
+                let spots: Vec<Pos> = (room.y..room.y + room.h)
+                    .flat_map(|y| (room.x..room.x + room.w).map(move |x| Pos::new(x, y)))
+                    .filter(|p| free(self, *p))
+                    .collect();
+                let rng = self.rng.stream(Stream::Mapgen);
+                let n = u32::try_from(spots.len()).unwrap_or(0);
+                (n > 0).then(|| spots[rng.below(n) as usize])
+            }
+        };
+        let Some(pos) = pos else {
+            return Vec::new();
+        };
+        let id = self.entities.insert(Entity::new(kind, pos, ai));
+        self.plan_leak(id);
+        vec![id]
+    }
+
+    /// Bugs from deeper down on this depth, for the arrival warning.
+    pub fn out_of_depth(&self) -> impl Iterator<Item = (EntityId, &Entity)> {
+        self.entities.iter().filter(|(_, e)| e.out_of_depth)
     }
 
     /// Two bugs of `kind` that know each other. Race Conditions start side by
     /// side; Deadlocks in opposite corners of the room, so they don't start
     /// stuck.
-    fn spawn_pair(&mut self, kind: Kind, room: Rect, stairs: Pos) {
+    fn spawn_pair(&mut self, kind: Kind, room: Rect, stairs: Pos) -> Vec<EntityId> {
         let center = room.center();
         let (a, b) = if kind == Kind::Deadlock {
             (
@@ -655,7 +740,7 @@ impl Game {
         let ok =
             |p: Pos| self.map.tile(p).is_walkable() && p != stairs && self.entity_at(p).is_none();
         if !ok(a) || !ok(b) || a == b {
-            return;
+            return Vec::new();
         }
         let placeholder = self.player;
         let first = self.entities.insert(Entity::new(
@@ -669,6 +754,7 @@ impl Game {
             .entities
             .insert(Entity::new(kind, b, Ai::Pair { partner: first }));
         self.entities[first].ai = Ai::Pair { partner: second };
+        vec![first, second]
     }
 
     /// Recomputes what the player sees and adds it to what they remember.
@@ -1371,6 +1457,12 @@ impl Game {
         self.update_sight();
         self.record(FrameKind::Descended);
         events.push(Event::Descended { depth: self.depth });
+        for (_, e) in self.out_of_depth() {
+            events.push(Event::OutOfDepth {
+                kind: e.kind,
+                at: e.pos,
+            });
+        }
     }
 
     /// Gives every actor energy and lets the bugs spend theirs, until the
@@ -2289,6 +2381,76 @@ mod tests {
         let id = game.player;
         game.entities[id].pos = to;
         game.update_sight();
+    }
+
+    /// Seed `seed` walked straight down to `depth`, with each descent's
+    /// events.
+    fn at_depth(seed: u64, depth: u32) -> (Game, Vec<Event>) {
+        let mut game = Game::new_run(seed);
+        let mut events = Vec::new();
+        while game.depth() < depth {
+            let stairs = find(game.map(), Tile::StairsDown);
+            teleport_player(&mut game, stairs);
+            events = game.apply(Action::Descend);
+        }
+        (game, events)
+    }
+
+    /// Feature p4-threat-budget: each depth spends at most its budget on
+    /// bugs that belong there, and most of it; anything from deeper is out
+    /// of depth, from at most two depths down, announced on arrival.
+    #[test]
+    fn bugs_spawn_from_the_threat_budget() {
+        let mut out_of_depth = 0;
+        for depth in 1..=MAX_DEPTH {
+            for seed in 0..60 {
+                let (game, events) = at_depth(seed, depth);
+                let mut spent = 0;
+                for (_, e) in game.entities().filter(|(id, _)| *id != game.player) {
+                    let s = e.kind.spawn().unwrap();
+                    if e.out_of_depth {
+                        assert!(s.first_depth > depth && s.first_depth <= depth + 2);
+                        // Announced on arrival (it may have moved since).
+                        assert!(
+                            events.iter().any(|ev| matches!(
+                                ev,
+                                Event::OutOfDepth { kind, .. } if *kind == e.kind
+                            )),
+                            "unannounced at depth {depth}, seed {seed}"
+                        );
+                        out_of_depth += 1;
+                    } else {
+                        assert!(s.first_depth <= depth, "{:?} at depth {depth}", e.kind);
+                        // A pair costs once.
+                        let pair = matches!(e.kind, Kind::RaceCondition | Kind::Deadlock);
+                        spent += if pair { s.cost } else { 2 * s.cost };
+                    }
+                }
+                let budget = threat_budget(depth) * 2;
+                assert!(
+                    spent <= budget,
+                    "depth {depth} seed {seed}: {spent} > {budget}"
+                );
+            }
+        }
+        assert!(out_of_depth > 0, "some depths get a bug from deeper down");
+    }
+
+    #[test]
+    fn deeper_depths_get_more_threat() {
+        let threat = |depth: u32| -> u32 {
+            (0..40)
+                .map(|seed| {
+                    let (game, _) = at_depth(seed, depth);
+                    game.entities()
+                        .filter(|(id, e)| *id != game.player && !e.out_of_depth)
+                        .map(|(_, e)| e.kind.spawn().unwrap().cost)
+                        .sum::<u32>()
+                })
+                .sum()
+        };
+        let (shallow, deep) = (threat(2), threat(6));
+        assert!(deep > shallow * 2, "{shallow} then {deep}");
     }
 
     #[test]

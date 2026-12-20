@@ -3,6 +3,13 @@
 One entry per session, newest first, five lines at most: what changed, what was
 verified and how, what is next.
 
+## 2026-12-21: phase 4, threat budget
+
+- Bugs spawn from a per-depth budget; one in four depths from 2 down gets a
+  bug from deeper, announced and marked. Verified: budget and
+  announcement tests over 60 seeds per depth, marker test, reseeded UI
+  tests; bot 18/100, explore 0/100. Next: bestiary A.
+
 ## 2026-12-21: phase 4, Database transactions
 
 - Walled-in Database rooms lock while you fight inside and commit when the

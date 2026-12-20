@@ -288,7 +288,7 @@
         "Budget tests per depth over many seeds",
         "Every out-of-depth spawn logs a warning and draws its marker"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "p4-bestiary-a",

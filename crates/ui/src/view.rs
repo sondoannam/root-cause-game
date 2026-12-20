@@ -344,6 +344,12 @@ impl<'a> GameView<'a> {
                     glyph_of(kind),
                     Style::new().fg(p.dim).add_modifier(Modifier::DIM),
                 ),
+                // From deeper down: the danger color, underlined, so it
+                // reads as more than its glyph.
+                kind if entity.out_of_depth => (
+                    glyph_of(kind),
+                    bold.fg(p.danger).add_modifier(Modifier::UNDERLINED),
+                ),
                 kind => (glyph_of(kind), bold.fg(p.bug)),
             };
             buf[cell].set_symbol(glyph).set_style(style);
@@ -674,6 +680,10 @@ impl<'a> GameView<'a> {
                 ),
                 Span::styled(bug.kind.name(), Style::new().fg(p.status)),
                 Span::styled(format!(" {}/{max}", bug.hp), Style::new().fg(p.dim)),
+                Span::styled(
+                    if bug.out_of_depth { " deep" } else { "" },
+                    Style::new().fg(p.danger).add_modifier(Modifier::BOLD),
+                ),
             ]));
             let (text, danger) = describe(self.game.intent(id), player, self.game);
             let style = if danger {
@@ -1206,8 +1216,13 @@ pub fn describe_tile(game: &Game, at: Pos) -> String {
             kind => {
                 let (plan, _) = describe(game.intent(id), player, game);
                 format!(
-                    "A {} ({}/{} HP), {plan}",
+                    "A {}{} ({}/{} HP), {plan}",
                     kind.name(),
+                    if e.out_of_depth {
+                        " from deeper down"
+                    } else {
+                        ""
+                    },
                     e.hp,
                     kind.stats().max_hp
                 )
@@ -1355,12 +1370,33 @@ mod tests {
             .collect()
     }
 
-    /// Seed 87 starts with an Infinite Loop in sight down the corridor.
+    /// Feature p4-threat-budget: a bug from deeper down is marked on the
+    /// map and in the sidebar.
+    #[test]
+    fn out_of_depth_bugs_are_marked() {
+        let mut game = Game::sandbox(1).unwrap();
+        let at = Pos::new(game.player_pos().x + 2, game.player_pos().y);
+        game.put_bug(Kind::Heisenbug, at, true);
+        game.apply(Action::Wait);
+        let palette = Palette::new(ColorMode::TrueColor);
+        let wide = draw(&game, 100, 30);
+        let buf = wide.backend().buffer();
+        // On the map; the sidebar draws the same glyph in the bug color.
+        assert!(buf.content.iter().any(|c| {
+            c.symbol() == glyph_of(Kind::Heisenbug)
+                && c.fg == palette.danger
+                && c.modifier.contains(Modifier::UNDERLINED)
+        }));
+        let text = rows(&wide).join("\n");
+        assert!(text.contains("Heisenbug 5/5 deep"), "{text}");
+    }
+
+    /// Seed 424 has an Infinite Loop walk into sight within 17 turns.
     #[test]
     fn bugs_in_sight_show_their_plan_on_the_map_and_in_the_sidebar() {
-        let mut game = Game::new_run(235);
+        let mut game = Game::new_run(424);
         // Wait for the first loop to walk into sight.
-        for _ in 0..14 {
+        for _ in 0..17 {
             game.apply(Action::Wait);
         }
         let wide = draw(&game, 100, 30);

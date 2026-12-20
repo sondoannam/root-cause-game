@@ -225,6 +225,13 @@ impl MessageLog {
                     format!("This depth's doors time out in {turns} turns."),
                     true,
                 ),
+                Event::OutOfDepth { kind, .. } => self.push(
+                    format!(
+                        "Warning: a {} from deeper down is on this depth.",
+                        kind.name()
+                    ),
+                    true,
+                ),
                 Event::Conveyed { entity, .. } if entity == player => {
                     self.push("The queue carries you along.".into(), false);
                 }
