@@ -2,11 +2,11 @@
 source: crates/ui/src/view.rs
 expression: wide.backend()
 ---
+"                                                                          │ Frontend 1/8            "
+"                                                                          │                         "
 "                                                                          │ In sight                "
-"                                                                          │ O Infinite Loop 6/6     "
-"                                                                          │   steps to +            "
-"  ##############                                                          │                         "
-"  #..............                                                         │                         "
+"  ##############                                                          │ O Infinite Loop 6/6     "
+"  #..............                                                         │   steps to +            "
 "  #.............                                                          │                         "
 "  #....@...#                                                              │                         "
 "  #........#                                                              │                         "

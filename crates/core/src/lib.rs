@@ -6,7 +6,7 @@
 
 /// Version of the rules, bumped whenever the same seed and commands would
 /// produce a different game. Replays record it.
-pub const RULES_VERSION: u32 = 0;
+pub const RULES_VERSION: u32 = 1;
 
 pub mod actor;
 pub mod dijkstra;
@@ -15,6 +15,7 @@ pub mod fov;
 pub mod game;
 pub mod geom;
 pub mod items;
+pub mod layer;
 pub mod map;
 pub mod mapgen;
 pub mod rng;
@@ -27,6 +28,7 @@ pub use game::{
 };
 pub use geom::{Dir, Pos};
 pub use items::{ItemKind, PackageKind};
+pub use layer::Layer;
 pub use map::{Map, Tile};
 
 #[cfg(test)]
@@ -34,7 +36,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn rules_version_starts_at_zero() {
-        assert_eq!(RULES_VERSION, 0);
+    fn rules_version_counts_rule_changes() {
+        assert_eq!(RULES_VERSION, 1, "eight layers (phase 4)");
     }
 }

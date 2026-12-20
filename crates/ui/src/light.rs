@@ -135,14 +135,17 @@ impl Light {
     }
 }
 
-/// Each depth's faint tint, added to every lit color: neutral, cold,
-/// mossy, violet, then red at the bottom.
+/// Each layer's faint tint, added to every lit color: the Frontend neutral,
+/// then cold, mossy, teal, violet, amber, rust, and red at the bottom.
 const fn ambient(depth: u32) -> [i32; 3] {
     match depth {
         0 | 1 => [0, 0, 0],
         2 => [-8, 0, 12],
         3 => [-6, 10, -4],
-        4 => [8, -6, 14],
+        4 => [-10, 8, 8],
+        5 => [8, -6, 14],
+        6 => [12, 6, -10],
+        7 => [10, -2, -12],
         _ => [16, -6, -8],
     }
 }
@@ -269,8 +272,8 @@ mod tests {
     }
 
     #[test]
-    fn every_depth_has_its_own_tint() {
-        let tints: Vec<_> = (1..=5).map(ambient).collect();
+    fn every_layer_has_its_own_tint() {
+        let tints: Vec<_> = (1..=8).map(ambient).collect();
         for (i, a) in tints.iter().enumerate() {
             for b in &tints[i + 1..] {
                 assert_ne!(a, b);

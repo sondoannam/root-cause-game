@@ -144,6 +144,12 @@ earlier step moves them.
 ## Progress
 
 - [x] Owner approves the feature list and the defaults (2026-12-20).
+- [x] p4-layers, part 1: `Layer` and eight depths; a map generator per layer
+  (BSP rooms, a Spelunky-style room grid, queue lanes, cellular caverns,
+  drunkard-walk tunnels, eroded legacy, a fixed arena); vaults; the layer's
+  name and light in the UI. RULES_VERSION 1. Every layer checked on 1,000
+  seeds: walled, all floor reachable, rooms open, vault loot reachable.
+- [ ] p4-layers, part 2: each layer's signature hazard.
 
 ## Validation
 

@@ -19,6 +19,7 @@ use crate::items::{
     COFFEE_HEAL, INVENTORY_SLOTS, ItemKind, LOG_SIGHT_BONUS, LOG_TURNS, PackageKind, SPEED_TURNS,
     SUDO_TURNS, THROW_RANGE,
 };
+use crate::layer::Layer;
 use crate::map::{Map, MapParseError, Tile};
 use crate::mapgen::{self, Level, Rect};
 use crate::rng::{RunRng, Stream};
@@ -298,7 +299,7 @@ pub const NOISE_RM_RF: i32 = 8;
 const SLEEP_CHANCE: u32 = 1;
 
 /// The deepest level. Taking its stairs wins the run.
-pub const MAX_DEPTH: u32 = 5;
+pub const MAX_DEPTH: u32 = 8;
 /// Frames kept in the run's history; older ones are dropped.
 pub const HISTORY_LEN: usize = 64;
 
@@ -657,6 +658,11 @@ impl Game {
     /// Current depth, from 1.
     pub const fn depth(&self) -> u32 {
         self.depth
+    }
+
+    /// The layer of the call stack the player is on.
+    pub fn layer(&self) -> Layer {
+        Layer::at_depth(self.depth)
     }
 
     /// The current map.
@@ -1241,10 +1247,20 @@ impl Game {
                 }
                 roll -= k.weight();
             }
-            if pos == level.start || pos == level.stairs || self.items.contains_key(&pos) {
+            if pos == level.start
+                || pos == level.stairs
+                || !level.map.tile(pos).is_walkable()
+                || self.items.contains_key(&pos)
+            {
                 continue;
             }
             self.items.insert(pos, kind);
+        }
+        // A vault always holds something; never coffee, which is everywhere.
+        for &spot in &level.vaults {
+            let rng = self.rng.stream(Stream::Mapgen);
+            let pick = 1 + rng.below(u32::try_from(ItemKind::ALL.len() - 1).unwrap_or(1));
+            self.items.insert(spot, ItemKind::ALL[pick as usize]);
         }
     }
 
@@ -1274,7 +1290,8 @@ impl Game {
             events.push(Event::Won);
             return;
         }
-        let level = mapgen::generate(self.rng.stream(Stream::Mapgen));
+        let layer = Layer::at_depth(self.depth + 1);
+        let level = mapgen::generate_layer(self.rng.stream(Stream::Mapgen), layer);
         let player = self.player;
         self.entities.retain(|id, _| id == player);
         self.explored = Visibility::empty(level.map.width(), level.map.height());
@@ -2342,7 +2359,7 @@ mod tests {
             .iter()
             .filter(|f| f.what == FrameKind::Descended)
             .count();
-        assert_eq!(descents, 4);
+        assert_eq!(descents, MAX_DEPTH as usize - 1);
     }
 
     #[test]

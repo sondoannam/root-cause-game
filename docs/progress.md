@@ -3,6 +3,15 @@
 One entry per session, newest first, five lines at most: what changed, what was
 verified and how, what is next.
 
+## 2026-12-21: phase 4, eight layers (part 1)
+
+- Eight depths, one per layer, each with its own generator; vaults (skipped
+  where one would cut the level off); layer name and tint in the UI.
+- Verified: 1,000 seeds per layer (connected, walled, rooms open), one map
+  snapshot per layer; bot 21/100, explore 2/100, 0 stuck (the explore bot
+  now breaks a block on seen stairs instead of pacing). Balance is p4-balance.
+- Next: per-layer hazards (part 2).
+
 ## 2026-12-20: phase 3 merged
 
 - PRs #24 to #29 merged in order after #23; plan Result filled in. Review
