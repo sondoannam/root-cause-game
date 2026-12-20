@@ -1,0 +1,158 @@
+# Execution Plan: Phase 4, Depth And Content
+
+Date: 2026-12-20
+
+## Status
+
+Proposed. Waiting for the owner to approve the feature list and the design
+defaults below.
+
+## Outcome
+
+A complete game you can win. A run goes down eight layers of the call stack,
+each with its own map shape, colors and one signature hazard, and ends by
+fixing the Root Cause at the bottom. There are 26 bugs and 30 items, four
+starting roles, and depth is paced by a threat budget so that a big threat
+never arrives unannounced. A winning run takes 30 to 45 minutes.
+
+## Features
+
+| id | What | Verify |
+| --- | --- | --- |
+| `p4-layers` | Eight depths, one per layer: Frontend, API Gateway, Services, Message Queue, Database, Kernel, Legacy, Root Cause. Each has its own generator (BSP, template grid, small-room BSP, lanes, cellular automata, drunkard walk, ruins, a hand-made arena), its own palette and one signature hazard; hand-made vaults can appear on any layer | Every layer over 1,000 seeds: connected, stairs reachable, no bug or item in a wall; a snapshot per layer; the bot still finishes |
+| `p4-threat-budget` | Bugs spawn from a per-depth budget (each kind has a cost and a first layer). Now and then one bug from deeper down appears, and it is always announced on arrival and marked on the map | Budget tests per depth over many seeds; every out-of-depth spawn logs a warning and draws its marker |
+| `p4-bestiary-a` | Eight new bugs (list below), each with a mechanic no other bug has | One rule test per bug; bestiary updated; bot sims never get stuck |
+| `p4-bestiary-b` | Eight more, including Legacy Code, which can't be killed | Same as above |
+| `p4-items` | Seventeen new items, and two equipment slots (tool and wear) so roles have a kit | One test per item; packages stay unidentified until used or identified |
+| `p4-roles` | Four starting roles, chosen at the start of a run: Frontend, Backend, SRE, Data, each with its own kit and one skill on a cooldown | A test per skill; a role picker on all three surfaces; the bot plays each role |
+| `p4-boss` | The Root Cause at depth 8 and the win: fixing it ends the run in a win screen with the run's stack of causes | Boss rule tests; a scripted win in a test; the win screen snapshot |
+| `p4-balance` | A balance pass driven by thousands of bot runs per role | Bot reports per role and per depth; deaths spread across depths; numbers recorded in Result |
+
+## Context
+
+- Roadmap phase 4 in `docs/product/roadmap.md` and the owner's planning
+  document: eight layers with distinct generators, the boss, 25+ bugs, 30+
+  items, four roles, threat budget, signposted out-of-depth.
+- Pillars in `docs/product/vision.md`: pillar 2 (death is your fault) drives
+  the out-of-depth warning; pillar 6 (humor serves mechanics) is the bar for
+  every new bug and item.
+- Decision 0003: no permanent power between runs, so roles are a choice at
+  the start, not an unlock.
+- Decision 0004: all new randomness on the existing streams.
+
+## Scope
+
+In scope: the features above, playable on all three surfaces.
+
+Out of scope: daily seeds, replays, leaderboard, codex and difficulty levels
+(phase 5); depth 0 onboarding and releases (phase 6); the folklore expansion
+(phase 7).
+
+## Design Defaults (owner may change)
+
+- **Run length:** eight depths, one per layer. Two depths per layer would
+  push a run well past 45 minutes.
+- **Win condition:** reach depth 8 and fix the Root Cause. Taking the stairs
+  on depth 5 no longer wins.
+- **The boss:** the Root Cause can't be hurt while its symptoms live. It
+  calls up symptoms, bugs from the layers above, two at a time, each
+  telegraphed a turn ahead. Clear them and it is open to hits for a few turns;
+  three windows fix it. It never moves, so the arena is the puzzle.
+- **Equipment:** two slots, tool (what you hit with) and wear (what protects
+  you). No weight, no durability.
+- **Roles:**
+  - Frontend: starts with a log file and a rubber duck; skill: Hot Reload,
+    swap places with a bug in sight.
+  - Backend: the most HP and a mechanical keyboard; skill: Retry, the next
+    hit lands twice.
+  - SRE: fire extinguisher and a runbook; skill: Rollback, return to where
+    you stood three turns ago with the HP you had then.
+  - Data: two extra packages, already identified; skill: Query, see every bug
+    on the depth for one turn.
+- **Signature hazards**, one per layer:
+  - Frontend: none, it teaches the basics.
+  - API Gateway: rate limits; each room lets only so many moves through
+    before its doors shut for a few turns.
+  - Services: timeouts; some doors close when you take too long.
+  - Message Queue: conveyor lanes that move whoever stands on them.
+  - Database: locked rooms that open when every bug inside is dead.
+  - Kernel: privileged tiles that hurt anything that isn't root.
+  - Legacy: most floor is legacy, so fire spreads everywhere.
+  - Root Cause: the arena.
+
+### New bugs (pillar 6: each mechanic is new)
+
+- **Stack Overflow:** every hit on it stacks a frame; the eighth overflows
+  and hits everything next to it. Kill it from range or with fire.
+- **Timeout:** a countdown over its head; at zero it hits everything within
+  two tiles. Hitting it resets nothing, so run or kill it fast.
+- **Merge Conflict:** mirrors your moves the other way. You walk it into
+  walls and fire.
+- **Priority Inversion:** only acts on turns you attack something else.
+- **Spinlock:** next to you, it holds you in place until you hit it or wait
+  a turn.
+- **Buffer Overflow:** its hits carry on to the tile behind the target.
+- **Garbage Collector:** wanders and eats items on the floor, leaked blocks
+  and defunct zombies. It only fights if cornered.
+- **Bit Rot:** walls it touches turn to legacy floor that burns.
+- **Kernel Panic:** below half health it hits everything in sight once.
+- **Daemon:** unseen until it is next to you; it walks towards noise.
+- **Thundering Herd:** sleeps in a group; when one wakes, all wake.
+- **Load Balancer:** damage it takes is shared among the bugs near it.
+- **Regression:** when it dies, the last bug you killed on this depth comes
+  back.
+- **Spaghetti Code:** leaves tangled tiles that take two turns to cross.
+- **Cache Poisoning:** turns identified items on the floor back into
+  unknown packages, some of them malicious.
+- **Legacy Code:** can't be killed; walk around it, or refactor it with the
+  rare refactor item.
+
+### New items
+
+- Equipment, tool: mechanical keyboard (+1 damage), laptop (hits two tiles
+  in a line), fire extinguisher (puts out fire in front, also a weapon).
+- Equipment, wear: hoodie (-1 damage taken), noise-cancelling headphones
+  (quieter steps), rubber ducky shirt (identifies a package once per depth).
+- Consumables: refactor (removes Legacy Code or turns legacy floor to
+  floor), breakpoint (freezes every bug in sight for three turns), kill -9
+  (kills one adjacent bug that isn't the boss), firewall (a wall for ten
+  turns), profiler (shows the whole map), linter (identifies every package in
+  sight), runbook (heals over five turns), pizza (heals and fills the next
+  turn twice).
+- New packages: patch (+2 max HP), telemetry (shows every bug on the depth),
+  left-pad (malicious: drops one item from your inventory).
+
+## Approach
+
+One pull request per feature, in this order: layers, threat budget, bestiary
+A, bestiary B, items, roles, boss, balance. Each one is playable and keeps
+the bot finishing; the balance pass at the end sets the numbers, since every
+earlier step moves them.
+
+## Risks And Recovery
+
+- Balance (the named risk): the bot runs thousands of runs per role after
+  each step, and numbers stay in one table per kind so the balance pass edits
+  data, not code.
+- Scope: sixteen bugs and seventeen items is a lot. Each list is a default;
+  any entry can be cut without touching the rest. The exit bar is 25+ bugs
+  and 30+ items, so three bugs and none of the items are spare.
+- Run length: if runs go past 45 minutes, maps on the middle layers shrink.
+- The boss could be a wall: the scripted win test and the bot check that it
+  can be beaten by each role.
+
+## Progress
+
+- [ ] Owner approves the feature list and the defaults.
+
+## Validation
+
+- Unit and snapshot tests per feature; `scripts/check.sh`.
+- Bot: whole-map and exploring runs over thousands of seeds per role; deaths
+  by depth; turns per win.
+- Owner playtest: win rate for experienced players between 5 and 15%; a win
+  in 30 to 45 minutes.
+
+## Result
+
+Pending.
