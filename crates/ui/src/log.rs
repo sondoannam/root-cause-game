@@ -204,15 +204,18 @@ impl MessageLog {
                 }
                 Event::Denied {
                     entity,
+                    at,
                     kind,
                     damage,
                 } => {
+                    // By where it stood: a bug Kernel space kills is gone by
+                    // the time the log reads the events.
                     if entity == player {
                         self.push(
                             format!("Permission denied: Kernel space takes {damage} from you."),
                             true,
                         );
-                    } else if game.entity(entity).is_some_and(|e| seen(e.pos)) {
+                    } else if seen(at) {
                         self.push(format!("Kernel space denies the {}.", kind.name()), false);
                     }
                 }

@@ -51,10 +51,12 @@ impl Game {
     }
 
     /// The first step towards `target`, a tile the player has seen and could
-    /// stand on. `None` when it is not one, when already there, or when the
-    /// way is blocked.
+    /// stand on. `None` when it is not one (a conveyor isn't), when already
+    /// there, or when the way is blocked.
     pub fn step_to(&self, target: Pos) -> Option<Dir> {
-        if !self.travelable(target) {
+        // Nobody can stop on a conveyor: it would carry them off the target
+        // and the walk would chase it forever.
+        if !self.travelable(target) || self.map().tile(target).conveys().is_some() {
             return None;
         }
         self.step_towards(&[(target, 0)])
@@ -115,6 +117,22 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn a_walk_never_ends_on_a_conveyor() {
+        let (map, start) = crate::map::Map::parse(
+            "\
+#######
+#.....#
+#@»»».#
+#.....#
+#######",
+        )
+        .unwrap();
+        let game = Game::new(1, map, start);
+        assert_eq!(game.step_to(crate::geom::Pos::new(3, 2)), None);
+        assert!(game.step_to(crate::geom::Pos::new(5, 2)).is_some());
     }
 
     #[test]

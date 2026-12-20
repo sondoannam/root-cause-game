@@ -224,6 +224,8 @@ pub enum Event {
     Denied {
         /// Who was hurt.
         entity: EntityId,
+        /// Where it stood.
+        at: Pos,
         /// What it is.
         kind: Kind,
         /// Hit points taken.
@@ -1865,12 +1867,14 @@ impl Game {
 
     /// Moves everyone on a conveyor one tile along it, if that tile is free.
     /// The one in front moves first, so a queue moves together. Leaked
-    /// blocks stay put.
+    /// blocks stay put, and so does an Infinite Loop, which never leaves its
+    /// loop. A Memory Leak or Fork Bomb that rides picks its next tile again
+    /// from where it lands, so what it shows stays next to it.
     fn convey(&mut self, events: &mut Vec<Event>) {
         let mut riders: Vec<(i32, EntityId, Pos, Dir)> = self
             .entities
             .iter()
-            .filter(|(_, e)| e.is_present() && e.kind != Kind::LeakedBlock)
+            .filter(|(_, e)| e.is_present() && !matches!(e.ai, Ai::Block { .. } | Ai::Loop { .. }))
             .filter_map(|(id, e)| {
                 let dir = self.map.tile(e.pos).conveys()?;
                 let ahead = e.pos.x * dir.delta().0;
@@ -1887,6 +1891,17 @@ impl Game {
                     from,
                     to,
                 });
+                match self.entities[id].ai {
+                    Ai::Leak { next: Some(_) } => self.plan_leak(id),
+                    Ai::Fork {
+                        fuse,
+                        spot: Some(_),
+                    } => {
+                        let spot = self.fork_spot(to);
+                        self.entities[id].ai = Ai::Fork { fuse, spot };
+                    }
+                    _ => {}
+                }
             }
         }
     }
@@ -1905,11 +1920,12 @@ impl Game {
             if self.is_over() {
                 break;
             }
-            let Some(kind) = self.entities.get(id).map(|e| e.kind) else {
+            let Some((kind, at)) = self.entities.get(id).map(|e| (e.kind, e.pos)) else {
                 continue;
             };
             events.push(Event::Denied {
                 entity: id,
+                at,
                 kind,
                 damage: PRIVILEGED_DAMAGE,
             });
@@ -2734,6 +2750,50 @@ mod tests {
         game.apply(Action::Wait);
         assert_eq!(game.entities[bug].pos, Pos::new(5, 1), "stops at the wall");
         assert_eq!(game.player_pos(), Pos::new(4, 1), "stops behind the bug");
+    }
+
+    /// An Infinite Loop never leaves its loop; a Memory Leak that rides
+    /// picks its next tile again next to where it lands.
+    #[test]
+    fn conveyors_leave_loops_alone_and_leaks_replan() {
+        let (map, start) = Map::parse(
+            "\
+##########
+#@.......#
+#.»»»»»».#
+#........#
+##########",
+        )
+        .unwrap();
+        let mut game = Game::new(1, map, start);
+        let cycle = vec![
+            Pos::new(3, 2),
+            Pos::new(3, 3),
+            Pos::new(2, 3),
+            Pos::new(2, 2),
+        ];
+        let lp = add(
+            &mut game,
+            Kind::InfiniteLoop,
+            Pos::new(3, 2),
+            Ai::Loop { cycle, at: 0 },
+        );
+        game.entities[lp].asleep = true;
+        let leak = add(
+            &mut game,
+            Kind::MemoryLeak,
+            Pos::new(5, 2),
+            Ai::Leak { next: None },
+        );
+        game.entities[leak].asleep = true;
+        game.plan_leak(leak);
+        game.apply(Action::Wait);
+        assert_eq!(game.entities[lp].pos, Pos::new(3, 2));
+        let leak_at = game.entities[leak].pos;
+        assert_eq!(leak_at, Pos::new(6, 2));
+        if let Ai::Leak { next: Some(next) } = game.entities[leak].ai {
+            assert_eq!(next.chebyshev(leak_at), 1, "shows a tile next to it");
+        }
     }
 
     /// Feature p4-layers: Kernel space hurts anything without root, and

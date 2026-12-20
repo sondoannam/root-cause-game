@@ -154,7 +154,13 @@ fn step_to_stairs(game: &Game, avoid_hazards: bool) -> Option<Dir> {
             let hazard = game.fields().is_burning(q)
                 || (map.tile(q) == Tile::Privileged && game.sudo_turns() == 0)
                 || map.tile(q).conveys().is_some();
-            if seen[i] || !map.tile(q).is_walkable() || (avoid_hazards && hazard) {
+            // Even with no other way, a step against a conveyor's flow is
+            // carried straight back.
+            let upstream = map
+                .tile(q)
+                .conveys()
+                .is_some_and(|flow| flow.delta().0 * dir.delta().0 < 0);
+            if seen[i] || !map.tile(q).is_walkable() || upstream || (avoid_hazards && hazard) {
                 continue;
             }
             seen[i] = true;
