@@ -3,6 +3,13 @@
 One entry per session, newest first, five lines at most: what changed, what was
 verified and how, what is next.
 
+## 2026-12-21: phase 4, bestiary B
+
+- Eight more bugs, Legacy Code (unkillable) among them, and the tangle tile.
+  Verified: one rule test each, bestiary updated, bot 54/1000 and explore
+  2/1000 with 0 stuck (the bot now pushes through when it paces). Next:
+  items.
+
 ## 2026-12-21: phase 4, bestiary A
 
 - Eight new bugs (Stack Overflow, Timeout, Merge Conflict, Priority

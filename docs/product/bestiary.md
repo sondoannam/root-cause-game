@@ -24,7 +24,14 @@ it.
 | Buffer Overflow | Its blows carry on to the tile behind the target | combat, positioning | built (p4-bestiary-a) |
 | Garbage Collector | Eats items, leaked blocks and defunct zombies; fights only when cornered | items, AI | built (p4-bestiary-a) |
 | Bit Rot | Walls next to where it walks rot into legacy floor | map, fire | built (p4-bestiary-a) |
-| Legacy Code | Cannot be killed; avoid it or refactor it with a rare item | items | idea |
+| Kernel Panic | Below half health, panics a turn later and hits everything in sight, once | telegraph, FOV | built (p4-bestiary-b) |
+| Daemon | Unseen until next to the player; walks towards the last noise it heard | FOV, noise | built (p4-bestiary-b) |
+| Thundering Herd | A sleeping group; when one wakes, all wake | sleep, noise | built (p4-bestiary-b) |
+| Load Balancer | Damage it takes is shared evenly with the bugs near it | combat, positioning | built (p4-bestiary-b) |
+| Regression | When it dies, the last bug the player killed on this depth comes back | spawning, kill order | built (p4-bestiary-b) |
+| Spaghetti Code | Tangles the floor it leaves; a tangle takes two turns to step onto | map, movement | built (p4-bestiary-b) |
+| Cache Poisoning | Turns known items on the floor back into unknown packages | items, identification | built (p4-bestiary-b) |
+| Legacy Code | Cannot be killed; avoid it or refactor it with a rare item | items, movement | built (p4-bestiary-b); refactor comes with p4-items |
 
 ## As built in phase 1
 
@@ -103,3 +110,30 @@ depths deeper, announced on arrival and underlined.
   away; it fights only when cornered.
 - Bit Rot `W` (depth 7, more common): walls next to each tile it walks onto
   rot into legacy floor one time in three, never the map's edge.
+
+## As built in phase 4, bestiary B
+
+- Kernel Panic `K` (depth 5): 10 HP. The first time it drops below half
+  health it starts to panic ("panicking, goes off in 2"); an action later it
+  hits everything it can see for 4, bugs included, then fights on as before.
+  Finish it in one go, or get out of its sight.
+- Daemon `E` (depth 5): never drawn until it is next to you. It walks
+  towards the last noise it heard, footsteps and fights included, and forgets
+  it once it gets there. Move quietly, or make noise somewhere else.
+- Thundering Herd `h` (depth 6): three weak ones that always start asleep,
+  side by side. Wake one, by noise or a blow, and they all wake.
+- Load Balancer `Q` (depth 6): damage it takes is split evenly between it and
+  every bug within two tiles; it keeps the remainder. Catch it alone.
+- Regression `U` (depth 6): when it dies, the last bug you killed on this
+  depth comes back where it died, awake, a turn later. Not a Zombie, an
+  Infinite Loop, a pair or another Regression. Kill it first.
+- Spaghetti Code `J` (depth 6): the floor it leaves behind becomes a tangle
+  `§`, which takes two turns to step onto, for everyone but it.
+- Cache Poisoning `C` (depth 5): walks to items you know (anything but a
+  package you haven't identified) and turns them into packages of a kind you
+  haven't identified, so some are malicious (`?` marks the tile). A package
+  you know to be malicious is left alone. It fights when next to you.
+- Legacy Code `A` (depth 7): speed 50, and nothing kills it: blows and fire
+  do nothing. Walk round it; it is slow enough to lose. It never spawns in a
+  Database transaction room and never holds one shut. The refactor item
+  (p4-items) will remove it.

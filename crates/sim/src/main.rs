@@ -31,6 +31,18 @@ struct Report {
     turns: u32,
 }
 
+/// A bug the bot can fight: there, and not Legacy Code, which no blow
+/// kills.
+fn fightable(e: &root_cause_core::Entity) -> bool {
+    e.is_present() && !e.kind.is_unkillable() && !matches!(e.kind, Kind::Player | Kind::LeakedBlock)
+}
+
+/// Whether Legacy Code stands on `p`.
+fn legacy_at(game: &Game, p: Pos) -> bool {
+    game.entities()
+        .any(|(_, e)| e.pos == p && e.kind.is_unkillable())
+}
+
 /// The bot's next action.
 fn choose(game: &Game, explore: bool) -> Action {
     let me = game.player_pos();
@@ -43,9 +55,7 @@ fn choose(game: &Game, explore: bool) -> Action {
     }
     let bug_next_to_me = Dir::ALL.iter().any(|d| {
         let at = me.step(*d);
-        game.entities().any(|(_, e)| {
-            e.pos == at && e.is_present() && !matches!(e.kind, Kind::Player | Kind::LeakedBlock)
-        })
+        game.entities().any(|(_, e)| e.pos == at && fightable(e))
     });
     // Run sudo just before a fight.
     if bug_next_to_me
@@ -70,11 +80,23 @@ fn choose(game: &Game, explore: bool) -> Action {
     // onto its tile.
     if let Some(dir) = Dir::ALL.iter().copied().find(|d| {
         let at = me.step(*d);
-        game.entities().any(|(_, e)| {
-            e.pos == at && e.is_present() && !matches!(e.kind, Kind::Player | Kind::LeakedBlock)
-        })
+        game.entities().any(|(_, e)| e.pos == at && fightable(e))
     }) {
         return Action::Move(dir);
+    }
+    // Legacy Code next to us can't be beaten: step away from it, towards
+    // the stairs if that way is free.
+    let near_legacy = |p: Pos| Dir::ALL.iter().any(|d| legacy_at(game, p.step(*d)));
+    if near_legacy(me) {
+        let away = Dir::ALL.iter().copied().find(|d| {
+            let p = me.step(*d);
+            game.map().tile(p).is_walkable()
+                && !near_legacy(p)
+                && game.entities().all(|(_, e)| e.pos != p)
+        });
+        if let Some(dir) = away {
+            return Action::Move(dir);
+        }
     }
     // Close in on an Off-by-one two steps away, so it backs into a corner
     // instead of lunging at our back.
@@ -131,6 +153,11 @@ fn choose(game: &Game, explore: bool) -> Action {
 /// With no way to the stairs (a transaction room locked around us), the
 /// first step towards the nearest bug that is there, to finish it.
 fn step_to_bug(game: &Game) -> Option<Dir> {
+    step_to(game, fightable)
+}
+
+/// The first step towards the nearest entity that `wanted` picks.
+fn step_to(game: &Game, wanted: impl Fn(&root_cause_core::Entity) -> bool) -> Option<Dir> {
     let map = game.map();
     let (w, h) = (map.width(), map.height());
     let index = |p: Pos| usize::try_from(p.y * w + p.x).ok();
@@ -139,11 +166,7 @@ fn step_to_bug(game: &Game) -> Option<Dir> {
     let mut seen = vec![false; size];
     let start = game.player_pos();
     seen[index(start)?] = true;
-    let bug_at = |p: Pos| {
-        game.entities().any(|(_, e)| {
-            e.pos == p && e.is_present() && !matches!(e.kind, Kind::Player | Kind::LeakedBlock)
-        })
-    };
+    let bug_at = |p: Pos| game.entities().any(|(_, e)| e.pos == p && wanted(e));
     let mut queue = VecDeque::from([start]);
     while let Some(p) = queue.pop_front() {
         if p != start && bug_at(p) {
@@ -201,7 +224,12 @@ fn step_to_stairs(game: &Game, avoid_hazards: bool) -> Option<Dir> {
                 .tile(q)
                 .conveys()
                 .is_some_and(|flow| flow.delta().0 * dir.delta().0 < 0);
-            if seen[i] || !map.tile(q).is_walkable() || upstream || (avoid_hazards && hazard) {
+            if seen[i]
+                || !map.tile(q).is_walkable()
+                || upstream
+                || legacy_at(game, q)
+                || (avoid_hazards && hazard)
+            {
                 continue;
             }
             seen[i] = true;
@@ -212,11 +240,35 @@ fn step_to_stairs(game: &Game, avoid_hazards: bool) -> Option<Dir> {
     None
 }
 
+/// Actions looked back on to tell that the bot is pacing.
+const PACING_WINDOW: usize = 40;
+/// At most this many tiles in the window counts as pacing.
+const PACING_TILES: usize = 3;
+/// Actions the bot pushes through on the whole-map route once it paces.
+const PUSH_THROUGH: u32 = 30;
+
 fn play(seed: u64, max_turns: u32, explore: bool) -> Report {
     let mut game = Game::new_run(seed);
     let mut actions = 0u32;
+    // Where the bot stood lately. Pacing over a few tiles (a Merge
+    // Conflict mirroring every step, say) means exploring has stalled: take
+    // the whole-map route for a while, as a player would just push through.
+    let mut recent: VecDeque<Pos> = VecDeque::new();
+    let mut push_through = 0u32;
     while !game.is_over() && game.turn() < max_turns && actions < max_turns * 4 {
-        game.apply(choose(&game, explore));
+        let mut tiles: Vec<Pos> = recent.iter().copied().collect();
+        tiles.sort_unstable();
+        tiles.dedup();
+        if recent.len() == PACING_WINDOW && tiles.len() <= PACING_TILES {
+            push_through = PUSH_THROUGH;
+            recent.clear();
+        }
+        game.apply(choose(&game, explore && push_through == 0));
+        push_through = push_through.saturating_sub(1);
+        recent.push_back(game.player_pos());
+        if recent.len() > PACING_WINDOW {
+            recent.pop_front();
+        }
         actions += 1;
     }
     let end = match game.outcome() {
@@ -351,9 +403,10 @@ mod tests {
     #[test]
     fn exploring_never_gets_the_bot_stuck() {
         // Seeds that once walked back and forth forever: round a Memory
-        // Leak's blocks, between exploring and the stairs, and against a
-        // conveyor at a Flaky Test that wasn't there.
-        let stuck = [0, 1, 4, 9, 17, 22, 24, 31, 80]
+        // Leak's blocks, between exploring and the stairs, against a
+        // conveyor at a Flaky Test that wasn't there, and in front of a
+        // Merge Conflict mirroring every step.
+        let stuck = [0, 1, 4, 9, 17, 22, 24, 31, 75, 80, 494]
             .into_iter()
             .map(|s| play(s, 5_000, true))
             .filter(|r| r.end == End::TimedOut)

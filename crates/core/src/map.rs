@@ -24,6 +24,9 @@ pub enum Tile {
     Door,
     /// A shut door: blocks movement and sight like a wall.
     ShutDoor,
+    /// Walkable; floor a Spaghetti Code tangled, which takes two turns to
+    /// step onto.
+    Tangle,
 }
 
 impl Tile {
@@ -53,6 +56,7 @@ impl Tile {
             Tile::Privileged => '%',
             Tile::Door => '/',
             Tile::ShutDoor => '+',
+            Tile::Tangle => '§',
         }
     }
 }
@@ -124,6 +128,7 @@ impl Map {
                     '.' => Tile::Floor,
                     '>' => Tile::StairsDown,
                     ':' => Tile::Legacy,
+                    '§' => Tile::Tangle,
                     '»' => Tile::ConveyorEast,
                     '«' => Tile::ConveyorWest,
                     '%' => Tile::Privileged,

@@ -496,7 +496,7 @@ impl Play {
                 *id != game.player()
                     && e.kind != Kind::LeakedBlock
                     && e.is_present()
-                    && game.visible().is_visible(e.pos)
+                    && game.shows(*id)
             })
             .map(|(_, e)| e.kind)
     }
@@ -681,9 +681,7 @@ impl Play {
         self.game
             .entities()
             .filter(|(id, e)| {
-                *id != self.game.player()
-                    && e.kind != Kind::LeakedBlock
-                    && self.game.visible().is_visible(e.pos)
+                *id != self.game.player() && e.kind != Kind::LeakedBlock && self.game.shows(*id)
             })
             .map(|(_, e)| e.pos)
             .min_by_key(|p| p.chebyshev(me))

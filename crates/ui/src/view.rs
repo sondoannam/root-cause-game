@@ -231,7 +231,7 @@ impl<'a> GameView<'a> {
                     Tile::Wall | Tile::ConveyorEast | Tile::ConveyorWest => p.wall,
                     Tile::Floor => p.floor,
                     Tile::StairsDown => p.stairs,
-                    Tile::Legacy => p.legacy,
+                    Tile::Legacy | Tile::Tangle => p.legacy,
                     Tile::Privileged | Tile::ShutDoor => p.danger,
                     Tile::Door => p.item,
                 };
@@ -284,7 +284,7 @@ impl<'a> GameView<'a> {
         // Telegraphs first, so an entity standing on a marked tile still
         // shows. Each kind of plan has its own glyph, not just a color.
         for (id, entity) in self.game.entities() {
-            if !self.game.visible().is_visible(entity.pos) {
+            if !self.game.shows(id) {
                 continue;
             }
             let Some(intent) = self.game.intent(id) else {
@@ -328,8 +328,8 @@ impl<'a> GameView<'a> {
                     .set_style(Style::new().fg(p.danger).add_modifier(Modifier::BOLD));
             }
         }
-        for (_, entity) in self.game.entities() {
-            if !self.game.visible().is_visible(entity.pos) {
+        for (id, entity) in self.game.entities() {
+            if !self.game.shows(id) {
                 continue;
             }
             let Some(cell) = to_screen(entity.pos) else {
@@ -651,9 +651,8 @@ impl<'a> GameView<'a> {
         let mut bugs: Vec<_> = self
             .game
             .entities()
-            .filter(|(_, e)| {
-                !matches!(e.kind, Kind::Player | Kind::LeakedBlock)
-                    && self.game.visible().is_visible(e.pos)
+            .filter(|(id, e)| {
+                !matches!(e.kind, Kind::Player | Kind::LeakedBlock) && self.game.shows(*id)
             })
             .collect();
         bugs.sort_by_key(|(_, e)| e.pos.chebyshev(player));
@@ -953,6 +952,14 @@ const fn type_name(kind: Kind) -> &'static str {
         Kind::BufferOverflow => "BufferOverflow",
         Kind::GarbageCollector => "GarbageCollector",
         Kind::BitRot => "BitRot",
+        Kind::KernelPanic => "KernelPanic",
+        Kind::Daemon => "Daemon",
+        Kind::ThunderingHerd => "ThunderingHerd",
+        Kind::LoadBalancer => "LoadBalancer",
+        Kind::Regression => "Regression",
+        Kind::SpaghettiCode => "SpaghettiCode",
+        Kind::CachePoisoning => "CachePoisoning",
+        Kind::LegacyCode => "LegacyCode",
     }
 }
 
@@ -977,6 +984,14 @@ const fn verb(kind: Kind) -> &'static str {
         Kind::BufferOverflow => "write",
         Kind::GarbageCollector => "collect",
         Kind::BitRot => "decay",
+        Kind::KernelPanic => "panic",
+        Kind::Daemon => "fork_off",
+        Kind::ThunderingHerd => "stampede",
+        Kind::LoadBalancer => "route",
+        Kind::Regression => "revert",
+        Kind::SpaghettiCode => "goto",
+        Kind::CachePoisoning => "invalidate",
+        Kind::LegacyCode => "maintain",
         Kind::Player | Kind::LeakedBlock => "hit",
     }
 }
@@ -1016,6 +1031,14 @@ const fn glyph_of(kind: Kind) -> &'static str {
         Kind::BufferOverflow => "V",
         Kind::GarbageCollector => "G",
         Kind::BitRot => "W",
+        Kind::KernelPanic => "K",
+        Kind::Daemon => "E",
+        Kind::ThunderingHerd => "h",
+        Kind::LoadBalancer => "Q",
+        Kind::Regression => "U",
+        Kind::SpaghettiCode => "J",
+        Kind::CachePoisoning => "C",
+        Kind::LegacyCode => "A",
     }
 }
 
@@ -1029,7 +1052,9 @@ const fn marker(kind: IntentKind) -> Option<&'static str> {
         IntentKind::Grow => Some("~"),
         IntentKind::Fork { actions_left: 1 } => Some("f"),
         IntentKind::Collect => Some("$"),
-        IntentKind::Charge { .. }
+        IntentKind::Poison => Some("?"),
+        IntentKind::Panic { .. }
+        | IntentKind::Charge { .. }
         | IntentKind::Sleep
         | IntentKind::Frozen
         | IntentKind::Absent
@@ -1078,6 +1103,12 @@ fn describe(intent: Option<Intent>, player: Pos, game: &Game) -> (String, bool) 
             intent.target.chebyshev(player) <= 2,
         ),
         IntentKind::Collect => ("eats what lies on $".into(), false),
+        IntentKind::Poison => ("poisons the item on ?".into(), false),
+        // Sight is symmetric: if the player sees it, they are in its sight.
+        IntentKind::Panic { actions_left: 1 } => ("PANICS next, hits all in sight".into(), true),
+        IntentKind::Panic { actions_left } => {
+            (format!("panicking, goes off in {actions_left}"), false)
+        }
         IntentKind::Idle => {
             let waiting_for = match game
                 .entities()
@@ -1088,6 +1119,7 @@ fn describe(intent: Option<Intent>, player: Pos, game: &Game) -> (String, bool) 
                 Some(Kind::PriorityInversion) => "acts when you hit something else",
                 Some(Kind::Timeout) => "ticking",
                 Some(Kind::GarbageCollector) => "nothing to collect",
+                Some(Kind::Daemon) => "listening for noise",
                 _ => "idle",
             };
             (waiting_for.into(), false)
@@ -1098,6 +1130,9 @@ fn describe(intent: Option<Intent>, player: Pos, game: &Game) -> (String, bool) 
 /// What else a bug's state tells: a Timeout's countdown, a Stack
 /// Overflow's frames.
 fn state_note(e: &root_cause_core::Entity) -> Option<String> {
+    if e.kind.is_unkillable() {
+        return Some("can't be killed: walk round it".into());
+    }
     if let Some(left) = e.countdown() {
         return Some(format!("goes off in {left}"));
     }
@@ -1283,6 +1318,7 @@ pub fn describe_tile(game: &Game, at: Pos) -> String {
         Tile::Floor => "floor",
         Tile::StairsDown => "the stairs down (>)",
         Tile::Legacy => "legacy floor, which burns",
+        Tile::Tangle => "tangled spaghetti (§), two turns to step onto",
         Tile::ConveyorEast => "a queue lane, which carries you east (»)",
         Tile::ConveyorWest => "a queue lane, which carries you west («)",
         Tile::Privileged => "Kernel space (%), which hurts without sudo",
@@ -1292,7 +1328,10 @@ pub fn describe_tile(game: &Game, at: Pos) -> String {
     }
     let player = game.player_pos();
     let mut parts = Vec::new();
-    if let Some((id, e)) = game.entities().find(|(_, e)| e.pos == at) {
+    if let Some((id, e)) = game
+        .entities()
+        .find(|(id, e)| e.pos == at && game.shows(*id))
+    {
         parts.push(match e.kind {
             Kind::Player => "You".to_string(),
             Kind::LeakedBlock => "A leaked memory block".to_string(),

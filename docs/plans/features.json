@@ -312,7 +312,7 @@
         "Bestiary updated",
         "Bot sims never get stuck"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "p4-items",
