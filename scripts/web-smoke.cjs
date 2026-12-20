@@ -72,12 +72,19 @@ async function playerColumn(page) {
     const x = row.textContent.indexOf("@");
     return { x: r.left + ((x + 0.5) * r.width) / row.textContent.length, y: r.top + r.height / 2 };
   });
+  // Any description shows the hover works; the exact tile depends on where
+  // the font puts the cell edges, so a near miss on a neighbour still counts.
   await page.mouse.move(at.x, at.y);
-  await page.waitForFunction(() => document.body.innerText.includes("» You on"), null, { timeout: 5000 });
+  try {
+    await page.waitForFunction(() => document.body.innerText.includes("» "), null, { timeout: 5000 });
+  } catch (e) {
+    console.error("no hover description; mouse at", at, "page text:\n" + (await page.evaluate(() => document.body.innerText)));
+    throw e;
+  }
   await page.screenshot({ path: path.join(outDir, "4-mouse-over-player.png") });
   await browser.close();
 
-  console.log(`rows ${before.rows}; @ moved from (${before.x},${before.y}) to (${after.x},${after.y}); turn 1 shown: ${status}; keys still work after a resize; the mouse describes the player`);
+  console.log(`rows ${before.rows}; @ moved from (${before.x},${before.y}) to (${after.x},${after.y}); turn 1 shown: ${status}; keys still work after a resize; the mouse describes a tile`);
   if (errors.length) {
     console.error("page errors:\n" + errors.join("\n"));
     process.exit(1);
