@@ -6,7 +6,7 @@
 
 /// Version of the rules, bumped whenever the same seed and commands would
 /// produce a different game. Replays record it.
-pub const RULES_VERSION: u32 = 7;
+pub const RULES_VERSION: u32 = 8;
 
 pub mod actor;
 pub mod dijkstra;
@@ -29,7 +29,7 @@ pub use game::{
     MAX_DEPTH, Outcome, Refusal,
 };
 pub use geom::{Dir, Pos};
-pub use items::{ItemKind, PackageKind};
+pub use items::{ItemKind, PackageKind, Slot};
 pub use layer::Layer;
 pub use map::{Map, Tile};
 
@@ -39,6 +39,6 @@ mod tests {
 
     #[test]
     fn rules_version_counts_rule_changes() {
-        assert_eq!(RULES_VERSION, 7, "bestiary B (phase 4)");
+        assert_eq!(RULES_VERSION, 8, "items (phase 4)");
     }
 }

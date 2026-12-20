@@ -30,6 +30,13 @@ impl Visibility {
         }
     }
 
+    /// Everything visible on a `width` by `height` map.
+    pub fn full(width: i32, height: i32) -> Self {
+        let mut all = Self::empty(width, height);
+        all.cells.fill(true);
+        all
+    }
+
     fn index(&self, p: Pos) -> Option<usize> {
         (p.x >= 0 && p.y >= 0 && p.x < self.width && p.y < self.height)
             .then(|| usize::try_from(p.y * self.width + p.x).ok())

@@ -323,7 +323,7 @@
         "One test per item",
         "Packages stay unidentified until used or identified"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "p4-roles",

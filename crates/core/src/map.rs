@@ -27,12 +27,15 @@ pub enum Tile {
     /// Walkable; floor a Spaghetti Code tangled, which takes two turns to
     /// step onto.
     Tangle,
+    /// A firewall the player put up: blocks movement and sight until it
+    /// comes down.
+    Firewall,
 }
 
 impl Tile {
     /// Whether an actor can stand here.
     pub const fn is_walkable(self) -> bool {
-        !matches!(self, Tile::Wall | Tile::ShutDoor)
+        !matches!(self, Tile::Wall | Tile::ShutDoor | Tile::Firewall)
     }
 
     /// Where a conveyor carries whoever stands on it.
@@ -57,6 +60,7 @@ impl Tile {
             Tile::Door => '/',
             Tile::ShutDoor => '+',
             Tile::Tangle => '§',
+            Tile::Firewall => '≡',
         }
     }
 }
@@ -129,6 +133,7 @@ impl Map {
                     '>' => Tile::StairsDown,
                     ':' => Tile::Legacy,
                     '§' => Tile::Tangle,
+                    '≡' => Tile::Firewall,
                     '»' => Tile::ConveyorEast,
                     '«' => Tile::ConveyorWest,
                     '%' => Tile::Privileged,

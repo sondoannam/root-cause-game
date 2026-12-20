@@ -246,6 +246,29 @@ impl MessageLog {
                 Event::Rotted { at } if seen(at) => {
                     self.push("A wall rots into legacy floor.".into(), false);
                 }
+                Event::Equipped { item } => {
+                    let how = if item.slot() == Some(root_cause_core::Slot::Tool) {
+                        "take up"
+                    } else {
+                        "put on"
+                    };
+                    self.push(format!("You {how} the {}.", item.name()), false);
+                }
+                Event::Lost { item } => self.push(
+                    format!("left-pad: your {} falls out.", game.item_name(item)),
+                    true,
+                ),
+                Event::Froze { count } => self.push(
+                    match count {
+                        0 => "Nothing in sight stops.".into(),
+                        1 => "One bug stops at the breakpoint.".into(),
+                        n => format!("{n} bugs stop at the breakpoint."),
+                    },
+                    false,
+                ),
+                Event::FirewallDown { at } if seen(at) => {
+                    self.push("A firewall comes down.".into(), false);
+                }
                 Event::Panicked { at, .. } if seen(at) => {
                     self.push("KERNEL PANIC: it hits everything in sight!".into(), true)
                 }
@@ -293,6 +316,8 @@ impl MessageLog {
                     }
                 }
                 Event::Moved { .. }
+                | Event::Refactored { .. }
+                | Event::FirewallDown { .. }
                 | Event::Panicked { .. }
                 | Event::Regressed { .. }
                 | Event::Poisoned { .. }
@@ -327,6 +352,20 @@ const fn used(item: ItemKind) -> &'static str {
         ItemKind::RmRf => "rm -rf: the wall is gone.",
         ItemKind::RubberDuck => "You explain the package to the rubber duck.",
         ItemKind::Package(_) => "You install the package.",
+        ItemKind::Refactor => "You refactor it.",
+        ItemKind::Breakpoint => "You set a breakpoint.",
+        ItemKind::Kill9 => "kill -9: no more of that.",
+        ItemKind::Firewall => "You put up a firewall.",
+        ItemKind::Profiler => "The profiler maps the whole depth.",
+        ItemKind::Linter => "The linter checks every package in sight.",
+        ItemKind::Runbook => "You follow the runbook. You start to feel better.",
+        ItemKind::Pizza => "You eat the pizza. You feel quick.",
+        ItemKind::MechanicalKeyboard
+        | ItemKind::Laptop
+        | ItemKind::FireExtinguisher
+        | ItemKind::Hoodie
+        | ItemKind::Headphones
+        | ItemKind::DuckyShirt => "You put it on.",
     }
 }
 
@@ -344,6 +383,10 @@ const fn refused(reason: Refusal) -> &'static str {
         Refusal::NeedsTarget => "Pick a package to explain to the duck.",
         Refusal::OutOfRange => "You can only throw at a tile you see, up to 8 steps away.",
         Refusal::NothingToReap => "There is no defunct process next to you to reap.",
+        Refusal::NothingToKill => "There is no bug there that kill -9 can kill.",
+        Refusal::NoRoomForWall => "There is no free floor there for a firewall.",
+        Refusal::NothingToRefactor => "There is nothing there to refactor.",
+        Refusal::NothingToIdentify => "There is no unknown package in sight or carried.",
     }
 }
 

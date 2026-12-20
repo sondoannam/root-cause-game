@@ -31,7 +31,7 @@ it.
 | Regression | When it dies, the last bug the player killed on this depth comes back | spawning, kill order | built (p4-bestiary-b) |
 | Spaghetti Code | Tangles the floor it leaves; a tangle takes two turns to step onto | map, movement | built (p4-bestiary-b) |
 | Cache Poisoning | Turns known items on the floor back into unknown packages | items, identification | built (p4-bestiary-b) |
-| Legacy Code | Cannot be killed; avoid it or refactor it with a rare item | items, movement | built (p4-bestiary-b); refactor comes with p4-items |
+| Legacy Code | Cannot be killed; avoid it or refactor it with a rare item | items, movement | built (p4-bestiary-b; the refactor came with p4-items) |
 
 ## As built in phase 1
 
@@ -137,6 +137,6 @@ depths deeper, announced on arrival and underlined.
   haven't identified, so some are malicious (`?` marks the tile). A package
   you know to be malicious is left alone. It fights when next to you.
 - Legacy Code `A` (depth 7): speed 50, and nothing kills it: blows and fire
-  do nothing. Walk round it; it is slow enough to lose. It never spawns in a
-  Database transaction room and never holds one shut. The refactor item
-  (p4-items) will remove it.
+  do nothing. Walk round it; it is slow enough to lose, or use a refactor
+  next to it. It never spawns in a Database transaction room and never
+  holds one shut.

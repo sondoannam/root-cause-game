@@ -136,6 +136,12 @@ impl<'a> GameView<'a> {
         if self.game.slow_turns() > 0 {
             buffs.push_str(&format!(" slow {} ", self.game.slow_turns()));
         }
+        if self.game.regen_turns() > 0 {
+            buffs.push_str(&format!(" regen {} ", self.game.regen_turns()));
+        }
+        if self.game.telemetry_turns() > 0 {
+            buffs.push_str(&format!(" telemetry {} ", self.game.telemetry_turns()));
+        }
         let hints = if let Mode::Target { slot, .. } = self.mode {
             let name = self
                 .game
@@ -233,7 +239,7 @@ impl<'a> GameView<'a> {
                     Tile::StairsDown => p.stairs,
                     Tile::Legacy | Tile::Tangle => p.legacy,
                     Tile::Privileged | Tile::ShutDoor => p.danger,
-                    Tile::Door => p.item,
+                    Tile::Door | Tile::Firewall => p.item,
                 };
                 let mut glyph = [0; 4];
                 let glyph: &str = tile.glyph().encode_utf8(&mut glyph);
@@ -483,8 +489,13 @@ impl<'a> GameView<'a> {
             MenuPurpose::Throw => "Throw which item? Esc cancels",
             MenuPurpose::Identify { .. } => "Explain which package to the duck? Esc cancels",
         };
+        let worn: Vec<String> = [("tool", self.game.tool()), ("wear", self.game.wear())]
+            .into_iter()
+            .filter_map(|(slot, item)| item.map(|i| format!("{slot}: {}", i.name())))
+            .collect();
         let width = area.width.min(52);
-        let height = (u16::try_from(items.len()).unwrap_or(u16::MAX) + 3).min(area.height);
+        let extra = u16::from(!worn.is_empty());
+        let height = (u16::try_from(items.len()).unwrap_or(u16::MAX) + 3 + extra).min(area.height);
         let rect = Rect {
             x: area.x + (area.width - width) / 2,
             y: area.y + (area.height - height) / 2,
@@ -512,6 +523,12 @@ impl<'a> GameView<'a> {
                     Style::new().fg(p.dim),
                 ),
             ]));
+        }
+        if !worn.is_empty() {
+            lines.push(Line::styled(
+                format!("worn: {}", worn.join(", ")),
+                Style::new().fg(p.dim),
+            ));
         }
         Paragraph::new(lines)
             .block(ratatui::widgets::Block::bordered().border_style(Style::new().fg(p.dim)))
@@ -1010,6 +1027,16 @@ const fn item_glyph(item: ItemKind) -> &'static str {
         ItemKind::RmRf => "/",
         ItemKind::RubberDuck => "d",
         ItemKind::Package(_) => "&",
+        ItemKind::MechanicalKeyboard | ItemKind::Laptop | ItemKind::FireExtinguisher => "(",
+        ItemKind::Hoodie | ItemKind::Headphones | ItemKind::DuckyShirt => "[",
+        ItemKind::Refactor => "x",
+        ItemKind::Breakpoint => "b",
+        ItemKind::Kill9 => "k",
+        ItemKind::Firewall => "=",
+        ItemKind::Profiler => "p",
+        ItemKind::Linter => "l",
+        ItemKind::Runbook => "m",
+        ItemKind::Pizza => ",",
     }
 }
 
@@ -1324,6 +1351,7 @@ pub fn describe_tile(game: &Game, at: Pos) -> String {
         Tile::StairsDown => "the stairs down (>)",
         Tile::Legacy => "legacy floor, which burns",
         Tile::Tangle => "tangled spaghetti (§), two turns to step onto",
+        Tile::Firewall => "your firewall (≡), up for a few turns",
         Tile::ConveyorEast => "a queue lane, which carries you east (»)",
         Tile::ConveyorWest => "a queue lane, which carries you west («)",
         Tile::Privileged => "Kernel space (%), which hurts without sudo",
