@@ -60,16 +60,19 @@ impl Game {
         self.step_towards(&[(target, 0)])
     }
 
-    /// Whether the player knows `p` as floor they could walk on and it is
-    /// not burning.
+    /// Whether the player knows `p` as floor they could walk on and it
+    /// doesn't hurt: not burning, and not Kernel space unless sudo runs.
     fn travelable(&self, p: Pos) -> bool {
         self.explored().is_visible(p)
             && self.map().tile(p).is_walkable()
             && !self.fields().is_burning(p)
+            && (self.map().tile(p) != Tile::Privileged || self.sudo_turns() > 0)
     }
 
     /// The first step on a shortest walk to any of `goals` that goes round
-    /// whoever stands in the way: walking never attacks.
+    /// whoever stands in the way: walking never attacks. It keeps off
+    /// conveyors where it can, since a walk along one against the flow
+    /// never gets anywhere, and crosses one only when it must.
     fn step_towards(&self, goals: &[(Pos, i32)]) -> Option<Dir> {
         if goals.is_empty() {
             return None;
@@ -81,8 +84,10 @@ impl Game {
             .filter(|p| *p != me)
             .collect();
         let open = |p: Pos| self.travelable(p) && !occupied.contains(&p);
-        let field = DijkstraMap::compute(self.map(), goals, open);
-        field.downhill(me, open)
+        let dry = |p: Pos| open(p) && self.map().tile(p).conveys().is_none();
+        DijkstraMap::compute(self.map(), goals, dry)
+            .downhill(me, dry)
+            .or_else(|| DijkstraMap::compute(self.map(), goals, open).downhill(me, open))
     }
 }
 

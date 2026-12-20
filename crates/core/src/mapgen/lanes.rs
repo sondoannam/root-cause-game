@@ -1,5 +1,9 @@
 //! The Message Queue: long horizontal lanes, one above the other, joined by
 //! narrow shafts. Each lane is cut into segments, and each segment is a room.
+//! The middle row of every lane is a conveyor, east on the first lane, west
+//! on the next, and so on, clear of the start and the stairs, with a
+//! crossing of plain floor where each shaft comes in, so no walk has to
+//! ride one.
 
 use super::{Level, Rect, carve, finish};
 use crate::geom::Pos;
@@ -33,7 +37,10 @@ pub(super) fn generate(rng: &mut GameRng, width: i32, height: i32) -> Level {
         lanes.push(lane);
     }
     // Shafts: straight down from one lane to the next, one or two wide.
-    for pair in lanes.windows(2) {
+    // Each lane remembers the columns its shafts land on: the conveyor
+    // leaves a crossing there.
+    let mut crossings: Vec<Vec<(i32, i32)>> = vec![Vec::new(); lanes.len()];
+    for (k, pair) in lanes.windows(2).enumerate() {
         let (upper, lower) = (pair[0], pair[1]);
         let lo = upper.x.max(lower.x) + 1;
         let hi = (upper.x + upper.w).min(lower.x + lower.w) - 3;
@@ -41,6 +48,8 @@ pub(super) fn generate(rng: &mut GameRng, width: i32, height: i32) -> Level {
         for _ in 0..shafts {
             let x = rng.range_inclusive(lo, hi);
             let w = rng.range_inclusive(1, 2);
+            crossings[k].push((x - 1, x + w));
+            crossings[k + 1].push((x - 1, x + w));
             for y in upper.y + upper.h..lower.y {
                 for dx in 0..w {
                     map.set(Pos::new(x + dx, y), Tile::Floor);
@@ -69,5 +78,25 @@ pub(super) fn generate(rng: &mut GameRng, width: i32, height: i32) -> Level {
             });
         }
     }
-    finish(map, rooms)
+    let mut level = finish(map, rooms);
+    for (i, lane) in lanes.iter().enumerate() {
+        let tile = if i % 2 == 0 {
+            Tile::ConveyorEast
+        } else {
+            Tile::ConveyorWest
+        };
+        let y = lane.y + LANE_H / 2;
+        for x in lane.x..lane.x + lane.w {
+            let p = Pos::new(x, y);
+            let crossing = crossings[i].iter().any(|&(lo, hi)| (lo..=hi).contains(&x));
+            if level.map.tile(p) == Tile::Floor
+                && !crossing
+                && p.chebyshev(level.start) > 1
+                && p.chebyshev(level.stairs) > 1
+            {
+                level.map.set(p, tile);
+            }
+        }
+    }
+    level
 }

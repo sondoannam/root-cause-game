@@ -13,12 +13,41 @@ pub enum Tile {
     StairsDown,
     /// Walkable, and it burns: fire spreads across it.
     Legacy,
+    /// Walkable; a Message Queue lane that carries whoever stands on it one
+    /// tile east each turn.
+    ConveyorEast,
+    /// The same, carrying west.
+    ConveyorWest,
+    /// Walkable; Kernel space, which hurts anything that isn't root.
+    Privileged,
 }
 
 impl Tile {
     /// Whether an actor can stand here.
     pub const fn is_walkable(self) -> bool {
-        matches!(self, Tile::Floor | Tile::StairsDown | Tile::Legacy)
+        !matches!(self, Tile::Wall)
+    }
+
+    /// Where a conveyor carries whoever stands on it.
+    pub const fn conveys(self) -> Option<crate::geom::Dir> {
+        match self {
+            Tile::ConveyorEast => Some(crate::geom::Dir::E),
+            Tile::ConveyorWest => Some(crate::geom::Dir::W),
+            _ => None,
+        }
+    }
+
+    /// The tile's character in text maps and on screen.
+    pub const fn glyph(self) -> char {
+        match self {
+            Tile::Wall => '#',
+            Tile::Floor => '.',
+            Tile::StairsDown => '>',
+            Tile::Legacy => ':',
+            Tile::ConveyorEast => '»',
+            Tile::ConveyorWest => '«',
+            Tile::Privileged => '%',
+        }
     }
 }
 
@@ -65,8 +94,8 @@ impl Map {
         }
     }
 
-    /// Parses `#` (wall), `.` (floor) and one `@` (floor, the start). Returns
-    /// the map and the start.
+    /// Parses [`Tile::glyph`] characters and one `@` (floor, the start).
+    /// Returns the map and the start.
     pub fn parse(text: &str) -> Result<(Self, Pos), MapParseError> {
         // `lines()` already drops one final newline; an empty row inside the map is
         // kept so the width check rejects it.
@@ -89,6 +118,9 @@ impl Map {
                     '.' => Tile::Floor,
                     '>' => Tile::StairsDown,
                     ':' => Tile::Legacy,
+                    '»' => Tile::ConveyorEast,
+                    '«' => Tile::ConveyorWest,
+                    '%' => Tile::Privileged,
                     '@' => {
                         starts.push(at);
                         Tile::Floor

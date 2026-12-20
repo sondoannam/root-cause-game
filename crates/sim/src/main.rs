@@ -43,8 +43,9 @@ fn choose(game: &Game, explore: bool) -> Action {
     }
     let bug_next_to_me = Dir::ALL.iter().any(|d| {
         let at = me.step(*d);
-        game.entities()
-            .any(|(_, e)| e.pos == at && !matches!(e.kind, Kind::Player | Kind::LeakedBlock))
+        game.entities().any(|(_, e)| {
+            e.pos == at && e.is_present() && !matches!(e.kind, Kind::Player | Kind::LeakedBlock)
+        })
     });
     // Run sudo just before a fight.
     if bug_next_to_me
@@ -65,10 +66,13 @@ fn choose(game: &Game, explore: bool) -> Action {
         return Action::PickUp;
     }
     // Hit a bug standing next to us; leaked blocks only when they are in the way.
+    // A Flaky Test that isn't there can't be hit: walking "into" it steps
+    // onto its tile.
     if let Some(dir) = Dir::ALL.iter().copied().find(|d| {
         let at = me.step(*d);
-        game.entities()
-            .any(|(_, e)| e.pos == at && !matches!(e.kind, Kind::Player | Kind::LeakedBlock))
+        game.entities().any(|(_, e)| {
+            e.pos == at && e.is_present() && !matches!(e.kind, Kind::Player | Kind::LeakedBlock)
+        })
     }) {
         return Action::Move(dir);
     }
@@ -121,13 +125,14 @@ fn choose(game: &Game, explore: bool) -> Action {
 }
 
 /// Breadth-first search to the stairs. Bugs and leaked blocks do not block
-/// the way: walking into one attacks it. Fire does, unless there is no other
+/// the way: walking into one attacks it. Fire, Kernel space and conveyors
+/// (a walk against one never gets anywhere) do, unless there is no other
 /// way.
 fn first_step_to_stairs(game: &Game) -> Option<Dir> {
     step_to_stairs(game, true).or_else(|| step_to_stairs(game, false))
 }
 
-fn step_to_stairs(game: &Game, avoid_fire: bool) -> Option<Dir> {
+fn step_to_stairs(game: &Game, avoid_hazards: bool) -> Option<Dir> {
     let map = game.map();
     let (w, h) = (map.width(), map.height());
     let index = |p: Pos| usize::try_from(p.y * w + p.x).ok();
@@ -146,8 +151,10 @@ fn step_to_stairs(game: &Game, avoid_fire: bool) -> Option<Dir> {
             let Some(i) = index(q).filter(|_| map.contains(q)) else {
                 continue;
             };
-            if seen[i] || !map.tile(q).is_walkable() || (avoid_fire && game.fields().is_burning(q))
-            {
+            let hazard = game.fields().is_burning(q)
+                || (map.tile(q) == Tile::Privileged && game.sudo_turns() == 0)
+                || map.tile(q).conveys().is_some();
+            if seen[i] || !map.tile(q).is_walkable() || (avoid_hazards && hazard) {
                 continue;
             }
             seen[i] = true;
@@ -297,8 +304,9 @@ mod tests {
     #[test]
     fn exploring_never_gets_the_bot_stuck() {
         // Seeds that once walked back and forth forever: round a Memory
-        // Leak's blocks, and between exploring and the stairs.
-        let stuck = [1, 4, 9, 24, 31, 80]
+        // Leak's blocks, between exploring and the stairs, and against a
+        // conveyor at a Flaky Test that wasn't there.
+        let stuck = [0, 1, 4, 9, 17, 22, 24, 31, 80]
             .into_iter()
             .map(|s| play(s, 5_000, true))
             .filter(|r| r.end == End::TimedOut)

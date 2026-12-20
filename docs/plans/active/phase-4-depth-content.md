@@ -149,7 +149,12 @@ earlier step moves them.
   drunkard-walk tunnels, eroded legacy, a fixed arena); vaults; the layer's
   name and light in the UI. RULES_VERSION 1. Every layer checked on 1,000
   seeds: walled, all floor reachable, rooms open, vault loot reachable.
-- [ ] p4-layers, part 2: each layer's signature hazard.
+- [x] p4-layers, part 2a: Message Queue conveyors (with plain crossings at
+  every shaft, so no walk has to ride one) and Kernel space (hurts all but
+  the player under sudo; never on the way to the stairs, nothing spawns in
+  it). Legacy's hazard came with its generator. RULES_VERSION 2.
+- [ ] p4-layers, part 2b: the door hazards: API Gateway rate limits,
+  Services timeouts, Database locked rooms.
 
 ## Validation
 

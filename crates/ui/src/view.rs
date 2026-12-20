@@ -226,12 +226,15 @@ impl<'a> GameView<'a> {
                     continue;
                 }
                 let tile = map.tile(world);
-                let (glyph, color) = match tile {
-                    Tile::Wall => ("#", p.wall),
-                    Tile::Floor => (".", p.floor),
-                    Tile::StairsDown => (">", p.stairs),
-                    Tile::Legacy => (":", p.legacy),
+                let color = match tile {
+                    Tile::Wall | Tile::ConveyorEast | Tile::ConveyorWest => p.wall,
+                    Tile::Floor => p.floor,
+                    Tile::StairsDown => p.stairs,
+                    Tile::Legacy => p.legacy,
+                    Tile::Privileged => p.danger,
                 };
+                let mut glyph = [0; 4];
+                let glyph: &str = tile.glyph().encode_utf8(&mut glyph);
                 // Remembered cells keep their glyph but lose their color.
                 let cell = &mut buf[(area.x + sx, area.y + sy)];
                 cell.set_symbol(glyph);
@@ -877,6 +880,7 @@ fn frame_name(cause: Cause) -> String {
     match cause {
         Cause::Bug(kind) => format!("{}::{}", type_name(kind), verb(kind)),
         Cause::Fire => "ProductionFire::burn".into(),
+        Cause::Privileged => "Kernel::check_privilege".into(),
     }
 }
 
@@ -1140,6 +1144,9 @@ pub fn describe_tile(game: &Game, at: Pos) -> String {
         Tile::Floor => "floor",
         Tile::StairsDown => "the stairs down (>)",
         Tile::Legacy => "legacy floor, which burns",
+        Tile::ConveyorEast => "a queue lane, which carries you east (»)",
+        Tile::ConveyorWest => "a queue lane, which carries you west («)",
+        Tile::Privileged => "Kernel space (%), which hurts without sudo",
     };
     if !game.visible().is_visible(at) {
         return format!("You remember {ground} there.");

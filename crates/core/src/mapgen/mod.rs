@@ -364,12 +364,7 @@ mod tests {
         (0..map.height())
             .map(|y| {
                 (0..map.width())
-                    .map(|x| match map.tile(Pos::new(x, y)) {
-                        Tile::Wall => '#',
-                        Tile::Floor => '.',
-                        Tile::StairsDown => '>',
-                        Tile::Legacy => ':',
-                    })
+                    .map(|x| map.tile(Pos::new(x, y)).glyph())
                     .collect::<String>()
             })
             .collect::<Vec<_>>()
@@ -484,6 +479,72 @@ mod tests {
         }
     }
 
+    /// Each layer's hazard is there, only there, and never in the way of
+    /// arriving or leaving.
+    fn hazards(l: &Level, layer: Layer, what: &str) {
+        let tiles: Vec<(Pos, Tile)> = (0..l.map.height())
+            .flat_map(|y| (0..l.map.width()).map(move |x| Pos::new(x, y)))
+            .map(|p| (p, l.map.tile(p)))
+            .collect();
+        let has = |t: Tile| tiles.iter().any(|(_, x)| *x == t);
+        let conveyors = has(Tile::ConveyorEast) || has(Tile::ConveyorWest);
+        assert_eq!(conveyors, layer == Layer::MessageQueue, "{what}: conveyors");
+        if layer != Layer::Kernel {
+            assert!(!has(Tile::Privileged), "{what}: Kernel space");
+        }
+        for (p, t) in &tiles {
+            if t.conveys().is_some() || *t == Tile::Privileged {
+                assert!(
+                    p.chebyshev(l.start) > 0 && *p != l.stairs,
+                    "{what}: {t:?} at {p:?}"
+                );
+            }
+        }
+        // The stairs can be reached without riding a conveyor or crossing
+        // Kernel space; off the Kernel, so can every other tile.
+        let safe = |t: Tile| t.is_walkable() && t != Tile::Privileged && t.conveys().is_none();
+        let way =
+            crate::dijkstra::DijkstraMap::compute(&l.map, &[(l.start, 0)], |p| safe(l.map.tile(p)));
+        assert_ne!(
+            way.get(l.stairs),
+            crate::dijkstra::UNREACHED,
+            "{what}: forced through"
+        );
+        if layer != Layer::Kernel {
+            for (p, t) in &tiles {
+                if safe(*t) {
+                    assert_ne!(
+                        way.get(*p),
+                        crate::dijkstra::UNREACHED,
+                        "{what}: {p:?} cut off"
+                    );
+                }
+            }
+        }
+        if layer == Layer::Kernel {
+            for r in &l.rooms {
+                assert_ne!(
+                    l.map.tile(r.center()),
+                    Tile::Privileged,
+                    "{what}: spawns in it"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn kernel_space_shows_up_on_most_kernels() {
+        let with = (0..200)
+            .filter(|s| {
+                let l = layer_level(*s, Layer::Kernel);
+                (0..l.map.height()).any(|y| {
+                    (0..l.map.width()).any(|x| l.map.tile(Pos::new(x, y)) == Tile::Privileged)
+                })
+            })
+            .count();
+        assert!(with >= 100, "{with} of 200");
+    }
+
     #[test]
     fn every_layer_is_sound_on_a_thousand_seeds() {
         for layer in Layer::ALL {
@@ -493,6 +554,7 @@ mod tests {
                 if layer != Layer::RootCause {
                     assert!(l.rooms.len() >= 4, "{layer:?} seed {seed}: few rooms");
                 }
+                hazards(&l, layer, &format!("{layer:?} seed {seed}"));
             }
         }
     }

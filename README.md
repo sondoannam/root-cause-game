@@ -35,6 +35,9 @@ works too: point at a tile to read what is there, click to walk to it. Walk into
 eight layers of the stack, one depth each: Frontend, API Gateway, Services,
 Message Queue, Database, Kernel, Legacy and the Root Cause. Each layer has its
 own map shape, and some rooms are vaults with loot behind a single door.
+The Message Queue's lanes are conveyors (`»` `«`) that carry whoever stands
+on them a tile each turn; cross where the shafts come in. Kernel space (`%`)
+hurts anything that isn't root, so run sudo first or lure bugs into it.
 Take the stairs on depth 8 to win (for now; the Root Cause itself comes later
 in phase 4). Every bug shows its next move on the map (`+` step,
 `!` hit, `*` blink, `~` leak) and, on screens 70 columns or wider, in a

@@ -389,7 +389,7 @@ impl Effects {
                         self.push_after(Effect::Hurt, delay);
                     }
                 }
-                Event::Burned { entity, .. } if entity == player => {
+                Event::Burned { entity, .. } | Event::Denied { entity, .. } if entity == player => {
                     self.push_after(Effect::Hurt, delay);
                 }
                 Event::Died { entity, at, .. } if entity != player && seen(at) => {

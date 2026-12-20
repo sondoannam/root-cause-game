@@ -199,7 +199,25 @@ impl MessageLog {
                     self.push(format!("You descend to the {layer}, depth {depth}."), false);
                 }
                 Event::NoStairsHere => self.push("There are no stairs here.".into(), false),
+                Event::Conveyed { entity, .. } if entity == player => {
+                    self.push("The queue carries you along.".into(), false);
+                }
+                Event::Denied {
+                    entity,
+                    kind,
+                    damage,
+                } => {
+                    if entity == player {
+                        self.push(
+                            format!("Permission denied: Kernel space takes {damage} from you."),
+                            true,
+                        );
+                    } else if game.entity(entity).is_some_and(|e| seen(e.pos)) {
+                        self.push(format!("Kernel space denies the {}.", kind.name()), false);
+                    }
+                }
                 Event::Moved { .. }
+                | Event::Conveyed { .. }
                 | Event::Bumped { .. }
                 | Event::Leaked { .. }
                 | Event::Freed { .. }
