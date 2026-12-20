@@ -78,11 +78,13 @@ impl Play {
             "You boot into the codebase. Find the stairs (>).".into(),
             false,
         );
+        let mut effects = Effects::default();
+        effects.reseed(seed);
         Self {
             game: Game::new_run(seed),
             log,
             mode: Mode::Play,
-            effects: Effects::default(),
+            effects,
         }
     }
 
@@ -90,6 +92,7 @@ impl Play {
     fn restart(&mut self, seed: u64) {
         let mut effects = std::mem::take(&mut self.effects);
         effects.skip();
+        effects.reseed(seed);
         *self = Self::new(seed);
         self.effects = effects;
     }
@@ -102,6 +105,30 @@ impl Play {
     /// The effects in flight, to change their settings.
     pub const fn effects_mut(&mut self) -> &mut Effects {
         &mut self.effects
+    }
+
+    /// Whether the screen changes on its own right now: an effect is
+    /// playing, or fire in sight flickers. Front ends redraw every
+    /// [`FrameRate::interval_ms`](crate::FrameRate::interval_ms) while it
+    /// holds, and wait for input otherwise.
+    pub fn is_animating(&self) -> bool {
+        if self.effects.is_busy() {
+            return true;
+        }
+        if self.effects.motion() == crate::fx::Motion::Still || self.game.is_over() {
+            return false;
+        }
+        let fields = self.game.fields();
+        !fields.is_calm() && {
+            let map = self.game.map();
+            let visible = self.game.visible();
+            (0..map.height()).any(|y| {
+                (0..map.width()).any(|x| {
+                    let p = Pos::new(x, y);
+                    fields.is_burning(p) && visible.is_visible(p)
+                })
+            })
+        }
     }
 
     /// Moves the effect clock to `now_ms`. Front ends call this before each
@@ -665,7 +692,11 @@ mod tests {
                     .and_then(|b| step_towards(game, me, b))
                     .map_or(Action::Wait, Action::Move);
                 play.handle(Command::Act(action), || unreachable!());
-                if play.effects().is_busy() {
+                let hit = play
+                    .effects()
+                    .active()
+                    .any(|(e, _)| matches!(e, crate::fx::Effect::HitFlash { .. }));
+                if hit {
                     return play;
                 }
             }
@@ -691,36 +722,16 @@ mod tests {
     }
 
     #[test]
-    fn a_blow_flashes_the_tile_hit_until_the_next_key() {
+    fn a_blow_shows_until_the_next_key() {
         use crate::fx::Effect;
-        use ratatui::style::Modifier;
         let mut play = first_blow();
-        let flashes: Vec<_> = play.effects().active().collect();
         assert!(
-            flashes
-                .iter()
-                .all(|(e, frame)| matches!(e, Effect::HitFlash { .. }) && *frame == 0)
+            play.effects()
+                .active()
+                .any(|(e, frame)| matches!(e, Effect::HitFlash { .. }) && frame == 0)
         );
-        // The flash only restyles cells: same glyphs, some cells reversed.
-        let (plain, lit) = (cells(&play, false), cells(&play, true));
-        let changed: Vec<_> = plain
-            .iter()
-            .zip(&lit)
-            .filter(|(a, b)| a != b)
-            .map(|(_, b)| b)
-            .collect();
-        assert!(
-            !changed.is_empty() && changed.len() <= flashes.len(),
-            "{flashes:?} {changed:?}"
-        );
-        for (a, b) in plain.iter().zip(&lit) {
-            assert_eq!(a.symbol(), b.symbol());
-        }
-        assert!(
-            changed
-                .iter()
-                .all(|c| c.modifier.contains(Modifier::REVERSED))
-        );
+        assert!(play.is_animating());
+        assert_ne!(cells(&play, true), cells(&play, false));
         // Any key, even one that does nothing, skips it.
         play.key(Key::Char('Z'), || unreachable!());
         assert!(!play.effects().is_busy());
@@ -728,12 +739,32 @@ mod tests {
     }
 
     #[test]
-    fn a_flash_plays_out_on_the_clock() {
+    fn a_blow_plays_out_on_the_clock() {
         let mut play = first_blow();
         play.tick(10_000);
         assert!(play.effects().is_busy());
-        play.tick(10_100);
-        assert!(!play.effects().is_busy(), "two frames at 30 fps");
+        play.tick(10_500);
+        assert!(
+            !play.effects().is_busy(),
+            "every effect is over in half a second"
+        );
+    }
+
+    #[test]
+    fn effects_change_nothing_in_the_run() {
+        use crate::fx::Motion;
+        // The keys that land seed 24's first blow, then a fight.
+        let keys = format!("....uuu{}n{}", ".".repeat(125), "n".repeat(20));
+        let run = |motion| {
+            let mut play = Play::new(24);
+            play.effects_mut().set_motion(motion);
+            for (i, c) in keys.chars().enumerate() {
+                play.tick(i as u64 * 40);
+                play.key(Key::Char(c), || 0);
+            }
+            format!("{:?}", play.game())
+        };
+        assert_eq!(run(Motion::Full), run(Motion::Still));
     }
 
     #[test]

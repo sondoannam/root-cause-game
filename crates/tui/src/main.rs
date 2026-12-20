@@ -31,8 +31,8 @@ fn run(terminal: &mut DefaultTerminal, mut play: Play, palette: Palette) -> io::
         })?;
         // While an effect plays, wake for its next frame; otherwise sleep
         // until there is input.
-        let effects = play.effects();
-        if effects.is_busy() && !event::poll(Duration::from_millis(effects.rate().interval_ms()))? {
+        let interval = Duration::from_millis(play.effects().rate().interval_ms());
+        if play.is_animating() && !event::poll(interval)? {
             continue;
         }
         // Resize events need no handling beyond the redraw at the top of the loop.

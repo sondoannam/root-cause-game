@@ -161,16 +161,16 @@ fn lock(screen: &Mutex<Screen>) -> std::sync::MutexGuard<'_, Screen> {
 }
 
 /// Redraws `screen` once per SSH frame while effects play, then stops.
-/// An effect frame over [`SSH_FRAME_BUDGET`] cuts the effects short, and
-/// the next frame shows the map without them.
-async fn animate(screen: Arc<Mutex<Screen>>) {
+/// An effect frame over `budget` bytes ([`SSH_FRAME_BUDGET`] outside tests)
+/// cuts the effects short, and the next frame shows the map without them.
+async fn animate(screen: Arc<Mutex<Screen>>, budget: usize) {
     loop {
         let interval = lock(&screen).play.effects().rate().interval_ms();
         tokio::time::sleep(Duration::from_millis(interval)).await;
         let mut s = lock(&screen);
         let now = s.now_ms();
         s.play.tick(now);
-        if !s.play.effects().is_busy() {
+        if !s.play.is_animating() {
             // One last frame without the effect, then rest. Deciding under
             // the lock means a key press that starts a new effect after this
             // sees `animating` false and starts a new animator.
@@ -179,7 +179,7 @@ async fn animate(screen: Arc<Mutex<Screen>>) {
             return;
         }
         match s.draw() {
-            Ok(bytes) if bytes > SSH_FRAME_BUDGET => s.play.effects_mut().cut_short(),
+            Ok(bytes) if bytes > budget => s.play.effects_mut().cut_short(),
             Ok(_) => {}
             Err(_) => {
                 s.animating = false;
@@ -235,9 +235,9 @@ impl Connection {
     fn draw(&self) -> Result<(), russh::Error> {
         let mut s = lock(&self.screen);
         s.draw()?;
-        if s.play.effects().is_busy() && !s.animating && s.out.is_some() {
+        if s.play.is_animating() && !s.animating && s.out.is_some() {
             s.animating = true;
-            tokio::spawn(animate(Arc::clone(&self.screen)));
+            tokio::spawn(animate(Arc::clone(&self.screen), SSH_FRAME_BUDGET));
         }
         Ok(())
     }
@@ -494,6 +494,26 @@ mod tests {
         assert!(!s.play.effects().is_busy());
         drop(s);
         assert!(bytes(&mut rx) > 0, "the flash was taken off");
+    }
+
+    #[tokio::test]
+    async fn an_effect_frame_over_budget_cuts_the_effects_short() {
+        let (conn, mut rx) = started(80, 24);
+        conn.draw().unwrap();
+        {
+            let mut s = lock(&conn.screen);
+            let at = s.play.game().player_pos();
+            let from = root_cause_core::Pos::new(at.x - 3, at.y);
+            // A trail fades every frame, so each frame costs bytes.
+            s.play.effects_mut().push(Effect::Trail { from, to: at });
+            s.draw().unwrap();
+            s.animating = true;
+        }
+        bytes(&mut rx);
+        animate(Arc::clone(&conn.screen), 1).await;
+        let s = lock(&conn.screen);
+        assert_eq!(s.play.effects().times_cut(), 1);
+        assert!(!s.play.effects().is_busy() && !s.animating);
     }
 
     #[test]

@@ -209,7 +209,7 @@
         "One snapshot per effect at a fixed frame",
         "Same seed plays the same with effects on or off"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "p3-lighting",

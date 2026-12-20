@@ -64,6 +64,9 @@ pub struct Palette {
     pub water: Color,
     /// Thick fog.
     pub fog: Color,
+    /// Behind the map for a moment when the player is hurt; `None` where a
+    /// full tint would not read, and the map's edges pulse instead.
+    pub hurt_tint: Option<Color>,
 }
 
 impl Palette {
@@ -87,6 +90,7 @@ impl Palette {
                 flood: Color::Rgb(130, 180, 255),
                 water: Color::Rgb(18, 40, 84),
                 fog: Color::Rgb(150, 160, 172),
+                hurt_tint: Some(Color::Rgb(72, 14, 18)),
             },
             ColorMode::Ansi256 => Self {
                 player: Color::Indexed(221),
@@ -105,6 +109,7 @@ impl Palette {
                 flood: Color::Indexed(111),
                 water: Color::Indexed(17),
                 fog: Color::Indexed(250),
+                hurt_tint: Some(Color::Indexed(52)),
             },
             ColorMode::Ansi16 => Self {
                 player: Color::LightYellow,
@@ -123,6 +128,7 @@ impl Palette {
                 flood: Color::LightBlue,
                 water: Color::Blue,
                 fog: Color::Gray,
+                hurt_tint: None,
             },
         }
     }

@@ -3,6 +3,14 @@
 One entry per session, newest first, five lines at most: what changed, what was
 verified and how, what is next.
 
+## 2026-12-20: phase 3, juice
+
+- Thrown items fly, NullPointers leave a trail, dying bugs and breaking
+  packages burst, fire flickers, the @ blinks and the map tints red when hurt
+  (edges pulse over SSH and in 16 colors). Particles use the cosmetic stream.
+- Verified: a test per effect, effects-on/off runs identical, bench (SSH
+  pulse 650 B), bot 78/100, tmux run of seed 24 shows and clears the tint.
+
 ## 2026-12-20: phase 3, animation layer
 
 - Owner approved the phase 3 list. `ui::fx`: effect queue on a front-end
