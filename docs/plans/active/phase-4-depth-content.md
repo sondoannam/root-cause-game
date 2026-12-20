@@ -4,8 +4,8 @@ Date: 2026-12-20
 
 ## Status
 
-Proposed. Waiting for the owner to approve the feature list and the design
-defaults below.
+Approved by the owner on 2026-12-20 (all eight features, with the defaults
+below). In progress.
 
 ## Outcome
 
@@ -143,7 +143,7 @@ earlier step moves them.
 
 ## Progress
 
-- [ ] Owner approves the feature list and the defaults.
+- [x] Owner approves the feature list and the defaults (2026-12-20).
 
 ## Validation
 
