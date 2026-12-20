@@ -195,7 +195,8 @@ impl MessageLog {
                     self.push("You find the root cause. The build is green.".into(), false)
                 }
                 Event::Descended { depth } => {
-                    self.push(format!("You descend to depth {depth}."), false);
+                    let layer = root_cause_core::Layer::at_depth(depth).name();
+                    self.push(format!("You descend to the {layer}, depth {depth}."), false);
                 }
                 Event::NoStairsHere => self.push("There are no stairs here.".into(), false),
                 Event::Moved { .. }

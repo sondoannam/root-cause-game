@@ -6,7 +6,7 @@ use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Paragraph, Widget, Wrap};
 use root_cause_core::{
-    Cause, Dir, FrameKind, Game, Intent, IntentKind, ItemKind, Kind, Outcome, Pos, Tile,
+    Cause, Dir, FrameKind, Game, Intent, IntentKind, ItemKind, Kind, MAX_DEPTH, Outcome, Pos, Tile,
 };
 
 use crate::fx::{Effect, Effects, FrameRate, Tone};
@@ -635,10 +635,18 @@ impl<'a> GameView<'a> {
             })
             .collect();
         bugs.sort_by_key(|(_, e)| e.pos.chebyshev(player));
-        let mut lines = vec![Line::styled(
-            "In sight",
-            Style::new().fg(p.status).add_modifier(Modifier::BOLD),
-        )];
+        let layer = self.game.layer();
+        let mut lines = vec![
+            Line::styled(
+                format!("{} {}/{MAX_DEPTH}", layer.name(), layer.depth()),
+                Style::new().fg(p.player).add_modifier(Modifier::BOLD),
+            ),
+            Line::default(),
+            Line::styled(
+                "In sight",
+                Style::new().fg(p.status).add_modifier(Modifier::BOLD),
+            ),
+        ];
         if bugs.is_empty() {
             lines.push(Line::styled("no bugs", Style::new().fg(p.dim)));
         }

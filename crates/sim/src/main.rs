@@ -92,8 +92,19 @@ fn choose(game: &Game, explore: bool) -> Action {
         return first_step_to_stairs(game).map_or(Action::Wait, Action::Move);
     }
     // Like a player: walk to the stairs once seen (`>`), explore until
-    // then (`x`).
-    if let Some(dir) = game.stairs_step().or_else(|| game.explore_step()) {
+    // then (`x`). Seen stairs with no way there (a Memory Leak's block on
+    // them or across the way) mean breaking through, not exploring on: the
+    // two pull opposite ways and the bot would pace forever.
+    let stairs_known = game
+        .explored()
+        .iter()
+        .any(|p| game.map().tile(p) == Tile::StairsDown);
+    let step = match game.stairs_step() {
+        Some(dir) => Some(dir),
+        None if stairs_known => None,
+        None => game.explore_step(),
+    };
+    if let Some(dir) = step {
         return Action::Move(dir);
     }
     // Both stuck, most likely behind a Memory Leak's blocks: break through

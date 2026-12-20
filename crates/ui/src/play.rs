@@ -925,7 +925,7 @@ mod tests {
                 .collect()
         };
         assert!(text.contains("process exited with code 0"), "{text}");
-        assert!(text.contains("root cause found at depth 5"), "{text}");
+        assert!(text.contains("root cause found at depth 8"), "{text}");
     }
 
     #[test]
