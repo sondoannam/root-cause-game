@@ -5,8 +5,9 @@ you are a debug process descending the call stack to find the root cause.
 Bugs are monsters, and every bug is a mechanic: a Heisenbug only moves when you
 are not looking at it, a Race Condition acts twice, a Memory Leak keeps growing.
 
-Status: pre-alpha. Phase 1, the first playable run, is built and waiting for
-playtests.
+Status: pre-alpha. Phases 0 to 3 are built: a full five-floor run with ten
+bug types, items, fire, fog and flood, then effects, light, auto-explore, the
+mouse, changeable keys and accessibility options. Waiting for playtests.
 
 ## Play
 
