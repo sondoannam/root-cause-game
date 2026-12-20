@@ -11,11 +11,14 @@ mod browser {
     use ratzilla::ratatui::layout::Rect;
     use ratzilla::{DomBackend, WebRenderer};
     use root_cause_ui::{
-        ColorMode, Command, GameView, Key, Mode, Mouse, MouseKind, Palette, Play, command_for,
+        ColorMode, Command, GameView, Key, Keymap, Mode, Mouse, MouseKind, Palette, Play,
     };
     use wasm_bindgen::JsCast;
     use wasm_bindgen::closure::Closure;
     use web_sys::{KeyboardEvent, MouseEvent};
+
+    /// Where the keys file lives in the browser's local storage.
+    const KEYS_ITEM: &str = "root-cause.keys";
 
     /// A DOM `keydown`, as the shared [`Key`].
     fn decode(event: &KeyboardEvent) -> Option<Key> {
@@ -84,6 +87,18 @@ mod browser {
         // A fresh seed per page load; the core itself never reads a clock.
         let seed = web_sys::js_sys::Date::now().to_bits();
         let play = Rc::new(RefCell::new(Play::new(seed)));
+        // Keys changed on the help screen are kept in the browser's storage.
+        let storage = web_sys::window().and_then(|w| w.local_storage().ok().flatten());
+        if let Some(text) = storage
+            .as_ref()
+            .and_then(|s| s.get_item(KEYS_ITEM).ok().flatten())
+        {
+            let mut play = play.borrow_mut();
+            match Keymap::parse(&text) {
+                Ok(keymap) => play.set_keymap(keymap),
+                Err(why) => play.note(format!("Saved keys: {why}; using the default keys.")),
+            }
+        }
 
         // Keys are read on the whole window rather than through Ratzilla's
         // grid handler: Ratzilla 0.3.1 rebuilds the grid element after a
@@ -98,13 +113,21 @@ mod browser {
                 let Some(key) = decode(&event) else { return };
                 // A browser tab has nothing to quit to: q is ignored, and Esc
                 // only closes menus.
-                let quits =
-                    play.mode() == Mode::Play && matches!(command_for(key), Some(Command::Quit));
+                let quits = play.mode() == Mode::Play
+                    && matches!(play.keymap().command(key), Some(Command::Quit));
                 if quits {
                     return;
                 }
                 event.prevent_default();
                 play.key(key, || web_sys::js_sys::Date::now().to_bits());
+                if let Some(text) = play.take_keymap_change() {
+                    let saved = storage
+                        .as_ref()
+                        .is_some_and(|s| s.set_item(KEYS_ITEM, &text).is_ok());
+                    if !saved {
+                        play.note("Could not save keys; they last until you leave.".into());
+                    }
+                }
             }
         });
         let window = web_sys::window().ok_or_else(|| io::Error::other("no window"))?;

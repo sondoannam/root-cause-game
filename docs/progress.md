@@ -3,6 +3,14 @@
 One entry per session, newest first, five lines at most: what changed, what was
 verified and how, what is next.
 
+## 2026-12-20: phase 3, keys and help
+
+- `ui::Keymap`: every binding and its keys; `?` lists them and rebinds one
+  (a key with another meaning is refused). Saved to a keys file (terminal),
+  browser storage (web); the status line hints follow the keymap.
+- Verified: round-trip, conflict and bad-file tests; help snapshot; rebind
+  in tmux wrote `east = w right` and `w` moved east.
+
 ## 2026-12-20: phase 3, look and mouse
 
 - `;` look cursor and mouse hover describe a tile (who, plan, HP, item,

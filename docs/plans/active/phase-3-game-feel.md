@@ -81,7 +81,8 @@ help, accessibility options.
   to find the stairs and meets more bugs on the way.
 - [x] Inspect and mouse: `;` look, hover description, click to walk or hit;
   terminal, SSH (SGR reports) and browser.
-- [ ] Keybinds and help.
+- [x] Keybinds and help: `?` screen rebinds in game on every surface; keys
+  file for the terminal, local storage in the browser, per session over SSH.
 - [ ] Accessibility options.
 
 ## Validation

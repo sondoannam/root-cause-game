@@ -1,6 +1,12 @@
-//! Local terminal front end: `root-cause [--seed N]`.
+//! Local terminal front end: `root-cause [--seed N] [--keys FILE]`.
+//!
+//! Keys changed on the help screen (`?`) are saved to a keys file and read
+//! back at the next start: `--keys FILE`, else `keys.conf` in
+//! `$XDG_CONFIG_HOME/root-cause`, `~/.config/root-cause` or, on Windows,
+//! `%APPDATA%\root-cause`.
 
 use std::io;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use ratatui::DefaultTerminal;
@@ -10,10 +16,10 @@ use ratatui::crossterm::event::{
 };
 use ratatui::crossterm::execute;
 use ratatui::layout::{Position, Rect};
-use root_cause_ui::{ColorMode, Flow, GameView, Key, Mouse, MouseKind, Palette, Play};
+use root_cause_ui::{ColorMode, Flow, GameView, Key, Keymap, Mouse, MouseKind, Palette, Play};
 
 fn main() -> io::Result<()> {
-    let seed = parse_seed(std::env::args().skip(1)).unwrap_or_else(|message| {
+    let args = parse_args(std::env::args().skip(1)).unwrap_or_else(|message| {
         eprintln!("{message}");
         std::process::exit(2);
     });
@@ -21,16 +27,66 @@ fn main() -> io::Result<()> {
         std::env::var("COLORTERM").ok().as_deref(),
         std::env::var("TERM").ok().as_deref(),
     );
-    let play = Play::new(seed);
+    let mut play = Play::new(args.seed);
+    let keys = args.keys.or_else(default_keys_file);
+    if let Some(path) = &keys {
+        load_keys(&mut play, path);
+    }
     ratatui::run(|terminal| {
         execute!(io::stdout(), EnableMouseCapture)?;
-        let result = run(terminal, play, Palette::new(mode));
+        let result = run(terminal, play, Palette::new(mode), keys.as_deref());
         execute!(io::stdout(), DisableMouseCapture)?;
         result
     })
 }
 
-fn run(terminal: &mut DefaultTerminal, mut play: Play, palette: Palette) -> io::Result<()> {
+/// The keys file used when `--keys` is not given.
+fn default_keys_file() -> Option<PathBuf> {
+    let var = |name| {
+        std::env::var_os(name)
+            .filter(|v| !v.is_empty())
+            .map(PathBuf::from)
+    };
+    let dir = var("XDG_CONFIG_HOME")
+        .or_else(|| var("HOME").map(|h| h.join(".config")))
+        .or_else(|| var("APPDATA"))?;
+    Some(dir.join("root-cause").join("keys.conf"))
+}
+
+/// Uses the keys in `path`, if it exists. A file that cannot be read or
+/// says something wrong leaves the default keys, and the log says why.
+fn load_keys(play: &mut Play, path: &Path) {
+    let text = match std::fs::read_to_string(path) {
+        Ok(text) => text,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return,
+        Err(e) => {
+            play.note(format!("{}: {e}; using the default keys.", path.display()));
+            return;
+        }
+    };
+    match Keymap::parse(&text) {
+        Ok(keymap) => play.set_keymap(keymap),
+        Err(why) => play.note(format!(
+            "{}: {why}; using the default keys.",
+            path.display()
+        )),
+    }
+}
+
+/// Writes `text` to the keys file at `path`, making its folder if needed.
+fn save_keys(path: &Path, text: &str) -> io::Result<()> {
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    std::fs::write(path, text)
+}
+
+fn run(
+    terminal: &mut DefaultTerminal,
+    mut play: Play,
+    palette: Palette,
+    keys: Option<&Path>,
+) -> io::Result<()> {
     let start = Instant::now();
     let now_ms = || u64::try_from(start.elapsed().as_millis()).unwrap_or(u64::MAX);
     loop {
@@ -68,6 +124,16 @@ fn run(terminal: &mut DefaultTerminal, mut play: Play, palette: Palette) -> io::
         if play.key(key, fresh_seed) == Flow::Quit {
             return Ok(());
         }
+        if let Some(text) = play.take_keymap_change() {
+            match keys {
+                Some(path) => {
+                    if let Err(e) = save_keys(path, &text) {
+                        play.note(format!("Could not save keys to {}: {e}", path.display()));
+                    }
+                }
+                None => play.note("No place to save keys; they last until you quit.".into()),
+            }
+        }
     }
 }
 
@@ -104,8 +170,15 @@ fn decode_mouse(mouse: MouseEvent) -> Option<Mouse> {
 }
 
 /// `--seed N`; without it, a fresh seed from the clock.
-fn parse_seed(mut args: impl Iterator<Item = String>) -> Result<u64, String> {
-    parse_seed_or(args.by_ref(), fresh_seed)
+/// What the command line asked for.
+#[derive(Debug, PartialEq, Eq)]
+struct Args {
+    seed: u64,
+    keys: Option<PathBuf>,
+}
+
+fn parse_args(mut args: impl Iterator<Item = String>) -> Result<Args, String> {
+    parse_args_or(args.by_ref(), fresh_seed)
 }
 
 /// A seed for a new run. Front ends may use the clock; the core never does.
@@ -117,11 +190,12 @@ fn fresh_seed() -> u64 {
         })
 }
 
-fn parse_seed_or(
+fn parse_args_or(
     mut args: impl Iterator<Item = String>,
     default: impl FnOnce() -> u64,
-) -> Result<u64, String> {
+) -> Result<Args, String> {
     let mut seed = None;
+    let mut keys = None;
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "--seed" => {
@@ -132,13 +206,17 @@ fn parse_seed_or(
                         .map_err(|_| format!("--seed: not a number: {value}"))?,
                 );
             }
+            "--keys" => keys = Some(PathBuf::from(args.next().ok_or("--keys needs a file")?)),
             "-h" | "--help" => {
-                return Err("usage: root-cause [--seed N]\nkeys: hjkl/yubn or arrows move, > descends, x explores, ; looks, . waits, q quits; the mouse shows what is under it and a click walks there".into());
+                return Err("usage: root-cause [--seed N] [--keys FILE]\nkeys: ? lists them all and changes them; hjkl/yubn or arrows move, > descends, x explores, ; looks, . waits, q quits; the mouse shows what is under it and a click walks there".into());
             }
             other => return Err(format!("unknown argument: {other} (try --help)")),
         }
     }
-    Ok(seed.unwrap_or_else(default))
+    Ok(Args {
+        seed: seed.unwrap_or_else(default),
+        keys,
+    })
 }
 
 #[cfg(test)]
@@ -153,12 +231,45 @@ mod tests {
     }
 
     #[test]
-    fn seed_argument() {
-        assert_eq!(parse_seed_or(args(&[]), || 42), Ok(42));
-        assert_eq!(parse_seed(args(&["--seed", "7"])), Ok(7));
-        assert!(parse_seed(args(&["--seed"])).is_err());
-        assert!(parse_seed(args(&["--seed", "x"])).is_err());
-        assert!(parse_seed(args(&["--nope"])).is_err());
+    fn arguments() {
+        let seed = |list: &[&str]| parse_args(args(list)).map(|a| a.seed);
+        assert_eq!(parse_args_or(args(&[]), || 42).map(|a| a.seed), Ok(42));
+        assert_eq!(seed(&["--seed", "7"]), Ok(7));
+        assert!(seed(&["--seed"]).is_err());
+        assert!(seed(&["--seed", "x"]).is_err());
+        assert!(seed(&["--nope"]).is_err());
+        assert_eq!(
+            parse_args_or(args(&["--keys", "k.conf"]), || 1),
+            Ok(Args {
+                seed: 1,
+                keys: Some(PathBuf::from("k.conf"))
+            })
+        );
+        assert!(seed(&["--keys"]).is_err());
+    }
+
+    #[test]
+    fn keys_are_saved_and_read_back() {
+        let dir = std::env::temp_dir().join(format!("rc-keys-{}", std::process::id()));
+        let path = dir.join("nested").join("keys.conf");
+        let _ = std::fs::remove_dir_all(&dir);
+        let mut play = Play::new(1);
+        load_keys(&mut play, &path);
+        assert_eq!(play.keymap(), &Keymap::default(), "no file, default keys");
+        let mut keys = Keymap::default();
+        keys.bind(root_cause_ui::Binding::Explore, Key::Char('z'))
+            .unwrap();
+        save_keys(&path, &keys.to_text()).unwrap();
+        load_keys(&mut play, &path);
+        assert_eq!(play.keymap(), &keys);
+        // A broken file leaves the keys alone and says why.
+        std::fs::write(&path, "explore = x\nwait = x\n").unwrap();
+        let mut fresh = Play::new(1);
+        load_keys(&mut fresh, &path);
+        assert_eq!(fresh.keymap(), &Keymap::default());
+        let last = fresh.log().recent(1)[0].text.clone();
+        assert!(last.contains("x is bound to both"), "{last}");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

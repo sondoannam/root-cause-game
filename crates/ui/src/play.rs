@@ -3,7 +3,8 @@
 use root_cause_core::{Action, Dir, Game, ItemKind, Kind, Pos, Tile};
 
 use crate::fx::Effects;
-use crate::input::{Command, Key, Mouse, MouseKind, command_for};
+use crate::input::{Command, Key, Mouse, MouseKind};
+use crate::keymap::{Binding, Keymap, key_name};
 use crate::log::MessageLog;
 
 /// What keys mean right now.
@@ -17,6 +18,14 @@ pub enum Mode {
     Aim {
         /// The slot being used.
         slot: usize,
+    },
+    /// The list of keys, where they can be changed.
+    Help {
+        /// The binding the cursor is on, an index into
+        /// [`Binding::ALL`](crate::Binding::ALL).
+        selected: usize,
+        /// Whether the next key press becomes its key.
+        rebinding: bool,
     },
     /// Moving a cursor over the map to read what is there.
     Look {
@@ -159,6 +168,11 @@ pub struct Play {
     effects: Effects,
     travel: Option<Travel>,
     hover: Option<Pos>,
+    keymap: Keymap,
+    /// The keys changed since the front end last saved them.
+    keymap_changed: bool,
+    /// A line for the help screen: what the last rebinding did.
+    help_note: Option<String>,
 }
 
 impl Play {
@@ -178,16 +192,49 @@ impl Play {
             effects,
             travel: None,
             hover: None,
+            keymap: Keymap::default(),
+            keymap_changed: false,
+            help_note: None,
         }
     }
 
-    /// Starts a new run from `seed`, keeping the effect settings.
+    /// Starts a new run from `seed`, keeping the effect settings and keys.
     fn restart(&mut self, seed: u64) {
         let mut effects = std::mem::take(&mut self.effects);
         effects.skip();
         effects.reseed(seed);
+        let keymap = std::mem::take(&mut self.keymap);
+        let changed = self.keymap_changed;
         *self = Self::new(seed);
         self.effects = effects;
+        self.keymap = keymap;
+        self.keymap_changed = changed;
+    }
+
+    /// Which keys do what.
+    pub const fn keymap(&self) -> &Keymap {
+        &self.keymap
+    }
+
+    /// Uses `keymap` from now on, as loaded by the front end.
+    pub fn set_keymap(&mut self, keymap: Keymap) {
+        self.keymap = keymap;
+    }
+
+    /// The keys file to save, once after each change on the help screen.
+    pub fn take_keymap_change(&mut self) -> Option<String> {
+        std::mem::take(&mut self.keymap_changed).then(|| self.keymap.to_text())
+    }
+
+    /// What the last change on the help screen did.
+    pub fn help_note(&self) -> Option<&str> {
+        self.help_note.as_deref()
+    }
+
+    /// Adds a line to the message log, for a front end's own news (say, a
+    /// keys file it could not read).
+    pub fn note(&mut self, text: String) {
+        self.log.push(text, false);
     }
 
     /// The effects in flight.
@@ -240,6 +287,60 @@ impl Play {
             }
             Some(_) => {}
         }
+    }
+
+    /// A key on the help screen: arrows (or the move keys) choose a binding,
+    /// Enter asks for its new key, Esc or the help key closes.
+    fn help_key(&mut self, key: Key, selected: usize, rebinding: bool) {
+        let last = Binding::ALL.len() - 1;
+        let binding = Binding::ALL[selected.min(last)];
+        if rebinding {
+            self.mode = Mode::Help {
+                selected,
+                rebinding: false,
+            };
+            self.help_note = Some(match key {
+                Key::Esc => "Unchanged.".into(),
+                key => match self.keymap.bind(binding, key) {
+                    Ok(()) => {
+                        self.keymap_changed = true;
+                        format!("{} is now {}.", binding.name(), key_name(key))
+                    }
+                    Err(why) => why,
+                },
+            });
+            return;
+        }
+        let command = self.keymap.command(key);
+        let selected =
+            match (key, command) {
+                (Key::Esc, _) | (_, Some(Command::Help)) => {
+                    self.mode = Mode::Play;
+                    return;
+                }
+                (Key::Enter, _) => {
+                    self.mode = Mode::Help {
+                        selected,
+                        rebinding: true,
+                    };
+                    self.help_note = Some(format!(
+                        "Press the new key for {} (Esc keeps the old one).",
+                        binding.name()
+                    ));
+                    return;
+                }
+                (Key::Up, _) | (_, Some(Command::Act(Action::Move(Dir::N)))) => {
+                    selected.checked_sub(1).unwrap_or(last)
+                }
+                (Key::Down, _) | (_, Some(Command::Act(Action::Move(Dir::S)))) => {
+                    if selected >= last { 0 } else { selected + 1 }
+                }
+                _ => selected,
+            };
+        self.mode = Mode::Help {
+            selected,
+            rebinding: false,
+        };
     }
 
     /// The tile the mouse is over, if it is over the map.
@@ -395,7 +496,7 @@ impl Play {
     }
 
     /// Handles one key press. In menus, letters pick a slot and Esc backs
-    /// out; everywhere else the keymap in [`command_for`] applies.
+    /// out; everywhere else the [`Keymap`] applies.
     pub fn key(&mut self, key: Key, fresh_seed: impl FnOnce() -> u64) -> Flow {
         // Input never waits for an animation (decision 0007).
         self.effects.skip();
@@ -405,7 +506,7 @@ impl Play {
             return Flow::Continue;
         }
         match self.mode {
-            Mode::Play => match command_for(key) {
+            Mode::Play => match self.keymap.command(key) {
                 Some(command) => self.handle(command, fresh_seed),
                 None => Flow::Continue,
             },
@@ -439,11 +540,18 @@ impl Play {
                 }
                 Flow::Continue
             }
+            Mode::Help {
+                selected,
+                rebinding,
+            } => {
+                self.help_key(key, selected, rebinding);
+                Flow::Continue
+            }
             Mode::Look { cursor } => {
                 match key {
                     Key::Esc | Key::Enter | Key::Char(';' | 'q') => self.mode = Mode::Play,
                     _ => {
-                        if let Some(Command::Act(Action::Move(dir))) = command_for(key) {
+                        if let Some(Command::Act(Action::Move(dir))) = self.keymap.command(key) {
                             let next = cursor.step(dir);
                             if self.game.map().contains(next) {
                                 self.mode = Mode::Look { cursor: next };
@@ -461,7 +569,7 @@ impl Play {
                     }
                     Key::Esc => self.mode = Mode::Play,
                     _ => {
-                        if let Some(Command::Act(Action::Move(dir))) = command_for(key) {
+                        if let Some(Command::Act(Action::Move(dir))) = self.keymap.command(key) {
                             let next = cursor.step(dir);
                             if self.game.map().contains(next) {
                                 self.mode = Mode::Target { slot, cursor: next };
@@ -473,7 +581,7 @@ impl Play {
             }
             Mode::Aim { slot } => {
                 self.mode = Mode::Play;
-                if let Some(Command::Act(Action::Move(dir))) = command_for(key) {
+                if let Some(Command::Act(Action::Move(dir))) = self.keymap.command(key) {
                     self.act(Action::Use {
                         slot,
                         dir: Some(dir),
@@ -533,6 +641,14 @@ impl Play {
             }
             Command::Act(action) => {
                 self.act(action);
+                Flow::Continue
+            }
+            Command::Help => {
+                self.help_note = None;
+                self.mode = Mode::Help {
+                    selected: 0,
+                    rebinding: false,
+                };
                 Flow::Continue
             }
             Command::Look if self.game.is_over() => {
@@ -1451,6 +1567,108 @@ mod tests {
             mouse(&mut play, far, MouseKind::Clicked);
             assert_eq!(play.travelling(), None);
             assert_eq!(play.game().player_pos(), here);
+        }
+    }
+
+    mod keys {
+        use super::*;
+        use crate::keymap::{Binding, Keymap};
+
+        fn press(play: &mut Play, keys: &[Key]) {
+            for k in keys {
+                play.key(*k, || 9);
+            }
+        }
+
+        fn help_screen(play: &Play) -> String {
+            let palette = crate::Palette::new(crate::ColorMode::TrueColor);
+            let mut terminal =
+                ratatui::Terminal::new(ratatui::backend::TestBackend::new(80, 24)).unwrap();
+            terminal
+                .draw(|f| f.render_widget(crate::GameView::of(play, palette), f.area()))
+                .unwrap();
+            format!("{}", terminal.backend())
+        }
+
+        #[test]
+        fn question_mark_lists_every_key() {
+            let mut play = Play::new(1);
+            play.key(Key::Char('?'), || unreachable!());
+            assert_eq!(
+                play.mode(),
+                Mode::Help {
+                    selected: 0,
+                    rebinding: false
+                }
+            );
+            insta::assert_snapshot!("help_screen", help_screen(&play));
+            play.key(Key::Esc, || unreachable!());
+            assert_eq!(play.mode(), Mode::Play);
+        }
+
+        #[test]
+        fn a_key_is_changed_on_the_help_screen_and_saved_once() {
+            let mut play = Play::new(1);
+            // Down to `explore` (the eleventh binding), Enter, then `z`.
+            let explore = Binding::ALL
+                .iter()
+                .position(|b| *b == Binding::Explore)
+                .unwrap();
+            press(&mut play, &[Key::Char('?')]);
+            press(&mut play, &vec![Key::Down; explore]);
+            press(&mut play, &[Key::Enter, Key::Char('z')]);
+            assert_eq!(play.help_note(), Some("explore is now z."));
+            assert!(help_screen(&play).contains("explore is now z."));
+            press(&mut play, &[Key::Esc]);
+            assert_eq!(
+                play.keymap().command(Key::Char('z')),
+                Some(Command::Explore)
+            );
+            assert_eq!(play.keymap().command(Key::Char('x')), None);
+            let saved = play.take_keymap_change().expect("a change to save");
+            assert_eq!(Keymap::parse(&saved).as_ref(), Ok(play.keymap()));
+            assert_eq!(play.take_keymap_change(), None, "only once");
+            // The new keys outlive the run.
+            play.restart(5);
+            assert_eq!(
+                play.keymap().command(Key::Char('z')),
+                Some(Command::Explore)
+            );
+        }
+
+        #[test]
+        fn a_clashing_key_is_refused_with_a_message() {
+            let mut play = Play::new(1);
+            press(&mut play, &[Key::Char('?'), Key::Enter, Key::Char('x')]);
+            assert_eq!(
+                play.help_note(),
+                Some("x is already explore; free it first.")
+            );
+            assert_eq!(play.keymap(), &Keymap::default());
+            assert_eq!(play.take_keymap_change(), None);
+            // Esc while asked for a key keeps the old one.
+            press(&mut play, &[Key::Enter, Key::Esc]);
+            assert_eq!(play.help_note(), Some("Unchanged."));
+            assert!(matches!(play.mode(), Mode::Help { .. }));
+        }
+
+        #[test]
+        fn moves_follow_the_keymap_everywhere() {
+            let mut play = Play::new(1);
+            let mut keys = Keymap::default();
+            keys.bind(Binding::Move(root_cause_core::Dir::E), Key::Char('w'))
+                .unwrap();
+            play.set_keymap(keys);
+            let me = play.game().player_pos();
+            press(&mut play, &[Key::Char(';'), Key::Char('w')]);
+            assert_eq!(
+                play.mode(),
+                Mode::Look {
+                    cursor: me.step(root_cause_core::Dir::E)
+                }
+            );
+            press(&mut play, &[Key::Esc, Key::Char('l')]);
+            assert_eq!(play.game().player_pos(), me, "l moves no more");
         }
     }
 }

@@ -31,4 +31,4 @@ expression: terminal.backend()
 "                                                                          │                         "
 " You boot into the codebase. Find the stairs (>).                                                   "
 "                                                                                                    "
-" HP 20/20  depth 1  turn 67  seed 0  hjkl/arrows move  > descend  . wait  g get  i use  t throw  d d"
+" HP 20/20  depth 1  turn 67  seed 0  ? keys  x explore  > descend  . wait  g get  i use  t throw  d "

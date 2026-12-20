@@ -10,6 +10,7 @@ use root_cause_core::{
 };
 
 use crate::fx::{Effect, Effects, FrameRate, Tone};
+use crate::keymap::{Binding, Keymap, key_name};
 use crate::light::Light;
 use crate::log::MessageLog;
 use crate::palette::Palette;
@@ -35,6 +36,8 @@ pub struct GameView<'a> {
     /// A tile being looked at, and whether with the look cursor (else the
     /// mouse is over it).
     look: Option<(Pos, bool)>,
+    keymap: Option<&'a Keymap>,
+    help_note: Option<&'a str>,
     mode: Mode,
     palette: Palette,
     quit_hint: bool,
@@ -48,6 +51,8 @@ impl<'a> GameView<'a> {
             log: None,
             effects: None,
             look: None,
+            keymap: None,
+            help_note: None,
             mode: Mode::Play,
             palette,
             quit_hint: true,
@@ -63,6 +68,8 @@ impl<'a> GameView<'a> {
                 Mode::Look { cursor } => Some((cursor, true)),
                 _ => play.hover().map(|p| (p, false)),
             },
+            keymap: Some(play.keymap()),
+            help_note: play.help_note(),
             mode: play.mode(),
             ..Self::new(play.game(), palette)
         }
@@ -146,16 +153,8 @@ impl<'a> GameView<'a> {
                 " any key: new run",
                 Style::new().fg(p.danger).add_modifier(Modifier::BOLD),
             )
-        } else if self.quit_hint {
-            Span::styled(
-                " hjkl/arrows move  > descend  . wait  g get  i use  t throw  d drop  q quit",
-                Style::new().fg(p.dim),
-            )
         } else {
-            Span::styled(
-                " hjkl/arrows move  > descend  . wait  g get  i use  t throw  d drop",
-                Style::new().fg(p.dim),
-            )
+            Span::styled(self.key_hints(), Style::new().fg(p.dim))
         };
         // Health and the turn come first: a 20-digit seed must not push them
         // off a 40-column screen.
@@ -483,6 +482,82 @@ impl<'a> GameView<'a> {
         Paragraph::new(lines)
             .block(ratatui::widgets::Block::bordered().border_style(Style::new().fg(p.dim)))
             .render(rect, buf);
+    }
+
+    /// The status line's reminder of the main keys, as they are bound now,
+    /// the help key first so it shows on any width.
+    fn key_hints(&self) -> String {
+        let default = Keymap::default();
+        let keymap = self.keymap.unwrap_or(&default);
+        let mut hints = String::new();
+        for (binding, label) in [
+            (Binding::Help, "keys"),
+            (Binding::Explore, "explore"),
+            (Binding::Descend, "descend"),
+            (Binding::Wait, "wait"),
+            (Binding::PickUp, "get"),
+            (Binding::Use, "use"),
+            (Binding::Throw, "throw"),
+            (Binding::Drop, "drop"),
+            (Binding::Quit, "quit"),
+        ] {
+            if binding == Binding::Quit && !self.quit_hint {
+                continue;
+            }
+            if let Some(key) = keymap.keys_of(binding).first() {
+                hints.push_str(&format!(" {} {label} ", key_name(*key)));
+            }
+        }
+        hints
+    }
+
+    /// Every binding with its keys and what it does; the chosen one is
+    /// highlighted, and the bottom line says how to change it.
+    fn render_help(&self, selected: usize, rebinding: bool, area: Rect, buf: &mut Buffer) {
+        let p = self.palette;
+        let default = Keymap::default();
+        let keymap = self.keymap.unwrap_or(&default);
+        ratatui::widgets::Clear.render(area, buf);
+        let mut lines = vec![Line::styled(
+            "Keys",
+            Style::new().fg(p.status).add_modifier(Modifier::BOLD),
+        )];
+        for (i, binding) in Binding::ALL.iter().enumerate() {
+            let keys: Vec<String> = keymap
+                .keys_of(*binding)
+                .iter()
+                .map(|k| key_name(*k))
+                .collect();
+            let keys = if keys.is_empty() {
+                "(none)".to_string()
+            } else {
+                keys.join(" ")
+            };
+            let mut style = Style::new().fg(p.status);
+            if i == selected {
+                style = style.add_modifier(Modifier::REVERSED);
+            }
+            lines.push(Line::from(vec![
+                Span::styled(format!(" {:<10} ", binding.name()), style),
+                Span::styled(
+                    format!("{keys:<13}"),
+                    Style::new().fg(p.player).add_modifier(Modifier::BOLD),
+                ),
+                Span::styled(
+                    format!(" {}", binding.description()),
+                    Style::new().fg(p.dim),
+                ),
+            ]));
+        }
+        let hint = if rebinding {
+            self.help_note.unwrap_or("Press the new key.").to_string()
+        } else {
+            let base = "up/down choose, Enter changes a key, Esc closes";
+            self.help_note
+                .map_or(base.to_string(), |n| format!("{n}  {base}"))
+        };
+        lines.push(Line::styled(hint, Style::new().fg(p.item)));
+        Paragraph::new(lines).render(area, buf);
     }
 
     fn render_sidebar(&self, area: Rect, buf: &mut Buffer) {
@@ -923,6 +998,17 @@ impl Widget for GameView<'_> {
         self.render_status(status_area, buf);
         if let Mode::Menu(purpose) = self.mode {
             self.render_menu(purpose, map_area, buf);
+        }
+        if let Mode::Help {
+            selected,
+            rebinding,
+        } = self.mode
+        {
+            let help_area = Rect {
+                height: area.height - 1,
+                ..area
+            };
+            self.render_help(selected, rebinding, help_area, buf);
         }
     }
 }
