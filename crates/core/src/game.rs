@@ -1445,7 +1445,7 @@ impl Game {
                 });
             }
             IntentKind::Blink => {
-                let free = self.entity_at(target).is_none();
+                let free = self.is_free(target);
                 let e = &mut self.entities[id];
                 e.ai = Ai::Blink {
                     charge: 0,
@@ -1896,6 +1896,11 @@ impl Game {
             });
             self.harm(id, FIRE_DAMAGE, Cause::Fire, false, events);
         }
+        if !self.is_over() {
+            // After the fire, so a transaction whose last bug just burned
+            // commits this turn.
+            self.answer_locks(events);
+        }
         self.fields
             .tick(&self.map, self.rng.stream(Stream::Environment));
         for (p, turns) in std::mem::take(&mut self.kindling) {
@@ -1946,9 +1951,8 @@ impl Game {
 
     /// Rate-limited doors count the turns someone stands in them and shut
     /// for a while once the doorway is clear; timeout doors shut for good
-    /// once the depth's time is up; a transaction room's doors lock while
-    /// the player is inside with bugs and open once none is left. Nobody is
-    /// ever shut in a doorway.
+    /// once the depth's time is up. Nobody is ever shut in a doorway.
+    /// Transaction locks are answered after the fire, in `answer_locks`.
     fn answer_doors(&mut self, events: &mut Vec<Event>) {
         // Turns on this depth, counting the one ending now.
         let elapsed = (self.turn + 1).saturating_sub(self.arrived);
@@ -1961,26 +1965,8 @@ impl Game {
                 turns: TIMEOUT_WARNING,
             });
         }
-        // A transaction holds while the player is in its room with bugs.
-        let me = self.player_pos();
-        let player = self.player;
-        let holding: Vec<Rect> = self
-            .locks
-            .iter()
-            .copied()
-            .filter(|r| r.contains(me))
-            .filter(|r| {
-                self.entities.iter().any(|(id, e)| {
-                    id != player
-                        && e.is_present()
-                        && e.kind != Kind::LeakedBlock
-                        && r.contains(e.pos)
-                })
-            })
-            .collect();
         let at: Vec<Pos> = self.doors.keys().copied().collect();
         for p in at {
-            let held = holding.iter().any(|r| r.grown().contains(p));
             let occupied = self.entity_at(p).is_some();
             let Some(door) = self.doors.get_mut(&p) else {
                 continue;
@@ -2008,6 +1994,47 @@ impl Game {
                         kind: DoorKind::RateLimit,
                     });
                 }
+                DoorKind::Timeout if !door.is_shut() && !occupied && elapsed >= TIMEOUT_TURNS => {
+                    door.shut_for = u8::MAX;
+                    self.map.set(p, Tile::ShutDoor);
+                    events.push(Event::DoorShut {
+                        at: p,
+                        kind: DoorKind::Timeout,
+                    });
+                }
+                _ => {}
+            }
+        }
+    }
+
+    /// Locks a transaction room's doors while the player is inside with
+    /// bugs, and opens them once none is left. Nobody is shut in a doorway.
+    fn answer_locks(&mut self, events: &mut Vec<Event>) {
+        // A transaction holds while the player is in its room with bugs.
+        let me = self.player_pos();
+        let player = self.player;
+        let holding: Vec<Rect> = self
+            .locks
+            .iter()
+            .copied()
+            .filter(|r| r.contains(me))
+            .filter(|r| {
+                self.entities.iter().any(|(id, e)| {
+                    id != player
+                        && e.is_present()
+                        && e.kind != Kind::LeakedBlock
+                        && r.contains(e.pos)
+                })
+            })
+            .collect();
+        let at: Vec<Pos> = self.doors.keys().copied().collect();
+        for p in at {
+            let held = holding.iter().any(|r| r.grown().contains(p));
+            let occupied = self.entity_at(p).is_some();
+            let Some(door) = self.doors.get_mut(&p) else {
+                continue;
+            };
+            match door.kind {
                 DoorKind::Lock if held && !door.is_shut() && !occupied => {
                     door.shut_for = u8::MAX;
                     self.map.set(p, Tile::ShutDoor);
@@ -2022,14 +2049,6 @@ impl Game {
                     events.push(Event::DoorOpened {
                         at: p,
                         kind: DoorKind::Lock,
-                    });
-                }
-                DoorKind::Timeout if !door.is_shut() && !occupied && elapsed >= TIMEOUT_TURNS => {
-                    door.shut_for = u8::MAX;
-                    self.map.set(p, Tile::ShutDoor);
-                    events.push(Event::DoorShut {
-                        at: p,
-                        kind: DoorKind::Timeout,
                     });
                 }
                 _ => {}
@@ -3015,6 +3034,44 @@ mod tests {
         assert_eq!(game.map().tile(door), Tile::ShutDoor);
         game.entities.remove(bug);
         let events = game.apply(Action::Wait);
+        assert!(events.contains(&Event::DoorOpened {
+            at: door,
+            kind: DoorKind::Lock
+        }));
+        assert_eq!(game.map().tile(door), Tile::Door);
+    }
+
+    /// A transaction whose last bug burns commits on the same turn.
+    #[test]
+    fn transactions_commit_when_the_last_bug_burns() {
+        let (map, start) = Map::parse(
+            "\
+#########
+#@./....#
+###.#####
+#########",
+        )
+        .unwrap();
+        let mut game = Game::new(1, map, start);
+        let door = Pos::new(3, 1);
+        game.doors.insert(door, Door::new(DoorKind::Lock));
+        game.locks.push(Rect {
+            x: 4,
+            y: 1,
+            w: 4,
+            h: 1,
+        });
+        let at = Pos::new(7, 1);
+        let bug = add(&mut game, Kind::InfiniteLoop, at, Ai::Heisen);
+        game.entities[bug].asleep = true;
+        for _ in 0..3 {
+            game.apply(Action::Move(Dir::E));
+        }
+        assert_eq!(game.map().tile(door), Tile::ShutDoor);
+        game.entities[bug].hp = 1;
+        game.fields.ignite(at, FIRE_MAX_TURNS);
+        let events = game.apply(Action::Wait);
+        assert!(!game.entities.contains_key(bug), "burned");
         assert!(events.contains(&Event::DoorOpened {
             at: door,
             kind: DoorKind::Lock
