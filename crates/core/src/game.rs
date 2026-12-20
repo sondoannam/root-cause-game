@@ -150,6 +150,9 @@ pub enum Event {
         target_kind: Kind,
         /// Hit points taken.
         damage: i32,
+        /// Where the target stood, so a front end can show the hit even
+        /// when it killed.
+        at: Pos,
     },
     /// An entity ran out of hit points. For the player, the run is over.
     Died {
@@ -159,6 +162,8 @@ pub enum Event {
         kind: Kind,
         /// What killed it.
         killer: Cause,
+        /// Where it died.
+        at: Pos,
     },
     /// A Fork Bomb copied itself.
     Forked {
@@ -1692,6 +1697,7 @@ impl Game {
             target,
             target_kind: self.entities[target].kind,
             damage,
+            at: self.entities[target].pos,
         });
         self.harm(
             target,
@@ -1732,6 +1738,7 @@ impl Game {
             entity: target,
             kind: target_kind,
             killer: cause,
+            at: self.entities[target].pos,
         });
         if target == self.player {
             self.outcome = Some(Outcome::Died { killer: cause });
@@ -2144,7 +2151,8 @@ mod tests {
         assert!(events.contains(&Event::Died {
             entity: id,
             kind: Kind::Player,
-            killer: Cause::Bug(Kind::InfiniteLoop)
+            killer: Cause::Bug(Kind::InfiniteLoop),
+            at: Pos::new(2, 1),
         }));
         assert!(!events.iter().any(|e| matches!(e, Event::TurnEnded { .. })));
         assert!(game.is_over());
@@ -2922,7 +2930,8 @@ mod tests {
         assert!(events.contains(&Event::Died {
             entity: b,
             kind: Kind::LeakedBlock,
-            killer: Cause::Fire
+            killer: Cause::Fire,
+            at: Pos::new(7, 2),
         }));
         assert!(game.entity(a).is_none() && game.entity(b).is_none());
         assert!(game.entity(far).is_some());

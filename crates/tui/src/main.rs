@@ -1,6 +1,7 @@
 //! Local terminal front end: `root-cause [--seed N]`.
 
 use std::io;
+use std::time::{Duration, Instant};
 
 use ratatui::DefaultTerminal;
 use ratatui::crossterm::event::{self, Event, KeyCode, KeyEvent, KeyModifiers};
@@ -20,11 +21,20 @@ fn main() -> io::Result<()> {
 }
 
 fn run(terminal: &mut DefaultTerminal, mut play: Play, palette: Palette) -> io::Result<()> {
+    let start = Instant::now();
+    let now_ms = || u64::try_from(start.elapsed().as_millis()).unwrap_or(u64::MAX);
     loop {
+        play.tick(now_ms());
         terminal.draw(|frame| {
             let view = GameView::of(&play, palette);
             frame.render_widget(view, frame.area());
         })?;
+        // While an effect plays, wake for its next frame; otherwise sleep
+        // until there is input.
+        let effects = play.effects();
+        if effects.is_busy() && !event::poll(Duration::from_millis(effects.rate().interval_ms()))? {
+            continue;
+        }
         // Resize events need no handling beyond the redraw at the top of the loop.
         let Event::Key(key) = event::read()? else {
             continue;

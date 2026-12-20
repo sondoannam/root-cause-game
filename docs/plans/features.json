@@ -198,7 +198,7 @@
         "SSH frame bytes under 8 KB in a test",
         "Render bench runs in CI"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "p3-juice",

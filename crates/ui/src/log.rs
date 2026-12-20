@@ -70,6 +70,7 @@ impl MessageLog {
                     target,
                     target_kind,
                     damage,
+                    ..
                 } => {
                     let involves_player = attacker == player || target == player;
                     let pos = game.entity(attacker).or(game.entity(target)).map(|e| e.pos);

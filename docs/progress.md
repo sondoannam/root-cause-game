@@ -3,6 +3,13 @@
 One entry per session, newest first, five lines at most: what changed, what was
 verified and how, what is next.
 
+## 2026-12-20: phase 3, animation layer
+
+- Owner approved the phase 3 list. `ui::fx`: effect queue on a front-end
+  clock (30 fps, 20 over SSH), skipped by any key; first effect a hit flash.
+- SSH draws effect frames from a timer through one ordered writer task.
+- Verified: unit, session and SSH tests; bench `--check` in CI (flash 60 B).
+
 ## 2026-12-19: phase 2, Fork Bomb and Zombie Process; phase 2 built
 
 - Fork Bomb copies itself every 5 actions (cap 6); Zombie Process rises unless

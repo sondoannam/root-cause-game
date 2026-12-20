@@ -37,6 +37,12 @@ mod browser {
         })
     }
 
+    /// Milliseconds on the page's clock, for effects.
+    fn now_ms() -> u64 {
+        // Whole milliseconds since 1970 fit a u64 for a very long time.
+        web_sys::js_sys::Date::now().max(0.0) as u64
+    }
+
     fn js_error(context: &str) -> impl Fn(wasm_bindgen::JsValue) -> io::Error + '_ {
         move |e| io::Error::other(format!("{context}: {e:?}"))
     }
@@ -75,8 +81,12 @@ mod browser {
 
         let terminal = Terminal::new(DomBackend::new()?)?;
         let palette = Palette::new(ColorMode::TrueColor);
+        // Ratzilla calls this on every animation frame the browser offers;
+        // effects advance in whole frames of 30 per second (decision 0007),
+        // and frames where nothing changed write nothing to the page.
         terminal.draw_web(move |f| {
-            let play = play.borrow();
+            let mut play = play.borrow_mut();
+            play.tick(now_ms());
             let view = GameView::of(&play, palette).without_quit_hint();
             f.render_widget(view, f.area());
         });

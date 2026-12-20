@@ -52,6 +52,9 @@ jobs:
       - name: Bot plays 100 seeded runs (feature p1-core-loop)
         if: runner.os == 'Linux'
         run: cargo run --release --locked -p root-cause-sim -- --runs 100
+      - name: Frames stay within budget (decision 0007)
+        if: runner.os == 'Linux'
+        run: cargo bench --locked -p root-cause-tui --bench render -- --check
 
   web:
     name: web (wasm + headless browser)
