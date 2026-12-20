@@ -34,14 +34,16 @@ pub enum Command {
     OpenDrop,
     /// Open the inventory to throw an item.
     OpenThrow,
+    /// Walk on alone towards whatever is still unexplored.
+    Explore,
     /// Leave the game.
     Quit,
 }
 
 /// The default keymap: vi-keys (`hjkl` plus `yubn` for diagonals), arrows,
-/// the number row as a numpad, `.` or `5` to wait, `>` to descend, `g` to pick
-/// up, `i` or `a` to use an item, `d` to drop one, `t` to throw one, `q`, Esc
-/// or Ctrl+C to quit.
+/// the number row as a numpad, `.` or `5` to wait, `>` to descend (or walk to
+/// known stairs), `x` to explore, `g` to pick up, `i` or `a` to use an item,
+/// `d` to drop one, `t` to throw one, `q`, Esc or Ctrl+C to quit.
 pub fn command_for(key: Key) -> Option<Command> {
     use Command::{Act, Quit};
     let dir = |d| Some(Act(Action::Move(d)));
@@ -61,6 +63,7 @@ pub fn command_for(key: Key) -> Option<Command> {
         Key::Char('i' | 'a') => Some(Command::OpenUse),
         Key::Char('d') => Some(Command::OpenDrop),
         Key::Char('t') => Some(Command::OpenThrow),
+        Key::Char('x') => Some(Command::Explore),
         Key::Char('q') | Key::Esc | Key::CtrlC => Some(Quit),
         Key::Char(_) | Key::Enter => None,
     }

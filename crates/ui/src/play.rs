@@ -1,6 +1,6 @@
 //! A session: the run, its log, and what keys do when the run is over.
 
-use root_cause_core::{Action, Game, ItemKind, Kind, Pos};
+use root_cause_core::{Action, Game, ItemKind, Kind, Pos, Tile};
 
 use crate::fx::Effects;
 use crate::input::{Command, Key, command_for};
@@ -51,6 +51,83 @@ pub fn slot_letter(slot: usize) -> char {
         .map_or('?', char::from)
 }
 
+/// Where the player is walking on their own.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Goal {
+    /// Towards the nearest unexplored tile (`x`).
+    Explore,
+    /// To the stairs already seen (`>` away from them).
+    Stairs,
+}
+
+/// A walk in progress, one step per frame.
+#[derive(Clone, Debug)]
+struct Travel {
+    goal: Goal,
+    /// When the next step is due, once the clock has ticked.
+    next_at: Option<u64>,
+}
+
+/// What the player knows before a travel step, to tell what changed.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Watch {
+    hp: i32,
+    items: Vec<Pos>,
+}
+
+/// What the player knows after a travel step.
+#[derive(Clone, Debug)]
+struct Seen {
+    watch: Watch,
+    bug: Option<Kind>,
+    over: bool,
+    on_stairs: bool,
+}
+
+/// Why a walk ended after a step.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Stop {
+    /// The run ended.
+    Over,
+    /// A bug came into sight.
+    Bug(Kind),
+    /// The player lost hit points; the log already says how.
+    Hurt,
+    /// An item came into sight.
+    Item,
+    /// The stairs were reached.
+    Arrived,
+}
+
+impl Stop {
+    fn message(self) -> Option<String> {
+        match self {
+            Self::Over | Self::Hurt => None,
+            Self::Bug(kind) => Some(format!("You see a {}.", kind.name())),
+            Self::Item => Some("You spot something.".into()),
+            Self::Arrived => Some("You reach the stairs.".into()),
+        }
+    }
+}
+
+/// Whether a walk towards `goal` should end, given what the player knew
+/// before a step and after it. The first reason that holds wins.
+fn why_stop(goal: Goal, before: &Watch, after: &Seen) -> Option<Stop> {
+    if after.over {
+        Some(Stop::Over)
+    } else if let Some(kind) = after.bug {
+        Some(Stop::Bug(kind))
+    } else if after.watch.hp < before.hp {
+        Some(Stop::Hurt)
+    } else if after.watch.items.iter().any(|p| !before.items.contains(p)) {
+        Some(Stop::Item)
+    } else if goal == Goal::Stairs && after.on_stairs {
+        Some(Stop::Arrived)
+    } else {
+        None
+    }
+}
+
 /// What the front end should do after a command.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Flow {
@@ -68,6 +145,7 @@ pub struct Play {
     log: MessageLog,
     mode: Mode,
     effects: Effects,
+    travel: Option<Travel>,
 }
 
 impl Play {
@@ -85,6 +163,7 @@ impl Play {
             log,
             mode: Mode::Play,
             effects,
+            travel: None,
         }
     }
 
@@ -112,7 +191,7 @@ impl Play {
     /// [`FrameRate::interval_ms`](crate::FrameRate::interval_ms) while it
     /// holds, and wait for input otherwise.
     pub fn is_animating(&self) -> bool {
-        if self.effects.is_busy() {
+        if self.effects.is_busy() || self.travel.is_some() {
             return true;
         }
         if self.effects.motion() == crate::fx::Motion::Still || self.game.is_over() {
@@ -135,6 +214,109 @@ impl Play {
     /// draw.
     pub fn tick(&mut self, now_ms: u64) {
         self.effects.tick(now_ms);
+        let interval = self.effects.rate().interval_ms();
+        let Some(travel) = &mut self.travel else {
+            return;
+        };
+        match travel.next_at {
+            None => travel.next_at = Some(now_ms.saturating_add(interval)),
+            Some(at) if now_ms >= at => {
+                travel.next_at = Some(now_ms.saturating_add(interval));
+                self.travel_step();
+            }
+            Some(_) => {}
+        }
+    }
+
+    /// Where the player is walking on their own, if anywhere.
+    pub fn travelling(&self) -> Option<Goal> {
+        self.travel.as_ref().map(|t| t.goal)
+    }
+
+    /// Starts walking towards `goal`: the first step now, the rest one per
+    /// frame on [`Play::tick`], or all at once when effects are still.
+    fn start_travel(&mut self, goal: Goal) {
+        if let Some(kind) = self.bug_in_sight() {
+            self.log
+                .push(format!("Not with a {} in sight.", kind.name()), false);
+            return;
+        }
+        self.travel = Some(Travel {
+            goal,
+            next_at: None,
+        });
+        self.travel_step();
+        if self.effects.motion() == crate::fx::Motion::Still {
+            while self.travel.is_some() {
+                self.travel_step();
+            }
+        }
+    }
+
+    /// A bug the player can see, other than a leaked block.
+    fn bug_in_sight(&self) -> Option<Kind> {
+        let game = &self.game;
+        game.entities()
+            .find(|(id, e)| {
+                *id != game.player()
+                    && e.kind != Kind::LeakedBlock
+                    && e.is_present()
+                    && game.visible().is_visible(e.pos)
+            })
+            .map(|(_, e)| e.kind)
+    }
+
+    fn watch(&self) -> Watch {
+        let visible = self.game.visible();
+        Watch {
+            hp: self.game.player_hp().0,
+            items: self
+                .game
+                .items()
+                .filter(|(p, _)| visible.is_visible(*p))
+                .map(|(p, _)| p)
+                .collect(),
+        }
+    }
+
+    /// Takes one step of the walk, and ends it when something needs the
+    /// player: a bug in sight, a new item in sight, a hit, the goal reached.
+    fn travel_step(&mut self) {
+        let Some(goal) = self.travelling() else {
+            return;
+        };
+        let step = match goal {
+            Goal::Explore => self.game.explore_step(),
+            Goal::Stairs => self.game.stairs_step(),
+        };
+        let Some(dir) = step else {
+            self.travel = None;
+            let on_stairs = self.game.map().tile(self.game.player_pos()) == Tile::StairsDown;
+            let text = match goal {
+                Goal::Stairs if on_stairs => "You reach the stairs.",
+                Goal::Stairs => "Something is in the way to the stairs.",
+                Goal::Explore if self.game.stairs_step().is_some() || on_stairs => {
+                    "Nothing left to explore here. Press > to walk to the stairs."
+                }
+                Goal::Explore => "Nothing left to explore that you can reach.",
+            };
+            self.log.push(text.into(), false);
+            return;
+        };
+        let before = self.watch();
+        self.act(Action::Move(dir));
+        let after = Seen {
+            watch: self.watch(),
+            bug: self.bug_in_sight(),
+            over: self.game.is_over(),
+            on_stairs: self.game.map().tile(self.game.player_pos()) == Tile::StairsDown,
+        };
+        if let Some(stop) = why_stop(goal, &before, &after) {
+            self.travel = None;
+            if let Some(text) = stop.message() {
+                self.log.push(text, false);
+            }
+        }
     }
 
     /// The current run.
@@ -157,6 +339,11 @@ impl Play {
     pub fn key(&mut self, key: Key, fresh_seed: impl FnOnce() -> u64) -> Flow {
         // Input never waits for an animation (decision 0007).
         self.effects.skip();
+        // A key stops a walk, and does nothing else.
+        if self.travel.take().is_some() {
+            self.log.push("You stop.".into(), false);
+            return Flow::Continue;
+        }
         match self.mode {
             Mode::Play => match command_for(key) {
                 Some(command) => self.handle(command, fresh_seed),
@@ -262,8 +449,24 @@ impl Play {
                 self.restart(fresh_seed());
                 Flow::Continue
             }
+            // `>` away from the stairs walks to them, once they are known.
+            Command::Act(Action::Descend)
+                if self.game.map().tile(self.game.player_pos()) != Tile::StairsDown
+                    && self.game.stairs_step().is_some() =>
+            {
+                self.start_travel(Goal::Stairs);
+                Flow::Continue
+            }
             Command::Act(action) => {
                 self.act(action);
+                Flow::Continue
+            }
+            Command::Explore if self.game.is_over() => {
+                self.restart(fresh_seed());
+                Flow::Continue
+            }
+            Command::Explore => {
+                self.start_travel(Goal::Explore);
                 Flow::Continue
             }
             Command::OpenUse | Command::OpenDrop | Command::OpenThrow if self.game.is_over() => {
@@ -815,5 +1018,196 @@ mod tests {
         play.restart(2);
         assert_eq!(play.effects().rate(), FrameRate::SSH);
         assert_eq!(play.effects().motion(), Motion::Still);
+    }
+
+    mod travel {
+        use super::super::{Goal, Seen, Stop, Watch, why_stop};
+        use super::*;
+
+        /// The first seed whose run starts with no bug in sight.
+        fn quiet_start() -> Play {
+            (0..100)
+                .map(Play::new)
+                .find(|p| p.bug_in_sight().is_none())
+                .expect("a quiet start")
+        }
+
+        /// Ticks the clock until the walk ends, at most `frames` frames.
+        fn walk_on(play: &mut Play, frames: u64) {
+            let interval = play.effects().rate().interval_ms();
+            for i in 1..=frames {
+                if play.travelling().is_none() {
+                    return;
+                }
+                play.tick(i * interval);
+            }
+        }
+
+        fn last_message(play: &Play) -> String {
+            play.log()
+                .recent(1)
+                .last()
+                .map(|m| m.text.clone())
+                .unwrap_or_default()
+        }
+
+        #[test]
+        fn x_walks_one_step_per_frame_until_something_needs_the_player() {
+            let mut play = quiet_start();
+            let start = play.game().player_pos();
+            play.key(Key::Char('x'), || unreachable!());
+            assert_eq!(play.travelling(), Some(Goal::Explore));
+            assert!(play.is_animating());
+            assert_ne!(play.game().player_pos(), start, "the first step is at once");
+            // One tick starts the clock; the next step waits a frame.
+            let turn = play.game().turn();
+            play.tick(1_000);
+            assert_eq!(play.game().turn(), turn);
+            play.tick(1_000 + play.effects().rate().interval_ms());
+            assert!(play.game().turn() > turn || play.travelling().is_none());
+            walk_on(&mut play, 2_000);
+            assert_eq!(play.travelling(), None, "it stopped");
+            let text = last_message(&play);
+            assert!(
+                text.starts_with("You see a")
+                    || text == "You spot something."
+                    || text.starts_with("Nothing left")
+                    || play.game().is_over(),
+                "{text}"
+            );
+        }
+
+        #[test]
+        fn a_bug_in_sight_ends_a_walk_and_refuses_a_new_one() {
+            let mut play = (0..100)
+                .find_map(|seed| {
+                    let mut play = Play::new(seed);
+                    if play.bug_in_sight().is_some() {
+                        return None;
+                    }
+                    play.key(Key::Char('x'), || unreachable!());
+                    walk_on(&mut play, 2_000);
+                    last_message(&play).starts_with("You see a").then_some(play)
+                })
+                .expect("some walk meets a bug");
+            assert!(play.bug_in_sight().is_some());
+            let turn = play.game().turn();
+            play.key(Key::Char('x'), || unreachable!());
+            assert_eq!(play.travelling(), None);
+            assert_eq!(play.game().turn(), turn, "no step taken");
+            assert!(last_message(&play).starts_with("Not with a"));
+        }
+
+        #[test]
+        fn any_key_stops_a_walk_and_does_nothing_else() {
+            let mut play = quiet_start();
+            play.key(Key::Char('x'), || unreachable!());
+            assert!(play.travelling().is_some());
+            let (pos, turn) = (play.game().player_pos(), play.game().turn());
+            play.key(Key::Char('l'), || unreachable!());
+            assert_eq!(play.travelling(), None);
+            assert_eq!((play.game().player_pos(), play.game().turn()), (pos, turn));
+            assert_eq!(last_message(&play), "You stop.");
+        }
+
+        #[test]
+        fn still_motion_walks_the_whole_way_in_one_key() {
+            let mut play = quiet_start();
+            play.effects_mut().set_motion(crate::fx::Motion::Still);
+            play.key(Key::Char('x'), || unreachable!());
+            assert_eq!(play.travelling(), None);
+            assert!(play.game().turn() > 1);
+        }
+
+        #[test]
+        fn greater_than_walks_to_known_stairs_and_stops_on_them() {
+            // Explore with nothing in the way until the stairs are known.
+            let mut play = (0..200)
+                .find_map(|seed| {
+                    let mut play = Play::new(seed);
+                    play.effects_mut().set_motion(crate::fx::Motion::Still);
+                    for _ in 0..20 {
+                        if play.game().stairs_step().is_some() {
+                            break;
+                        }
+                        if play.bug_in_sight().is_some() {
+                            return None;
+                        }
+                        play.key(Key::Char('x'), || unreachable!());
+                    }
+                    (play.game().stairs_step().is_some() && play.bug_in_sight().is_none())
+                        .then_some(play)
+                })
+                .expect("some seed finds its stairs in peace");
+            let depth = play.game().depth();
+            play.key(Key::Char('>'), || unreachable!());
+            if last_message(&play) == "You reach the stairs." {
+                assert_eq!(
+                    play.game().map().tile(play.game().player_pos()),
+                    Tile::StairsDown
+                );
+                assert_eq!(play.game().depth(), depth, "walking there does not descend");
+                play.key(Key::Char('>'), || unreachable!());
+                assert_eq!(play.game().depth(), depth + 1, "on them, > descends");
+            } else {
+                // Interrupted on the way: that is a stop rule, not a failure.
+                assert!(play.travelling().is_none());
+            }
+        }
+
+        #[test]
+        fn each_stop_rule() {
+            let watch = |hp, items: &[(i32, i32)]| Watch {
+                hp,
+                items: items.iter().map(|&(x, y)| Pos::new(x, y)).collect(),
+            };
+            let seen = |w: Watch| Seen {
+                watch: w,
+                bug: None,
+                over: false,
+                on_stairs: false,
+            };
+            let before = watch(10, &[(1, 1)]);
+            assert_eq!(
+                why_stop(Goal::Explore, &before, &seen(watch(10, &[(1, 1)]))),
+                None
+            );
+            assert_eq!(
+                why_stop(Goal::Explore, &before, &seen(watch(9, &[(1, 1)]))),
+                Some(Stop::Hurt)
+            );
+            assert_eq!(
+                why_stop(Goal::Explore, &before, &seen(watch(10, &[(1, 1), (2, 2)]))),
+                Some(Stop::Item)
+            );
+            assert_eq!(
+                why_stop(Goal::Explore, &before, &seen(watch(10, &[]))),
+                None,
+                "an item going out of sight is no reason"
+            );
+            let bug = Seen {
+                bug: Some(Kind::NullPointer),
+                ..seen(watch(9, &[]))
+            };
+            assert_eq!(
+                why_stop(Goal::Explore, &before, &bug),
+                Some(Stop::Bug(Kind::NullPointer)),
+                "a bug outranks a hit"
+            );
+            let stairs = Seen {
+                on_stairs: true,
+                ..seen(watch(10, &[(1, 1)]))
+            };
+            assert_eq!(why_stop(Goal::Explore, &before, &stairs), None);
+            assert_eq!(
+                why_stop(Goal::Stairs, &before, &stairs),
+                Some(Stop::Arrived)
+            );
+            let over = Seen {
+                over: true,
+                ..stairs
+            };
+            assert_eq!(why_stop(Goal::Stairs, &before, &over), Some(Stop::Over));
+        }
     }
 }

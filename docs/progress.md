@@ -3,6 +3,14 @@
 One entry per session, newest first, five lines at most: what changed, what was
 verified and how, what is next.
 
+## 2026-12-20: phase 3, auto-explore and travel
+
+- `x` explores and `>` walks to seen stairs, a step a frame; any key, a bug
+  or item in sight, or a hit stops it. Core `explore_step`/`stairs_step`
+  route round whoever is in the way. Bot `--explore` mode added to CI.
+- Verified: a test per stop rule; exploring bot 39/100, 0 stuck (the
+  whole-map bot stays the balance baseline, 78/100).
+
 ## 2026-12-20: phase 3, lighting
 
 - `ui::light`: the player's light falls off in four rings, fire warms and

@@ -18,6 +18,7 @@ pub mod items;
 pub mod map;
 pub mod mapgen;
 pub mod rng;
+pub mod travel;
 
 pub use field::Fields;
 pub use game::{
