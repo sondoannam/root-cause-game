@@ -266,6 +266,100 @@
         "Options persist"
       ],
       "passes": true
+    },
+    {
+      "id": "p4-layers",
+      "phase": 4,
+      "priority": 1,
+      "description": "Eight layers, one per depth, each with its own generator, palette and signature hazard; hand-made vaults.",
+      "verify": [
+        "Every layer over 1,000 seeds is connected with reachable stairs and nothing in a wall",
+        "Snapshot per layer",
+        "Bot still finishes"
+      ],
+      "passes": false
+    },
+    {
+      "id": "p4-threat-budget",
+      "phase": 4,
+      "priority": 2,
+      "description": "Bugs spawn from a per-depth threat budget; out-of-depth bugs are always announced and marked.",
+      "verify": [
+        "Budget tests per depth over many seeds",
+        "Every out-of-depth spawn logs a warning and draws its marker"
+      ],
+      "passes": false
+    },
+    {
+      "id": "p4-bestiary-a",
+      "phase": 4,
+      "priority": 3,
+      "description": "Eight new bugs, each with a mechanic no other bug has.",
+      "verify": [
+        "One rule test per bug",
+        "Bestiary updated",
+        "Bot sims never get stuck"
+      ],
+      "passes": false
+    },
+    {
+      "id": "p4-bestiary-b",
+      "phase": 4,
+      "priority": 4,
+      "description": "Eight more bugs, including Legacy Code, which can't be killed.",
+      "verify": [
+        "One rule test per bug",
+        "Bestiary updated",
+        "Bot sims never get stuck"
+      ],
+      "passes": false
+    },
+    {
+      "id": "p4-items",
+      "phase": 4,
+      "priority": 5,
+      "description": "Seventeen new items and two equipment slots (tool and wear).",
+      "verify": [
+        "One test per item",
+        "Packages stay unidentified until used or identified"
+      ],
+      "passes": false
+    },
+    {
+      "id": "p4-roles",
+      "phase": 4,
+      "priority": 6,
+      "description": "Four starting roles (Frontend, Backend, SRE, Data), each with a kit and one skill on a cooldown.",
+      "verify": [
+        "A test per skill",
+        "Role picker on all three surfaces",
+        "Bot plays each role"
+      ],
+      "passes": false
+    },
+    {
+      "id": "p4-boss",
+      "phase": 4,
+      "priority": 7,
+      "description": "The Root Cause boss on depth 8; fixing it wins the run.",
+      "verify": [
+        "Boss rule tests",
+        "A scripted win in a test",
+        "Win screen snapshot"
+      ],
+      "passes": false
+    },
+    {
+      "id": "p4-balance",
+      "phase": 4,
+      "priority": 8,
+      "description": "Balance pass from thousands of bot runs per role.",
+      "verify": [
+        "Bot reports per role and per depth",
+        "Deaths spread across depths",
+        "Numbers recorded in the plan's Result"
+      ],
+      "passes": false
     }
   ]
 }
