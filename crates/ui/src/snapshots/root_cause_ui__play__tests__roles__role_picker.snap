@@ -1,0 +1,28 @@
+---
+source: crates/ui/src/play.rs
+expression: picker_screen(&play).backend()
+---
+"Who are you on this incident?                                                   "
+"                                                                                "
+" 1 Frontend   starts with a log file and a rubber duck                          "
+"      skill Hot Reload: swap places with a bug in sight                         "
+" 2 Backend    starts with 25 HP and a mechanical keyboard                       "
+"      skill Retry: your next blow lands twice                                   "
+" 3 SRE        starts with a fire extinguisher and a runbook                     "
+"      skill Rollback: back to where you stood 3 turns ago, with the HP you had  "
+" 4 Data       starts with two packages, already identified                      "
+"      skill Query: see every bug on the depth for a turn                        "
+"                                                                                "
+"Skills come back 30 turns after you use them.                                   "
+"                                                                                "
+"                                                                                "
+"                                                                                "
+"                                                                                "
+"                                                                                "
+"                                                                                "
+"                                                                                "
+"                                                                                "
+"                                                                                "
+"                                                                                "
+"                                                                                "
+" HP 20/20  depth 1  turn 0  seed 7  pick a role: arrows or 1-4, Enter starts    "

@@ -246,6 +246,23 @@ impl MessageLog {
                 Event::Rotted { at } if seen(at) => {
                     self.push("A wall rots into legacy floor.".into(), false);
                 }
+                Event::Skilled { role } => self.push(
+                    match role {
+                        root_cause_core::Role::Frontend => {
+                            "Hot Reload: you and the bug swap places.".into()
+                        }
+                        root_cause_core::Role::Backend => {
+                            "Retry: your next blow lands twice.".into()
+                        }
+                        root_cause_core::Role::Sre => {
+                            "Rollback: you are back where you stood three turns ago.".into()
+                        }
+                        root_cause_core::Role::Data => {
+                            "Query: every bug on this depth shows for a turn.".into()
+                        }
+                    },
+                    false,
+                ),
                 Event::Equipped { item } => {
                     let how = if item.slot() == Some(root_cause_core::Slot::Tool) {
                         "take up"
@@ -387,6 +404,10 @@ const fn refused(reason: Refusal) -> &'static str {
         Refusal::NoRoomForWall => "There is no free floor there for a firewall.",
         Refusal::NothingToRefactor => "There is nothing there to refactor.",
         Refusal::NothingToIdentify => "There is no unknown package in sight or carried.",
+        Refusal::NoSkill => "This run has no role, so no skill.",
+        Refusal::SkillCooling => "Your skill isn't ready yet.",
+        Refusal::NothingToSwap => "Hot Reload needs a bug you can see.",
+        Refusal::NoWayBack => "There is nowhere to roll back to.",
     }
 }
 

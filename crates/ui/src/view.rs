@@ -139,6 +139,12 @@ impl<'a> GameView<'a> {
         if self.game.regen_turns() > 0 {
             buffs.push_str(&format!(" regen {} ", self.game.regen_turns()));
         }
+        if let Some(role) = self.game.role() {
+            match self.game.skill_cooldown() {
+                0 => buffs.push_str(&format!(" {} ready ", role.skill())),
+                n => buffs.push_str(&format!(" {} {n} ", role.skill())),
+            }
+        }
         if self.game.telemetry_turns() > 0 {
             buffs.push_str(&format!(" telemetry {} ", self.game.telemetry_turns()));
         }
@@ -150,6 +156,16 @@ impl<'a> GameView<'a> {
                 .map_or_else(|| "item".into(), |i| self.game.item_name(*i));
             Span::styled(
                 format!(" throw {name}: move the cursor, Enter throws, Esc cancels"),
+                Style::new().fg(p.player).add_modifier(Modifier::BOLD),
+            )
+        } else if let Mode::Swap { .. } = self.mode {
+            Span::styled(
+                " Hot Reload: move the cursor onto a bug, Enter swaps, Esc cancels",
+                Style::new().fg(p.player).add_modifier(Modifier::BOLD),
+            )
+        } else if let Mode::PickRole { .. } = self.mode {
+            Span::styled(
+                " pick a role: arrows or 1-4, Enter starts",
                 Style::new().fg(p.player).add_modifier(Modifier::BOLD),
             )
         } else if let Mode::Aim { slot } = self.mode {
@@ -388,6 +404,12 @@ impl<'a> GameView<'a> {
             };
             c.set_style(c.style().add_modifier(marked));
         }
+        if let Mode::Swap { cursor } = self.mode
+            && let Some(screen) = to_screen(cursor)
+        {
+            let c = &mut buf[screen];
+            c.set_style(c.style().add_modifier(Modifier::REVERSED));
+        }
         if let Mode::Target { cursor, .. } = self.mode {
             // The flight path, then the cursor itself, inverted.
             for cell in player.line_to(cursor) {
@@ -477,6 +499,51 @@ impl<'a> GameView<'a> {
             height: area.height.saturating_sub(1),
         };
         Paragraph::new(lines).render(inner, buf);
+    }
+
+    /// The role picker, over everything but the status line.
+    fn render_roles(&self, selected: usize, area: Rect, buf: &mut Buffer) {
+        let p = self.palette;
+        ratatui::widgets::Clear.render(area, buf);
+        let mut lines = vec![
+            Line::styled(
+                "Who are you on this incident?",
+                Style::new().fg(p.status).add_modifier(Modifier::BOLD),
+            ),
+            Line::raw(""),
+        ];
+        for (i, role) in root_cause_core::Role::ALL.iter().enumerate() {
+            let here = i == selected;
+            let name_style = if here {
+                Style::new()
+                    .fg(p.player)
+                    .add_modifier(Modifier::BOLD | Modifier::REVERSED)
+            } else {
+                Style::new().fg(p.player).add_modifier(Modifier::BOLD)
+            };
+            lines.push(Line::from(vec![
+                Span::styled(format!(" {} {:<9}", i + 1, role.name()), name_style),
+                Span::styled(
+                    format!("  starts with {}", role.kit()),
+                    Style::new().fg(p.status),
+                ),
+            ]));
+            lines.push(Line::styled(
+                format!("      skill {}: {}", role.skill(), role.skill_description()),
+                Style::new().fg(p.dim),
+            ));
+        }
+        lines.push(Line::raw(""));
+        lines.push(Line::styled(
+            format!(
+                "Skills come back {} turns after you use them.",
+                root_cause_core::role::SKILL_COOLDOWN
+            ),
+            Style::new().fg(p.dim),
+        ));
+        Paragraph::new(lines)
+            .wrap(ratatui::widgets::Wrap { trim: false })
+            .render(area, buf);
     }
 
     /// The inventory, drawn over the map while choosing a slot.
@@ -1259,6 +1326,7 @@ impl GameView<'_> {
                 rebinding,
             } => self.render_help(selected, rebinding, screen, buf),
             Mode::Options { selected } => self.render_options(selected, screen, buf),
+            Mode::PickRole { selected } => self.render_roles(selected, screen, buf),
             _ => {}
         }
     }

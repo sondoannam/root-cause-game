@@ -335,7 +335,7 @@
         "Role picker on all three surfaces",
         "Bot plays each role"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "p4-boss",

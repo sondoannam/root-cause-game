@@ -48,6 +48,11 @@ arrive, and it is underlined on the map. Deeper down some bugs are
 stranger: a Daemon stays unseen until it is next to you, Spaghetti Code
 leaves tangles (`§`) that take two turns to cross, and Legacy Code can't be
 killed at all, so walk round it.
+A run starts by picking a role: Frontend, Backend, SRE or Data. Each starts
+with its own kit and has one skill, used with `s`, that comes back 30 turns
+later (Hot Reload swaps you with a bug in sight, Retry lands your next blow
+twice, Rollback takes you back three turns, Query shows every bug for a
+turn).
 Tools (`(`) and things to wear (`[`) go on when you use them: a mechanical
 keyboard hits harder, a hoodie softens blows, headphones hush your steps.
 Single-use items help out of a corner: a breakpoint freezes the bugs in

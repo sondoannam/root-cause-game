@@ -58,6 +58,8 @@ pub enum Command {
     Explore,
     /// Move a cursor over the map to read what is there.
     Look,
+    /// Use the role's skill.
+    Skill,
     /// Show every key, and change them.
     Help,
     /// Show the options: motion, speed, colors.

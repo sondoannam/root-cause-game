@@ -193,6 +193,16 @@ earlier step moves them.
   profiler, linter, runbook, pizza; packages patch, telemetry, left-pad
   (malicious). One test each. RULES_VERSION 8. The bot doesn't use them yet;
   its pacing check widened (a Deadlock on a queue lane). Bot 42/1000, explore 1/1000, 0 stuck.
+- [x] p4-roles: Frontend (log file, rubber duck; Hot Reload swaps places
+  with a bug in sight), Backend (25 HP, mechanical keyboard; Retry lands
+  the next blow twice), SRE (fire extinguisher, runbook; Rollback to three
+  turns ago with that HP), Data (two identified packages; Query shows every
+  bug for a turn). Skills cool down 30 turns, `s` uses them. Every surface
+  opens with the role picker (`Play::choosing`), and asks again after each
+  run with the last role first; `Play::new` and `Game::new_run` stay
+  role-less for tests. The bot plays each role (`--role all`). RULES_VERSION
+  9. Bot over 1000 seeds: Frontend 44, Backend 91, SRE 80, Data 38;
+  exploring 1, 4, 3, 1; 0 stuck.
 
 ## Validation
 

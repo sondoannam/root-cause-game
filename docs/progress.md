@@ -3,6 +3,13 @@
 One entry per session, newest first, five lines at most: what changed, what was
 verified and how, what is next.
 
+## 2026-12-21: phase 4, roles
+
+- Four roles with a kit and a skill on a 30-turn cooldown; a role picker
+  on terminal, SSH and web. Verified: a test per skill and per kit, picker
+  tests and snapshot, SSH and web smoke pick a role, bot plays each role
+  with 0 stuck over 1000 seeds. Next: the boss.
+
 ## 2026-12-21: phase 4, items
 
 - Seventeen items, two equipment slots (tool, wear), three new packages.

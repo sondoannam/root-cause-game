@@ -211,7 +211,7 @@ impl std::fmt::Debug for Connection {
 
 impl Connection {
     fn new(seed: u64) -> Self {
-        let mut play = Play::new(seed);
+        let mut play = Play::choosing(seed);
         play.effects_mut().set_rate(FrameRate::SSH);
         Self {
             screen: Arc::new(Mutex::new(Screen {
@@ -451,6 +451,8 @@ mod tests {
             s.terminal = Some(Terminal::with_options(backend, options).unwrap());
             s.out = Some(tx);
             s.palette = Palette::new(ColorMode::TrueColor);
+            // Past the role picker, into a run.
+            s.play.key(root_cause_ui::Key::Char('1'), || 0);
         }
         conn.resize(cols, rows).unwrap();
         (conn, rx)

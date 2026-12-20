@@ -55,6 +55,9 @@ jobs:
       - name: Bot explores like a player for 100 runs (feature p3-auto-explore)
         if: runner.os == 'Linux'
         run: cargo run --release --locked -p root-cause-sim -- --runs 100 --explore
+      - name: Bot plays each role for 100 runs (feature p4-roles)
+        if: runner.os == 'Linux'
+        run: cargo run --release --locked -p root-cause-sim -- --runs 100 --role all
       - name: Frames stay within budget (decision 0007)
         if: runner.os == 'Linux'
         run: cargo bench --locked -p root-cause-tui --bench render -- --check
