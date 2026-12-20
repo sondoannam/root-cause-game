@@ -1,6 +1,6 @@
 //! The message log: what happened, in words, with repeats folded together.
 
-use root_cause_core::{Event, Game, ItemKind, Kind, Refusal};
+use root_cause_core::{Cause, Event, Game, ItemKind, Kind, Refusal};
 
 /// How many lines the log keeps.
 pub const LOG_CAPACITY: usize = 100;
@@ -95,7 +95,11 @@ impl MessageLog {
                         continue;
                     }
                     if kind == Kind::Player {
-                        self.push(format!("You crash. The {} got you.", killer.name()), true);
+                        let text = match killer {
+                            Cause::Privileged => "You crash: permission denied.".into(),
+                            _ => format!("You crash. The {} got you.", killer.name()),
+                        };
+                        self.push(text, true);
                     } else {
                         self.push(format!("The {} is terminated.", kind.name()), false);
                     }

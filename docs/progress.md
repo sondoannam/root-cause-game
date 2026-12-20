@@ -5,12 +5,10 @@ verified and how, what is next.
 
 ## 2026-12-21: phase 4, conveyors and Kernel space
 
-- Message Queue lanes carry riders a tile a turn, front first, with plain
-  crossings at the shafts; Kernel space hurts all but root. Walks keep off
-  both; the bot fights only bugs that are there (a missing Flaky Test on a
-  conveyor kept it pacing).
-- Verified: hazard checks on 1,000 seeds per layer; bot 246/1000 and
-  explore 30/1000 with 0 and 1 stuck. Next: the door hazards.
+- Queue lanes carry riders a tile a turn (crossings at shafts); Kernel space
+  hurts all but root; walks keep off both; the bot skips absent bugs.
+- Verified: hazard checks on 1,000 seeds per layer; bot 246/1000, explore
+  30/1000, 1 stuck. Next: the door hazards.
 
 ## 2026-12-21: phase 4, eight layers (part 1)
 
