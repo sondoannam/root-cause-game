@@ -19,8 +19,9 @@ use crate::field::{FIRE_DAMAGE, FIRE_MAX_TURNS, FIRE_MIN_TURNS, FLOOD_TURNS, FOG
 use crate::fov::{self, Visibility};
 use crate::geom::{Dir, Pos};
 use crate::items::{
-    COFFEE_HEAL, INVENTORY_SLOTS, ItemKind, LOG_SIGHT_BONUS, LOG_TURNS, PackageKind, SPEED_TURNS,
-    SUDO_TURNS, THROW_RANGE,
+    BREAKPOINT_TURNS, COFFEE_HEAL, FIREWALL_TURNS, INVENTORY_SLOTS, ItemKind, LOG_SIGHT_BONUS,
+    LOG_TURNS, PATCH_HP, PIZZA_HEAL, PackageKind, RUNBOOK_HEAL, RUNBOOK_TURNS, SPEED_TURNS,
+    SUDO_TURNS, Slot, TELEMETRY_TURNS, THROW_RANGE,
 };
 use crate::layer::Layer;
 use crate::map::{Map, MapParseError, Tile};
@@ -49,6 +50,8 @@ pub struct Entity {
     pub asleep: bool,
     /// From deeper down than this depth: announced on arrival and marked.
     pub out_of_depth: bool,
+    /// Turns left frozen by a breakpoint.
+    pub frozen: u32,
     energy: i32,
     ai: Ai,
     /// Where it last heard a noise it couldn't see the cause of.
@@ -94,6 +97,7 @@ impl Entity {
             slow: 0,
             asleep: false,
             out_of_depth: false,
+            frozen: 0,
             energy: 0,
             ai,
             heard: None,
@@ -370,6 +374,32 @@ pub enum Event {
         /// How many blocks vanished.
         blocks: u32,
     },
+    /// The player put on a piece of equipment, swapping out what was
+    /// there.
+    Equipped {
+        /// What.
+        item: ItemKind,
+    },
+    /// A left-pad dropped one of the player's items.
+    Lost {
+        /// What.
+        item: ItemKind,
+    },
+    /// A breakpoint froze this many bugs.
+    Froze {
+        /// How many.
+        count: u32,
+    },
+    /// A refactor removed Legacy Code or cleaned up the floor.
+    Refactored {
+        /// Where.
+        at: Pos,
+    },
+    /// A firewall came down.
+    FirewallDown {
+        /// Where.
+        at: Pos,
+    },
     /// The player took the last stairs; the run is won.
     Won,
     /// The player picked something up.
@@ -536,6 +566,14 @@ pub enum Refusal {
     NeedsTarget,
     /// No defunct Zombie Process within reach.
     NothingToReap,
+    /// No bug there that kill -9 can kill.
+    NothingToKill,
+    /// No free tile there for a firewall.
+    NoRoomForWall,
+    /// Nothing there to refactor.
+    NothingToRefactor,
+    /// No unknown package in sight or carried.
+    NothingToIdentify,
 }
 
 /// Distinct hex codes per run, one per package kind, drawn from their
@@ -728,6 +766,21 @@ pub struct Game {
     /// The last bug the player killed on this depth, and where, for a
     /// Regression to bring back.
     last_killed: Option<(Kind, Pos)>,
+    /// The tool in hand.
+    tool: Option<ItemKind>,
+    /// What the player wears.
+    wear: Option<ItemKind>,
+    /// Whether the rubber ducky shirt can still identify a package on this
+    /// depth.
+    shirt_ready: bool,
+    /// Maximum hit points patches added.
+    bonus_hp: i32,
+    /// Turns a runbook keeps healing.
+    regen_turns: u32,
+    /// Turns telemetry keeps showing every bug.
+    telemetry_turns: u32,
+    /// Firewalls standing: the tile they stand on, and turns left.
+    firewalls: BTreeMap<Pos, (Tile, u32)>,
 }
 
 impl Game {
@@ -766,6 +819,13 @@ impl Game {
             struck: None,
             unspun: true,
             last_killed: None,
+            tool: None,
+            wear: None,
+            shirt_ready: true,
+            bonus_hp: 0,
+            regen_turns: 0,
+            telemetry_turns: 0,
+            firewalls: BTreeMap::new(),
         };
         game.record(FrameKind::Boot);
         game.update_sight();
@@ -1044,8 +1104,55 @@ impl Game {
 
     /// The player's hit points: (left, maximum).
     pub fn player_hp(&self) -> (i32, i32) {
-        let p = &self.entities[self.player];
-        (p.hp, p.kind.stats().max_hp)
+        (self.entities[self.player].hp, self.player_max_hp())
+    }
+
+    fn player_max_hp(&self) -> i32 {
+        Kind::Player.stats().max_hp + self.bonus_hp
+    }
+
+    /// Heals the player by `amount`, up to their maximum.
+    fn heal(&mut self, amount: i32) {
+        let max = self.player_max_hp();
+        let p = &mut self.entities[self.player];
+        p.hp = (p.hp + amount).min(max);
+    }
+
+    /// The tool in hand, if any.
+    pub const fn tool(&self) -> Option<ItemKind> {
+        self.tool
+    }
+
+    /// What the player wears, if anything.
+    pub const fn wear(&self) -> Option<ItemKind> {
+        self.wear
+    }
+
+    /// Turns a runbook keeps healing.
+    pub const fn regen_turns(&self) -> u32 {
+        self.regen_turns
+    }
+
+    /// Turns telemetry keeps showing every bug.
+    pub const fn telemetry_turns(&self) -> u32 {
+        self.telemetry_turns
+    }
+
+    /// Once per depth, a rubber ducky shirt identifies the first unknown
+    /// package the player carries.
+    fn wear_shirt(&mut self, events: &mut Vec<Event>) {
+        if self.wear != Some(ItemKind::DuckyShirt) || !self.shirt_ready {
+            return;
+        }
+        let unknown = self.inventory.iter().find_map(|i| match i {
+            ItemKind::Package(p) if !self.identified[p.index()] => Some(*p),
+            _ => None,
+        });
+        if let Some(package) = unknown {
+            self.identified[package.index()] = true;
+            self.shirt_ready = false;
+            events.push(Event::Identified { package });
+        }
     }
 
     /// What the bug `id` will do on its next action, if it has a plan.
@@ -1055,6 +1162,12 @@ impl Game {
             return Some(Intent {
                 target: e.pos,
                 kind: IntentKind::Sleep,
+            });
+        }
+        if e.frozen > 0 {
+            return Some(Intent {
+                target: e.pos,
+                kind: IntentKind::Frozen,
             });
         }
         let player = self.player_pos();
@@ -1303,8 +1416,9 @@ impl Game {
     /// for a Daemon, next to them.
     pub fn shows(&self, id: EntityId) -> bool {
         self.entities.get(id).is_some_and(|e| {
-            self.visible.is_visible(e.pos)
-                && (e.kind != Kind::Daemon || e.pos.chebyshev(self.player_pos()) <= 1)
+            self.telemetry_turns > 0
+                || (self.visible.is_visible(e.pos)
+                    && (e.kind != Kind::Daemon || e.pos.chebyshev(self.player_pos()) <= 1))
         })
     }
 
@@ -1428,7 +1542,13 @@ impl Game {
         for e in self.entities.values_mut() {
             e.haste = e.haste.saturating_sub(1);
             e.slow = e.slow.saturating_sub(1);
+            e.frozen = e.frozen.saturating_sub(1);
         }
+        if self.regen_turns > 0 && !self.is_over() {
+            self.regen_turns -= 1;
+            self.heal(RUNBOOK_HEAL);
+        }
+        self.telemetry_turns = self.telemetry_turns.saturating_sub(1);
         self.update_sight();
         // The turn counts even when it ends the run, so the death screen and
         // the status line agree.
@@ -1446,6 +1566,10 @@ impl Game {
             Action::Move(dir) => {
                 let from = self.entities[player].pos;
                 let to = from.step(dir);
+                if self.tool == Some(ItemKind::FireExtinguisher) {
+                    self.fields.put_out(to);
+                    self.fields.put_out(to.step(dir));
+                }
                 if let Some(target) = self.entity_at(to) {
                     self.struck = Some(target);
                     self.unspun = true;
@@ -1465,7 +1589,9 @@ impl Game {
                         // Wading or untangling costs a second turn's energy.
                         self.entities[player].energy -= ACTION_COST;
                     }
-                    self.make_noise(to, NOISE_STEP, events);
+                    if self.wear != Some(ItemKind::Headphones) {
+                        self.make_noise(to, NOISE_STEP, events);
+                    }
                     events.push(Event::Moved {
                         entity: player,
                         from,
@@ -1513,6 +1639,7 @@ impl Game {
         self.items.remove(&here);
         self.inventory.push(item);
         events.push(Event::PickedUp { item });
+        self.wear_shirt(events);
         true
     }
 
@@ -1534,17 +1661,83 @@ impl Game {
         let Some(&item) = self.inventory.get(slot) else {
             return Self::refuse(events, Refusal::NoSuchItem);
         };
+        if let Some(slot_kind) = item.slot() {
+            return self.equip(slot, item, slot_kind, events);
+        }
         match item {
-            ItemKind::Coffee => {
-                let max = Kind::Player.stats().max_hp;
-                let p = &mut self.entities[self.player];
-                p.hp = (p.hp + COFFEE_HEAL).min(max);
+            ItemKind::Coffee => self.heal(COFFEE_HEAL),
+            ItemKind::Pizza => {
+                self.heal(PIZZA_HEAL);
+                // A whole action's energy: the player goes again before any
+                // bug does.
+                self.entities[self.player].energy += ACTION_COST;
+            }
+            ItemKind::Runbook => self.regen_turns = RUNBOOK_TURNS,
+            ItemKind::Profiler => {
+                self.explored = Visibility::full(self.map.width(), self.map.height());
+            }
+            ItemKind::Breakpoint => {
+                let player = self.player;
+                let mut count = 0;
+                for (id, e) in &mut self.entities {
+                    if id != player
+                        && e.kind != Kind::LeakedBlock
+                        && e.is_present()
+                        && self.visible.is_visible(e.pos)
+                    {
+                        // This turn counts as the first.
+                        e.frozen = BREAKPOINT_TURNS;
+                        count += 1;
+                    }
+                }
+                events.push(Event::Froze { count });
+            }
+            ItemKind::Linter => {
+                let in_sight = self
+                    .items
+                    .iter()
+                    .filter(|(p, _)| self.visible.is_visible(**p))
+                    .map(|(_, i)| *i);
+                let unknown: Vec<PackageKind> = self
+                    .inventory
+                    .iter()
+                    .copied()
+                    .chain(in_sight)
+                    .filter_map(|i| match i {
+                        ItemKind::Package(p) if !self.identified[p.index()] => Some(p),
+                        _ => None,
+                    })
+                    .collect();
+                if unknown.is_empty() {
+                    return Self::refuse(events, Refusal::NothingToIdentify);
+                }
+                for package in unknown {
+                    if !self.identified[package.index()] {
+                        self.identified[package.index()] = true;
+                        events.push(Event::Identified { package });
+                    }
+                }
+            }
+            ItemKind::Refactor | ItemKind::Kill9 | ItemKind::Firewall => {
+                let Some(dir) = dir else {
+                    return Self::refuse(events, Refusal::NeedsDirection);
+                };
+                let at = self.player_pos().step(dir);
+                if !self.aimed(item, at, events) {
+                    return false;
+                }
             }
             ItemKind::Sudo => self.sudo_turns = SUDO_TURNS,
             ItemKind::LogFile => {
                 self.log_turns = LOG_TURNS;
             }
             ItemKind::RubberDuck => return Self::refuse(events, Refusal::NeedsTarget),
+            ItemKind::MechanicalKeyboard
+            | ItemKind::Laptop
+            | ItemKind::FireExtinguisher
+            | ItemKind::Hoodie
+            | ItemKind::Headphones
+            | ItemKind::DuckyShirt => {}
             ItemKind::Package(package) => {
                 self.inventory.remove(slot);
                 events.push(Event::Used { item });
@@ -1574,6 +1767,65 @@ impl Game {
         }
         self.inventory.remove(slot);
         events.push(Event::Used { item });
+        true
+    }
+
+    /// Puts on the equipment in inventory `slot`; whatever was worn there
+    /// goes back into the inventory in its place.
+    fn equip(&mut self, slot: usize, item: ItemKind, on: Slot, events: &mut Vec<Event>) -> bool {
+        let worn = match on {
+            Slot::Tool => &mut self.tool,
+            Slot::Wear => &mut self.wear,
+        };
+        match worn.replace(item) {
+            Some(old) => self.inventory[slot] = old,
+            None => {
+                self.inventory.remove(slot);
+            }
+        }
+        events.push(Event::Equipped { item });
+        self.wear_shirt(events);
+        true
+    }
+
+    /// A refactor, kill -9 or firewall aimed at `at`, next to the player.
+    /// Returns whether it took effect; if not, the refusal is in `events`.
+    fn aimed(&mut self, item: ItemKind, at: Pos, events: &mut Vec<Event>) -> bool {
+        let bug = self.entity_at(at);
+        match item {
+            ItemKind::Refactor => {
+                if let Some(id) = bug.filter(|id| self.entities[*id].kind.is_unkillable()) {
+                    self.entities.remove(id);
+                } else if matches!(self.map.tile(at), Tile::Legacy | Tile::Tangle) {
+                    self.map.set(at, Tile::Floor);
+                } else {
+                    return Self::refuse(events, Refusal::NothingToRefactor);
+                }
+                events.push(Event::Refactored { at });
+            }
+            ItemKind::Kill9 => {
+                let Some(id) = bug.filter(|id| {
+                    let e = &self.entities[*id];
+                    !e.kind.is_unkillable() && e.kind != Kind::LeakedBlock
+                }) else {
+                    return Self::refuse(events, Refusal::NothingToKill);
+                };
+                let hp = self.entities[id].hp.max(1);
+                self.hurt(id, hp, Cause::Bug(Kind::Player), true, events);
+            }
+            ItemKind::Firewall => {
+                let tile = self.map.tile(at);
+                let stands = self.is_free(at)
+                    && !self.items.contains_key(&at)
+                    && !matches!(tile, Tile::StairsDown | Tile::Door);
+                if !stands {
+                    return Self::refuse(events, Refusal::NoRoomForWall);
+                }
+                self.firewalls.insert(at, (tile, FIREWALL_TURNS));
+                self.map.set(at, Tile::Firewall);
+            }
+            _ => {}
+        }
         true
     }
 
@@ -1614,9 +1866,24 @@ impl Game {
             }
             match package {
                 PackageKind::Hotfix => {
-                    let e = &mut self.entities[id];
-                    e.hp = e.kind.stats().max_hp;
+                    let max = if id == self.player {
+                        self.player_max_hp()
+                    } else {
+                        self.entities[id].kind.stats().max_hp
+                    };
+                    self.entities[id].hp = max;
                 }
+                PackageKind::Patch => {
+                    if id == self.player {
+                        self.bonus_hp += PATCH_HP;
+                    }
+                    self.entities[id].hp += PATCH_HP;
+                }
+                PackageKind::Telemetry if id == self.player => {
+                    self.telemetry_turns = TELEMETRY_TURNS;
+                }
+                PackageKind::LeftPad if id == self.player => self.left_pad(events),
+                PackageKind::Telemetry | PackageKind::LeftPad => {}
                 PackageKind::Rollback => {
                     let free: Vec<Pos> = (0..self.map.height())
                         .flat_map(|y| (0..self.map.width()).map(move |x| Pos::new(x, y)))
@@ -1663,6 +1930,25 @@ impl Game {
                 self.entities.insert(bug);
             }
         }
+    }
+
+    /// A left-pad drops one of the player's items, at random, on a free
+    /// tile next to them; with no room it is gone.
+    fn left_pad(&mut self, events: &mut Vec<Event>) {
+        let n = u32::try_from(self.inventory.len()).unwrap_or(0);
+        if n == 0 {
+            return;
+        }
+        let i = self.rng.stream(Stream::Combat).below(n) as usize;
+        let item = self.inventory.remove(i);
+        let me = self.player_pos();
+        let spot = std::iter::once(me)
+            .chain(Dir::ALL.iter().map(|d| me.step(*d)))
+            .find(|p| self.map.tile(*p).is_walkable() && !self.items.contains_key(p));
+        if let Some(spot) = spot {
+            self.items.insert(spot, item);
+        }
+        events.push(Event::Lost { item });
     }
 
     /// Throws the item in `slot` towards `at`. It flies along a straight
@@ -1739,6 +2025,9 @@ impl Game {
     /// cryptominer); both at once cancel out.
     fn speed_of(&self, id: EntityId) -> i32 {
         let e = &self.entities[id];
+        if e.frozen > 0 {
+            return 0;
+        }
         let base = e.kind.stats().speed;
         match (e.haste > 0, e.slow > 0) {
             (true, false) => base * 2,
@@ -1871,6 +2160,8 @@ impl Game {
         self.arrived = self.turn + 1;
         self.locks.clone_from(&level.locks);
         self.last_killed = None;
+        self.firewalls.clear();
+        self.shirt_ready = true;
         self.entities[player].pos = level.start;
         self.depth += 1;
         self.items.clear();
@@ -1880,6 +2171,7 @@ impl Game {
         self.update_sight();
         self.record(FrameKind::Descended);
         events.push(Event::Descended { depth: self.depth });
+        self.wear_shirt(events);
         for (_, e) in self.out_of_depth() {
             events.push(Event::OutOfDepth {
                 kind: e.kind,
@@ -2501,6 +2793,9 @@ impl Game {
             .rng
             .stream(Stream::Combat)
             .range_inclusive(stats.attack_min, stats.attack_max);
+        if attacker == self.player && self.tool == Some(ItemKind::MechanicalKeyboard) {
+            damage += 1;
+        }
         if attacker == self.player && self.sudo_turns > 0 {
             damage *= 2;
         }
@@ -2511,8 +2806,11 @@ impl Game {
         // kills it too; read them before the blow can remove it.
         let mut blows = vec![self.stack_frame(target)];
         self.deal_damage(attacker, target, damage, events);
-        // A Buffer Overflow's blow carries on to the tile behind.
-        if attacker_kind == Kind::BufferOverflow && !self.is_over() {
+        // A Buffer Overflow's blow, or the player's with a laptop, carries on
+        // to the tile behind.
+        let carries = attacker_kind == Kind::BufferOverflow
+            || (attacker == self.player && self.tool == Some(ItemKind::Laptop));
+        if carries && !self.is_over() {
             let behind = Pos::new(
                 at.x + (at.x - from.x).signum(),
                 at.y + (at.y - from.y).signum(),
@@ -2597,6 +2895,8 @@ impl Game {
         let target_kind = self.entities[target].kind;
         let damage = if target_kind.is_unkillable() {
             0
+        } else if target == self.player && self.wear == Some(ItemKind::Hoodie) {
+            (damage - 1).max(0)
         } else {
             damage
         };
@@ -2814,6 +3114,14 @@ impl Game {
         }
         self.fields
             .tick(&self.map, self.rng.stream(Stream::Environment));
+        for (p, (under, left)) in std::mem::take(&mut self.firewalls) {
+            if left <= 1 {
+                self.map.set(p, under);
+                events.push(Event::FirewallDown { at: p });
+            } else {
+                self.firewalls.insert(p, (under, left - 1));
+            }
+        }
         for (p, turns) in std::mem::take(&mut self.kindling) {
             self.fields.ignite(p, turns);
         }
@@ -5819,5 +6127,301 @@ mod tests {
         }
         let at = game.entity(zombie).unwrap().pos;
         assert_eq!(at.chebyshev(game.player_pos()), 1, "got round to {at:?}");
+    }
+
+    fn use_item(game: &mut Game, item: ItemKind, dir: Option<Dir>) -> Vec<Event> {
+        let slot = give(game, item);
+        game.apply(Action::Use { slot, dir })
+    }
+
+    /// Feature p4-items: a mechanical keyboard in hand adds 1 to every blow.
+    #[test]
+    fn a_mechanical_keyboard_adds_one_damage() {
+        let blow = |keyboard: bool| {
+            let mut game = in_room();
+            if keyboard {
+                use_item(&mut game, ItemKind::MechanicalKeyboard, None);
+            }
+            assert_eq!(game.tool().is_some(), keyboard);
+            let bug = add(&mut game, Kind::Heisenbug, Pos::new(2, 1), Ai::Heisen);
+            game.entities[bug].hp = 100;
+            game.apply(Action::Move(Dir::E));
+            100 - game.entities[bug].hp
+        };
+        assert_eq!(blow(true), blow(false) + 1);
+    }
+
+    /// Feature p4-items: with a laptop, a blow also hits whoever stands
+    /// behind the target.
+    #[test]
+    fn a_laptop_hits_two_tiles_in_a_line() {
+        let mut game = in_room();
+        use_item(&mut game, ItemKind::Laptop, None);
+        let front = add(&mut game, Kind::Heisenbug, Pos::new(2, 1), Ai::Heisen);
+        let back = add(&mut game, Kind::Heisenbug, Pos::new(3, 1), Ai::Heisen);
+        for id in [front, back] {
+            game.entities[id].hp = 100;
+        }
+        game.apply(Action::Move(Dir::E));
+        assert!(game.entities[front].hp < 100);
+        assert_eq!(game.entities[back].hp, game.entities[front].hp);
+    }
+
+    /// Feature p4-items: a fire extinguisher puts out fire where you step
+    /// and the tile beyond.
+    #[test]
+    fn a_fire_extinguisher_puts_out_fire_in_front() {
+        let mut game = in_room();
+        use_item(&mut game, ItemKind::FireExtinguisher, None);
+        game.fields.ignite(Pos::new(2, 1), FIRE_MAX_TURNS);
+        game.fields.ignite(Pos::new(3, 1), FIRE_MAX_TURNS);
+        game.apply(Action::Move(Dir::E));
+        assert!(!game.fields.is_burning(Pos::new(2, 1)));
+        assert!(!game.fields.is_burning(Pos::new(3, 1)));
+        assert_eq!(game.player_hp().0, Kind::Player.stats().max_hp);
+    }
+
+    /// Feature p4-items: a hoodie takes 1 off every blow; putting on another
+    /// wear swaps it back into the inventory.
+    #[test]
+    fn a_hoodie_takes_one_off_every_blow() {
+        let mut game = in_room();
+        use_item(&mut game, ItemKind::Hoodie, None);
+        assert_eq!(game.wear(), Some(ItemKind::Hoodie));
+        assert!(game.inventory().is_empty());
+        let bug = add(&mut game, Kind::Heisenbug, Pos::new(2, 1), Ai::Heisen);
+        let mut events = Vec::new();
+        game.deal_damage(bug, game.player, 3, &mut events);
+        assert_eq!(game.player_hp().0, Kind::Player.stats().max_hp - 2);
+        use_item(&mut game, ItemKind::Headphones, None);
+        assert_eq!(game.wear(), Some(ItemKind::Headphones));
+        assert_eq!(game.inventory(), &[ItemKind::Hoodie]);
+    }
+
+    /// Feature p4-items: with noise-cancelling headphones footsteps wake
+    /// nobody.
+    #[test]
+    fn headphones_make_footsteps_silent() {
+        let woke = |headphones: bool| {
+            let mut game = in_room();
+            if headphones {
+                use_item(&mut game, ItemKind::Headphones, None);
+            }
+            let bug = add(&mut game, Kind::Heisenbug, Pos::new(4, 1), Ai::Heisen);
+            game.entities[bug].asleep = true;
+            game.apply(Action::Move(Dir::E));
+            !game.entities[bug].asleep
+        };
+        assert!(woke(false));
+        assert!(!woke(true));
+    }
+
+    /// Feature p4-items: a rubber ducky shirt identifies one carried package
+    /// per depth.
+    #[test]
+    fn a_ducky_shirt_identifies_once_per_depth() {
+        let mut game = in_room();
+        give(&mut game, pkg(PackageKind::Hotfix));
+        give(&mut game, pkg(PackageKind::Rollback));
+        let events = use_item(&mut game, ItemKind::DuckyShirt, None);
+        assert!(events.contains(&Event::Identified {
+            package: PackageKind::Hotfix
+        }));
+        assert!(!game.is_identified(PackageKind::Rollback), "once per depth");
+        let mut events = Vec::new();
+        game.shirt_ready = true;
+        game.wear_shirt(&mut events);
+        assert!(
+            game.is_identified(PackageKind::Rollback),
+            "again next depth"
+        );
+    }
+
+    /// Feature p4-items: a refactor removes Legacy Code next to you, or
+    /// cleans legacy and tangled floor.
+    #[test]
+    fn a_refactor_removes_legacy_code_or_cleans_floor() {
+        let mut game = in_room();
+        let a = add(&mut game, Kind::LegacyCode, Pos::new(2, 1), Ai::Chase);
+        use_item(&mut game, ItemKind::Refactor, Some(Dir::E));
+        assert!(!game.entities.contains_key(a));
+        game.map.set(Pos::new(1, 2), Tile::Legacy);
+        use_item(&mut game, ItemKind::Refactor, Some(Dir::S));
+        assert_eq!(game.map().tile(Pos::new(1, 2)), Tile::Floor);
+        let events = use_item(&mut game, ItemKind::Refactor, Some(Dir::S));
+        assert_eq!(
+            events,
+            vec![Event::ItemRefused {
+                reason: Refusal::NothingToRefactor
+            }]
+        );
+    }
+
+    /// Feature p4-items: a breakpoint freezes every bug in sight for three
+    /// turns.
+    #[test]
+    fn a_breakpoint_freezes_bugs_in_sight() {
+        let mut game = in_room();
+        let bug = add(&mut game, Kind::Heisenbug, Pos::new(5, 3), Ai::Chase);
+        let events = use_item(&mut game, ItemKind::Breakpoint, None);
+        assert!(events.contains(&Event::Froze { count: 1 }));
+        for _ in 0..BREAKPOINT_TURNS - 1 {
+            assert_eq!(game.intent(bug).map(|i| i.kind), Some(IntentKind::Frozen));
+            game.apply(Action::Wait);
+        }
+        assert_eq!(game.entities[bug].pos, Pos::new(5, 3));
+        game.apply(Action::Wait);
+        assert_ne!(game.entities[bug].pos, Pos::new(5, 3), "moves again");
+    }
+
+    /// Feature p4-items: kill -9 kills one bug next to you, but not Legacy
+    /// Code.
+    #[test]
+    fn kill_9_kills_one_bug_next_to_you() {
+        let mut game = in_room();
+        let bug = add(
+            &mut game,
+            Kind::StackOverflow,
+            Pos::new(2, 1),
+            Ai::Stack { frames: 0 },
+        );
+        use_item(&mut game, ItemKind::Kill9, Some(Dir::E));
+        assert!(!game.entities.contains_key(bug));
+        add(&mut game, Kind::LegacyCode, Pos::new(1, 2), Ai::Chase);
+        let events = use_item(&mut game, ItemKind::Kill9, Some(Dir::S));
+        assert_eq!(
+            events,
+            vec![Event::ItemRefused {
+                reason: Refusal::NothingToKill
+            }]
+        );
+    }
+
+    /// Feature p4-items: a firewall stands on a free tile for ten turns.
+    #[test]
+    fn a_firewall_stands_for_ten_turns() {
+        let mut game = in_room();
+        use_item(&mut game, ItemKind::Firewall, Some(Dir::E));
+        let at = Pos::new(2, 1);
+        assert_eq!(game.map().tile(at), Tile::Firewall);
+        assert!(!game.map().tile(at).is_walkable());
+        let mut down = false;
+        for _ in 0..FIREWALL_TURNS {
+            down |= game
+                .apply(Action::Wait)
+                .contains(&Event::FirewallDown { at });
+        }
+        assert!(down);
+        assert_eq!(game.map().tile(at), Tile::Floor);
+    }
+
+    /// Feature p4-items: a profiler shows the whole depth.
+    #[test]
+    fn a_profiler_shows_the_whole_map() {
+        let mut game = Game::new_run(1);
+        let map = game.map();
+        let unseen = (0..map.height())
+            .flat_map(|y| (0..map.width()).map(move |x| Pos::new(x, y)))
+            .find(|p| map.tile(*p).is_walkable() && !game.explored().is_visible(*p))
+            .expect("depth 1 is bigger than one room");
+        use_item(&mut game, ItemKind::Profiler, None);
+        assert!(game.explored().is_visible(unseen));
+    }
+
+    /// Feature p4-items: a linter identifies the unknown packages carried and
+    /// in sight, and refuses when there is none.
+    #[test]
+    fn a_linter_identifies_packages_in_sight() {
+        let mut game = in_room();
+        give(&mut game, pkg(PackageKind::Hotfix));
+        game.items.insert(Pos::new(4, 2), pkg(PackageKind::Malware));
+        use_item(&mut game, ItemKind::Linter, None);
+        assert!(game.is_identified(PackageKind::Hotfix));
+        assert!(game.is_identified(PackageKind::Malware));
+        assert!(!game.is_identified(PackageKind::Rollback));
+        let events = use_item(&mut game, ItemKind::Linter, None);
+        assert_eq!(
+            events,
+            vec![Event::ItemRefused {
+                reason: Refusal::NothingToIdentify
+            }]
+        );
+    }
+
+    /// Feature p4-items: a runbook heals two a turn for five turns.
+    #[test]
+    fn a_runbook_heals_over_five_turns() {
+        let mut game = in_room();
+        game.entities[game.player].hp = 1;
+        use_item(&mut game, ItemKind::Runbook, None);
+        for _ in 0..10 {
+            game.apply(Action::Wait);
+        }
+        let healed = RUNBOOK_HEAL * i32::try_from(RUNBOOK_TURNS).unwrap();
+        assert_eq!(game.player_hp().0, 1 + healed);
+    }
+
+    /// Feature p4-items: a pizza heals and lets you act twice before the
+    /// bugs do.
+    #[test]
+    fn a_pizza_heals_and_hastes_for_a_turn() {
+        let mut game = in_room();
+        game.entities[game.player].hp = 1;
+        let (mut with, bug) = {
+            let (g, b) = with_loop(ARENA, &[(4, 1), (5, 1), (5, 2), (4, 2)]);
+            (g, b)
+        };
+        let slot = give(&mut with, ItemKind::Pizza);
+        let moves = with
+            .apply(Action::Use { slot, dir: None })
+            .iter()
+            .filter(|e| matches!(e, Event::Moved { entity, .. } if *entity == bug))
+            .count();
+        assert_eq!(moves, 0, "you act again before the loop does");
+        use_item(&mut game, ItemKind::Pizza, None);
+        assert_eq!(game.player_hp().0, 1 + PIZZA_HEAL);
+    }
+
+    /// Feature p4-items: a patch adds two maximum hit points, and a hotfix
+    /// then heals up to the new maximum.
+    #[test]
+    fn a_patch_raises_max_hp() {
+        let mut game = in_room();
+        use_item(&mut game, pkg(PackageKind::Patch), None);
+        let max = Kind::Player.stats().max_hp + PATCH_HP;
+        assert_eq!(game.player_hp(), (max, max));
+        game.entities[game.player].hp = 1;
+        use_item(&mut game, pkg(PackageKind::Hotfix), None);
+        assert_eq!(game.player_hp().0, max);
+    }
+
+    /// Feature p4-items: telemetry shows every bug on the depth for a while,
+    /// a Daemon included.
+    #[test]
+    fn telemetry_shows_every_bug() {
+        let (map, start) = Map::parse(HALL).unwrap();
+        let mut game = Game::new(1, map, start);
+        let far = Pos::new(game.map().width() - 2, 1);
+        let d = add(&mut game, Kind::Daemon, far, Ai::Lurk);
+        assert!(!game.shows(d));
+        use_item(&mut game, pkg(PackageKind::Telemetry), None);
+        assert!(game.shows(d));
+        for _ in 0..TELEMETRY_TURNS {
+            game.apply(Action::Wait);
+        }
+        assert!(!game.shows(d), "only for a while");
+    }
+
+    /// Feature p4-items: left-pad drops one of your items next to you.
+    #[test]
+    fn left_pad_drops_an_item() {
+        let mut game = in_room();
+        give(&mut game, ItemKind::Coffee);
+        let events = use_item(&mut game, pkg(PackageKind::LeftPad), None);
+        assert!(events.contains(&Event::Lost {
+            item: ItemKind::Coffee
+        }));
+        assert!(game.inventory().is_empty());
+        assert!(game.items().any(|(_, i)| i == ItemKind::Coffee));
     }
 }

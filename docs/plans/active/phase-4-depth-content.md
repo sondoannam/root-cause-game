@@ -187,6 +187,12 @@ earlier step moves them.
   the player off from the stairs stays open past its time. The bot also
   counts a long stretch with nothing new seen as stuck.
   RULES_VERSION 7. Bot 59/1000, explore 3/1000, 0 stuck.
+- [x] p4-items: tool and wear slots (using a piece puts it on and swaps out
+  what was there); keyboard, laptop, fire extinguisher; hoodie, headphones,
+  rubber ducky shirt; refactor, breakpoint, kill -9, firewall (a new tile),
+  profiler, linter, runbook, pizza; packages patch, telemetry, left-pad
+  (malicious). One test each. RULES_VERSION 8. The bot doesn't use them yet;
+  its pacing check widened (a Deadlock on a queue lane). Bot 42/1000, explore 1/1000, 0 stuck.
 
 ## Validation
 

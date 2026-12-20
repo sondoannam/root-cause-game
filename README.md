@@ -48,6 +48,11 @@ arrive, and it is underlined on the map. Deeper down some bugs are
 stranger: a Daemon stays unseen until it is next to you, Spaghetti Code
 leaves tangles (`§`) that take two turns to cross, and Legacy Code can't be
 killed at all, so walk round it.
+Tools (`(`) and things to wear (`[`) go on when you use them: a mechanical
+keyboard hits harder, a hoodie softens blows, headphones hush your steps.
+Single-use items help out of a corner: a breakpoint freezes the bugs in
+sight, kill -9 ends one next to you, a firewall (`≡`) blocks a gap for ten
+turns, and a refactor is the only thing that removes Legacy Code.
 Take the stairs on depth 8 to win (for now; the Root Cause itself comes later
 in phase 4). Every bug shows its next move on the map (`+` step,
 `!` hit, `*` blink, `~` leak) and, on screens 70 columns or wider, in a

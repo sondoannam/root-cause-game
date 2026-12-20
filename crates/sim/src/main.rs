@@ -420,9 +420,9 @@ mod tests {
         // Seeds that once walked back and forth forever: round a Memory
         // Leak's blocks, between exploring and the stairs, against a
         // conveyor at a Flaky Test that wasn't there, in front of a Merge
-        // Conflict mirroring every step, and behind timeout doors that shut
-        // the only way on.
-        let stuck = [0, 1, 4, 9, 17, 22, 24, 31, 75, 80, 494, 780]
+        // Conflict mirroring every step, behind timeout doors that shut the
+        // only way on, and along a queue lane blocked by a sleeping Deadlock.
+        let stuck = [0, 1, 4, 9, 17, 22, 24, 31, 75, 80, 473, 494, 780]
             .into_iter()
             .map(|s| play(s, 5_000, true))
             .filter(|r| r.end == End::TimedOut)

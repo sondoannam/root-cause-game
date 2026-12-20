@@ -3,6 +3,12 @@
 One entry per session, newest first, five lines at most: what changed, what was
 verified and how, what is next.
 
+## 2026-12-21: phase 4, items
+
+- Seventeen items, two equipment slots (tool, wear), three new packages.
+  Verified: one test each, packages still unknown until installed or
+  identified, bot 42/1000 and explore 1/1000 with 0 stuck. Next: roles.
+
 ## 2026-12-21: phase 4, bestiary B
 
 - Eight more bugs, Legacy Code (unkillable) among them, and the tangle tile.

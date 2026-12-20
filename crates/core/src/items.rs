@@ -15,6 +15,20 @@ pub const LOG_SIGHT_BONUS: i32 = 4;
 pub const SPEED_TURNS: u32 = 10;
 /// How far an item can be thrown, in steps.
 pub const THROW_RANGE: i32 = 8;
+/// Turns a breakpoint freezes the bugs in sight.
+pub const BREAKPOINT_TURNS: u32 = 3;
+/// Turns a firewall stands.
+pub const FIREWALL_TURNS: u32 = 10;
+/// Turns a runbook heals over, and what it heals each turn.
+pub const RUNBOOK_TURNS: u32 = 5;
+/// See [`RUNBOOK_TURNS`].
+pub const RUNBOOK_HEAL: i32 = 2;
+/// Hit points a pizza restores.
+pub const PIZZA_HEAL: i32 = 5;
+/// Maximum hit points a patch adds.
+pub const PATCH_HP: i32 = 2;
+/// Turns telemetry shows every bug on the depth.
+pub const TELEMETRY_TURNS: u32 = 30;
 
 /// What an unidentified package really does. Names are shuffled per run, so
 /// players learn by installing, by asking the rubber duck, or the hard way.
@@ -36,11 +50,18 @@ pub enum PackageKind {
     MemoryDump,
     /// A data flood spreading from the 3 by 3 around it.
     DataMigration,
+    /// Adds [`PATCH_HP`] to the player's maximum hit points, and heals as
+    /// much.
+    Patch,
+    /// Shows every bug on the depth for [`TELEMETRY_TURNS`] turns.
+    Telemetry,
+    /// Malicious: drops an item from the player's inventory.
+    LeftPad,
 }
 
 impl PackageKind {
     /// How many kinds there are.
-    pub const COUNT: usize = 8;
+    pub const COUNT: usize = 11;
 
     /// Every kind, in a fixed order.
     pub const ALL: [PackageKind; Self::COUNT] = [
@@ -52,6 +73,9 @@ impl PackageKind {
         PackageKind::DependencyConfusion,
         PackageKind::MemoryDump,
         PackageKind::DataMigration,
+        PackageKind::Patch,
+        PackageKind::Telemetry,
+        PackageKind::LeftPad,
     ];
 
     /// What it turns out to be.
@@ -65,6 +89,9 @@ impl PackageKind {
             PackageKind::DependencyConfusion => "dependency confusion",
             PackageKind::MemoryDump => "memory dump",
             PackageKind::DataMigration => "data migration",
+            PackageKind::Patch => "patch",
+            PackageKind::Telemetry => "telemetry",
+            PackageKind::LeftPad => "left-pad",
         }
     }
 
@@ -82,6 +109,9 @@ impl PackageKind {
             PackageKind::DataMigration => {
                 "floods the floor around it: slow to cross, puts out fire"
             }
+            PackageKind::Patch => "+2 max HP",
+            PackageKind::Telemetry => "shows every bug on the depth for 30 turns",
+            PackageKind::LeftPad => "malicious: drops one of your items",
         }
     }
 
@@ -89,7 +119,10 @@ impl PackageKind {
     pub const fn is_malicious(self) -> bool {
         matches!(
             self,
-            PackageKind::Malware | PackageKind::Cryptominer | PackageKind::DependencyConfusion
+            PackageKind::Malware
+                | PackageKind::Cryptominer
+                | PackageKind::DependencyConfusion
+                | PackageKind::LeftPad
         )
     }
 
@@ -113,6 +146,44 @@ pub enum ItemKind {
     RubberDuck,
     /// An unidentified package; see [`PackageKind`].
     Package(PackageKind),
+    /// Tool: +1 damage.
+    MechanicalKeyboard,
+    /// Tool: a blow also hits whoever stands behind the target.
+    Laptop,
+    /// Tool: blows and steps put out fire on that tile and the next.
+    FireExtinguisher,
+    /// Wear: one less damage from every blow.
+    Hoodie,
+    /// Wear: footsteps make no noise.
+    Headphones,
+    /// Wear: once per depth, identifies a package you carry.
+    DuckyShirt,
+    /// Removes Legacy Code next to you, or turns legacy or tangled floor
+    /// back to floor.
+    Refactor,
+    /// Freezes every bug in sight for [`BREAKPOINT_TURNS`] turns.
+    Breakpoint,
+    /// Kills one bug next to you; Legacy Code ignores it.
+    Kill9,
+    /// A wall on a free tile next to you for [`FIREWALL_TURNS`] turns.
+    Firewall,
+    /// Shows the whole map of this depth.
+    Profiler,
+    /// Identifies every package in sight and in your inventory.
+    Linter,
+    /// Heals [`RUNBOOK_HEAL`] a turn for [`RUNBOOK_TURNS`] turns.
+    Runbook,
+    /// Heals [`PIZZA_HEAL`] and lets you act twice before the bugs do.
+    Pizza,
+}
+
+/// Where a piece of equipment is worn.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Slot {
+    /// In hand.
+    Tool,
+    /// On you.
+    Wear,
 }
 
 impl ItemKind {
@@ -125,7 +196,7 @@ impl ItemKind {
     ];
 
     /// Every kind, in a fixed order.
-    pub const ALL: [ItemKind; 13] = [
+    pub const ALL: [ItemKind; 30] = [
         ItemKind::Coffee,
         ItemKind::Sudo,
         ItemKind::LogFile,
@@ -139,6 +210,23 @@ impl ItemKind {
         ItemKind::Package(PackageKind::DependencyConfusion),
         ItemKind::Package(PackageKind::MemoryDump),
         ItemKind::Package(PackageKind::DataMigration),
+        ItemKind::Package(PackageKind::Patch),
+        ItemKind::Package(PackageKind::Telemetry),
+        ItemKind::Package(PackageKind::LeftPad),
+        ItemKind::MechanicalKeyboard,
+        ItemKind::Laptop,
+        ItemKind::FireExtinguisher,
+        ItemKind::Hoodie,
+        ItemKind::Headphones,
+        ItemKind::DuckyShirt,
+        ItemKind::Refactor,
+        ItemKind::Breakpoint,
+        ItemKind::Kill9,
+        ItemKind::Firewall,
+        ItemKind::Profiler,
+        ItemKind::Linter,
+        ItemKind::Runbook,
+        ItemKind::Pizza,
     ];
 
     /// The name of a tool. Packages have per-run names: ask
@@ -151,6 +239,20 @@ impl ItemKind {
             ItemKind::RmRf => "rm -rf",
             ItemKind::RubberDuck => "rubber duck",
             ItemKind::Package(_) => "package",
+            ItemKind::MechanicalKeyboard => "mechanical keyboard",
+            ItemKind::Laptop => "laptop",
+            ItemKind::FireExtinguisher => "fire extinguisher",
+            ItemKind::Hoodie => "hoodie",
+            ItemKind::Headphones => "noise-cancelling headphones",
+            ItemKind::DuckyShirt => "rubber ducky shirt",
+            ItemKind::Refactor => "refactor",
+            ItemKind::Breakpoint => "breakpoint",
+            ItemKind::Kill9 => "kill -9",
+            ItemKind::Firewall => "firewall",
+            ItemKind::Profiler => "profiler",
+            ItemKind::Linter => "linter",
+            ItemKind::Runbook => "runbook",
+            ItemKind::Pizza => "pizza",
         }
     }
 
@@ -164,6 +266,31 @@ impl ItemKind {
             ItemKind::RmRf => "deletes one wall next to you",
             ItemKind::RubberDuck => "explain a package to it to learn what it does",
             ItemKind::Package(_) => "unknown; install it to find out",
+            ItemKind::MechanicalKeyboard => "tool: +1 damage",
+            ItemKind::Laptop => "tool: your blows also hit whoever stands behind",
+            ItemKind::FireExtinguisher => "tool: puts out fire where you step or hit",
+            ItemKind::Hoodie => "wear: 1 less damage from every blow",
+            ItemKind::Headphones => "wear: your footsteps make no noise",
+            ItemKind::DuckyShirt => "wear: identifies a package you carry once per depth",
+            ItemKind::Refactor => "removes Legacy Code, or cleans legacy or tangled floor",
+            ItemKind::Breakpoint => "freezes every bug in sight for 3 turns",
+            ItemKind::Kill9 => "kills one bug next to you (not Legacy Code)",
+            ItemKind::Firewall => "a wall next to you for 10 turns",
+            ItemKind::Profiler => "shows the whole map of this depth",
+            ItemKind::Linter => "identifies every package in sight and carried",
+            ItemKind::Runbook => "heals 2 a turn for 5 turns",
+            ItemKind::Pizza => "heals 5; you act twice before the bugs do",
+        }
+    }
+
+    /// Where it is worn, for equipment.
+    pub const fn slot(self) -> Option<Slot> {
+        match self {
+            ItemKind::MechanicalKeyboard | ItemKind::Laptop | ItemKind::FireExtinguisher => {
+                Some(Slot::Tool)
+            }
+            ItemKind::Hoodie | ItemKind::Headphones | ItemKind::DuckyShirt => Some(Slot::Wear),
+            _ => None,
         }
     }
 
@@ -174,7 +301,10 @@ impl ItemKind {
 
     /// Whether using it needs a direction.
     pub const fn needs_direction(self) -> bool {
-        matches!(self, ItemKind::RmRf)
+        matches!(
+            self,
+            ItemKind::RmRf | ItemKind::Refactor | ItemKind::Kill9 | ItemKind::Firewall
+        )
     }
 
     /// How often it turns up, out of the sum of all weights.
@@ -182,7 +312,21 @@ impl ItemKind {
         match self {
             ItemKind::Coffee => 4,
             ItemKind::Sudo | ItemKind::LogFile | ItemKind::RmRf | ItemKind::RubberDuck => 2,
-            ItemKind::Package(_) => 1,
+            ItemKind::Pizza => 3,
+            ItemKind::Breakpoint
+            | ItemKind::Firewall
+            | ItemKind::Profiler
+            | ItemKind::Linter
+            | ItemKind::Runbook => 2,
+            ItemKind::Package(_)
+            | ItemKind::MechanicalKeyboard
+            | ItemKind::Laptop
+            | ItemKind::FireExtinguisher
+            | ItemKind::Hoodie
+            | ItemKind::Headphones
+            | ItemKind::DuckyShirt
+            | ItemKind::Refactor
+            | ItemKind::Kill9 => 1,
         }
     }
 }
@@ -192,12 +336,32 @@ mod tests {
     use super::*;
 
     #[test]
-    fn only_rm_rf_asks_for_a_direction() {
+    fn the_aimed_items_ask_for_a_direction() {
         let directed: Vec<_> = ItemKind::ALL
             .into_iter()
             .filter(|k| k.needs_direction())
             .collect();
-        assert_eq!(directed, [ItemKind::RmRf]);
+        assert_eq!(
+            directed,
+            [
+                ItemKind::RmRf,
+                ItemKind::Refactor,
+                ItemKind::Kill9,
+                ItemKind::Firewall
+            ]
+        );
+    }
+
+    #[test]
+    fn three_tools_and_three_wears() {
+        let count = |slot| {
+            ItemKind::ALL
+                .iter()
+                .filter(|k| k.slot() == Some(slot))
+                .count()
+        };
+        assert_eq!(count(Slot::Tool), 3);
+        assert_eq!(count(Slot::Wear), 3);
     }
 
     #[test]
@@ -207,7 +371,7 @@ mod tests {
         }
         assert_eq!(
             PackageKind::ALL.iter().filter(|k| k.is_malicious()).count(),
-            3
+            4
         );
     }
 

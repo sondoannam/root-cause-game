@@ -139,6 +139,13 @@ impl Fields {
         true
     }
 
+    /// Puts out any fire at `p`.
+    pub fn put_out(&mut self, p: Pos) {
+        if let Some(i) = self.index(p) {
+            self.fire[i] = 0;
+        }
+    }
+
     /// Thickens fog at `p` to at least `density`.
     pub fn add_fog(&mut self, p: Pos, density: u8) {
         if let Some(i) = self.index(p) {
