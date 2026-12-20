@@ -207,12 +207,20 @@ impl MessageLog {
                     match kind {
                         DoorKind::RateLimit => "429 Too Many Requests: a door slams shut.".into(),
                         DoorKind::Timeout => "504 Gateway Timeout: a door shuts for good.".into(),
+                        DoorKind::Lock => {
+                            "BEGIN TRANSACTION: the doors lock until every bug in here is gone."
+                                .into()
+                        }
+                    },
+                    kind == DoorKind::Lock,
+                ),
+                Event::DoorOpened { at, kind } if seen(at) => self.push(
+                    match kind {
+                        DoorKind::Lock => "COMMIT: the doors unlock.".into(),
+                        _ => "A rate-limited door opens again.".into(),
                     },
                     false,
                 ),
-                Event::DoorOpened { at } if seen(at) => {
-                    self.push("A rate-limited door opens again.".into(), false);
-                }
                 Event::TimeoutSoon { turns } => self.push(
                     format!("This depth's doors time out in {turns} turns."),
                     true,

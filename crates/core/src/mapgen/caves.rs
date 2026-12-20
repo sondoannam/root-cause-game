@@ -2,8 +2,9 @@
 //! Legacy layer's crumbling walls. Caverns and tunnels get rectangular
 //! chambers cut into them, which are the level's rooms.
 
-use super::{Level, Rect, carve, corridor, finish};
+use super::{Level, Rect, carve, corridor, distances_from, finish, index};
 use crate::dijkstra::{DijkstraMap, UNREACHED};
+use crate::door::DoorKind;
 use crate::geom::Pos;
 use crate::map::{Map, Tile};
 use crate::rng::GameRng;
@@ -115,6 +116,93 @@ fn privilege(rng: &mut GameRng, level: &mut Level) {
         level.map = map;
         level.rooms.remove(i);
     }
+}
+
+/// Walls in one or two Database chambers, leaving a door in the middle of
+/// each opening: transactions, which lock while the player fights inside.
+/// Only chambers that touch no other room, hold neither the start nor the
+/// stairs, and whose walls cut nothing off.
+pub(super) fn lock_rooms(rng: &mut GameRng, level: &mut Level) {
+    let wanted = 1 + rng.below(2) as usize;
+    let (w, h) = (level.map.width(), level.map.height());
+    let mut candidates: Vec<usize> = (1..level.rooms.len())
+        .filter(|&i| {
+            let r = level.rooms[i];
+            let ring = r.grown();
+            ring.x >= 1
+                && ring.y >= 1
+                && ring.x + ring.w < w
+                && ring.y + ring.h < h
+                && !r.contains(level.start)
+                && !r.contains(level.stairs)
+                && !ring.contains(level.stairs)
+                && !ring.contains(level.start)
+                && level
+                    .rooms
+                    .iter()
+                    .enumerate()
+                    .all(|(j, o)| j == i || !ring.overlaps(*o))
+        })
+        .collect();
+    while level.locks.len() < wanted && !candidates.is_empty() {
+        let n = u32::try_from(candidates.len()).unwrap_or(1);
+        let room = level.rooms[candidates.swap_remove(rng.below(n) as usize)];
+        // Two transactions never share a wall.
+        if level.locks.iter().any(|l| l.grown().overlaps(room.grown())) {
+            continue;
+        }
+        if let Some((map, doors)) = wall_in(level, room) {
+            level.map = map;
+            level.locks.push(room);
+            level
+                .doors
+                .extend(doors.into_iter().map(|p| (p, DoorKind::Lock)));
+        }
+    }
+    level.doors.sort_by_key(|(p, _)| (p.y, p.x));
+}
+
+/// The map with `room`'s outline walled, a door kept in the middle of each
+/// run of open cells along a side, if that leaves every open cell reachable.
+fn wall_in(level: &Level, room: Rect) -> Option<(Map, Vec<Pos>)> {
+    let ring = room.grown();
+    let (x0, y0, x1, y1) = (ring.x, ring.y, ring.x + ring.w - 1, ring.y + ring.h - 1);
+    let sides: [Vec<Pos>; 4] = [
+        (x0 + 1..x1).map(|x| Pos::new(x, y0)).collect(),
+        (x0 + 1..x1).map(|x| Pos::new(x, y1)).collect(),
+        (y0 + 1..y1).map(|y| Pos::new(x0, y)).collect(),
+        (y0 + 1..y1).map(|y| Pos::new(x1, y)).collect(),
+    ];
+    let mut map = level.map.clone();
+    let mut doors = Vec::new();
+    for corner in [(x0, y0), (x1, y0), (x0, y1), (x1, y1)] {
+        map.set(Pos::new(corner.0, corner.1), Tile::Wall);
+    }
+    for side in &sides {
+        let mut run: Vec<Pos> = Vec::new();
+        for p in side.iter().copied().chain([Pos::new(-1, -1)]) {
+            if map.contains(p) && level.map.tile(p).is_walkable() {
+                run.push(p);
+                continue;
+            }
+            if !run.is_empty() {
+                let door = run[run.len() / 2];
+                for q in &run {
+                    map.set(*q, if *q == door { Tile::Door } else { Tile::Wall });
+                }
+                doors.push(door);
+                run.clear();
+            }
+        }
+    }
+    if doors.is_empty() {
+        return None;
+    }
+    let dist = distances_from(&map, level.start);
+    let cut_off = (0..map.height())
+        .flat_map(|y| (0..map.width()).map(move |x| Pos::new(x, y)))
+        .any(|p| map.tile(p).is_walkable() && dist[index(&map, p)] == u32::MAX);
+    (!cut_off).then_some((map, doors))
 }
 
 /// Cuts six to eight rectangular chambers and joins each to the one before.

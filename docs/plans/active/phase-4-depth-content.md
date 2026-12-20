@@ -157,7 +157,12 @@ earlier step moves them.
   (three turns of traffic, then shut five turns once clear); up to three
   Services doors time out for good 150 turns after arrival, chosen so the
   stairs and every room stay reachable without them. RULES_VERSION 3.
-- [ ] p4-layers, part 2c: Database locked rooms.
+- [x] p4-layers, part 2c: Database transactions. One or two chambers are
+  walled in with a door in each opening; the doors lock while the player is
+  inside with bugs and open once none is left. Never the start's or the
+  stairs' chamber, and the walls cut nothing off. Every layer now has its
+  hazard, so `p4-layers` passes. Bestiary note: an unkillable bug (Legacy
+  Code) must never spawn in a transaction room.
 
 ## Validation
 

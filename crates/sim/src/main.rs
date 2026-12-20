@@ -93,7 +93,9 @@ fn choose(game: &Game, explore: bool) -> Action {
         return Action::Descend;
     }
     if !explore {
-        return first_step_to_stairs(game).map_or(Action::Wait, Action::Move);
+        return first_step_to_stairs(game)
+            .or_else(|| step_to_bug(game))
+            .map_or(Action::Wait, Action::Move);
     }
     // Like a player: walk to the stairs once seen (`>`), explore until
     // then (`x`). Seen stairs with no way there (a Memory Leak's block on
@@ -121,7 +123,46 @@ fn choose(game: &Game, explore: bool) -> Action {
     }) {
         return Action::Move(dir);
     }
-    first_step_to_stairs(game).map_or(Action::Wait, Action::Move)
+    first_step_to_stairs(game)
+        .or_else(|| step_to_bug(game))
+        .map_or(Action::Wait, Action::Move)
+}
+
+/// With no way to the stairs (a transaction room locked around us), the
+/// first step towards the nearest bug that is there, to finish it.
+fn step_to_bug(game: &Game) -> Option<Dir> {
+    let map = game.map();
+    let (w, h) = (map.width(), map.height());
+    let index = |p: Pos| usize::try_from(p.y * w + p.x).ok();
+    let size = usize::try_from(w * h).ok()?;
+    let mut first: Vec<Option<Dir>> = vec![None; size];
+    let mut seen = vec![false; size];
+    let start = game.player_pos();
+    seen[index(start)?] = true;
+    let bug_at = |p: Pos| {
+        game.entities().any(|(_, e)| {
+            e.pos == p && e.is_present() && !matches!(e.kind, Kind::Player | Kind::LeakedBlock)
+        })
+    };
+    let mut queue = VecDeque::from([start]);
+    while let Some(p) = queue.pop_front() {
+        if p != start && bug_at(p) {
+            return first[index(p)?];
+        }
+        for dir in Dir::ALL {
+            let q = p.step(dir);
+            let Some(i) = index(q).filter(|_| map.contains(q)) else {
+                continue;
+            };
+            if seen[i] || !map.tile(q).is_walkable() {
+                continue;
+            }
+            seen[i] = true;
+            first[i] = first[index(p)?].or(Some(dir));
+            queue.push_back(q);
+        }
+    }
+    None
 }
 
 /// Breadth-first search to the stairs. Bugs and leaked blocks do not block

@@ -277,7 +277,7 @@
         "Snapshot per layer",
         "Bot still finishes"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "p4-threat-budget",

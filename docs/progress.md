@@ -3,6 +3,13 @@
 One entry per session, newest first, five lines at most: what changed, what was
 verified and how, what is next.
 
+## 2026-12-21: phase 4, Database transactions
+
+- Walled-in Database rooms lock while you fight inside and commit when the
+  bugs are gone; the bot hunts the last bug when locked in. Verified: lock
+  test, 1,000 seeds per layer (outlines only walls and doors), bot 67/300
+  and explore 11/300, 0 stuck. `p4-layers` passes. Next: threat budget.
+
 ## 2026-12-21: phase 4, doors
 
 - `core::door`: rate-limited doors on the API Gateway, timeout doors on
