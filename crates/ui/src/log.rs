@@ -234,7 +234,7 @@ impl MessageLog {
                     at.chebyshev(game.player_pos()) <= 2,
                 ),
                 Event::Spun { .. } => self.push(
-                    "The Spinlock holds you in place. Wait or hit to break free.".into(),
+                    "The Spinlock holds you for a turn. Your next step is free.".into(),
                     true,
                 ),
                 Event::Collected { at, .. } if seen(at) => {

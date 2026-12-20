@@ -294,6 +294,13 @@ impl<'a> GameView<'a> {
                 player_threatened = true;
                 continue;
             }
+            // A Timeout about to go off with the player in reach: shown on
+            // the map too, for screens with no sidebar.
+            if intent.kind == IntentKind::Burst
+                && intent.target.chebyshev(player) <= root_cause_core::actor::TIMEOUT_REACH
+            {
+                player_threatened = true;
+            }
             if intent.kind == IntentKind::Sleep {
                 // A little z above and to the right, where nothing stands.
                 let z = entity.pos.step(Dir::NE);
