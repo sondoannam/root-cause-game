@@ -832,8 +832,9 @@ mod tests {
 
     #[test]
     fn a_dead_run_restarts_on_the_next_key() {
-        let mut play = Play::new(1);
-        // Stand on a tile some loop walks over and wait for it to come round.
+        // Seed 0 starts with an Infinite Loop on depth 1.
+        let mut play = Play::new(0);
+        // Stand on a tile the loop walks over and wait for it to come round.
         let mut target: Option<(root_cause_core::EntityId, Pos)> = None;
         for _ in 0..5_000 {
             if play.game().is_over() {
@@ -843,10 +844,10 @@ mod tests {
             if target.is_none_or(|(id, _)| game.entity(id).is_none()) {
                 target = game
                     .entities()
-                    .find(|(id, _)| *id != game.player())
+                    .find(|(_, e)| e.kind == root_cause_core::Kind::InfiniteLoop)
                     .map(|(id, e)| (id, e.pos));
             }
-            let (_, spot) = target.expect("depth 1 has bugs");
+            let (_, spot) = target.expect("depth 1 has a loop");
             let action = match step_towards(game, game.player_pos(), spot) {
                 Some(dir) => Action::Move(dir),
                 None => Action::Wait,

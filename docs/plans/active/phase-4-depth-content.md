@@ -163,6 +163,15 @@ earlier step moves them.
   stairs' chamber, and the walls cut nothing off. Every layer now has its
   hazard, so `p4-layers` passes. Bestiary note: an unkillable bug (Legacy
   Code) must never spawn in a transaction room.
+- [x] p4-threat-budget: each kind has a first depth, a cost and a weight
+  (`Kind::spawn`); a depth spends `1 + 3 × depth` on kinds that belong
+  there; only failures in a row stop it. From depth 2, one time in four,
+  the depth tries to add one single bug (never a pair) from up to two
+  depths deeper, when such a kind exists and it finds room: announced on
+  arrival, underlined in the danger color, and "deep" in the sidebar. With
+  only phase 1 and 2 kinds that means depths 2 and 3; bestiary A and B add
+  kinds down to depth 7. RULES_VERSION 5. Bot 18/100, explore 0/100:
+  balance is p4-balance's job.
 
 ## Validation
 

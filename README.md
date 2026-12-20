@@ -42,7 +42,9 @@ The API Gateway's doors (`/`) are rate limited: after three turns of traffic
 they shut (`+`) for five once the doorway is clear. On Services a few doors
 time out 150 turns after you arrive (the sidebar counts down); they are
 never the only way on. Some Database rooms are transactions: step inside
-with bugs there and the doors lock until every one of them is gone.
+with bugs there and the doors lock until every one of them is gone. Now
+and then a bug from deeper down turns up early: the log warns when you
+arrive, and it is underlined on the map.
 Take the stairs on depth 8 to win (for now; the Root Cause itself comes later
 in phase 4). Every bug shows its next move on the map (`+` step,
 `!` hit, `*` blink, `~` leak) and, on screens 70 columns or wider, in a

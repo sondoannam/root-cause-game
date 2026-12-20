@@ -60,6 +60,54 @@ pub enum Kind {
     ZombieProcess,
 }
 
+/// When and how a kind spawns: the first depth it can appear on, what it
+/// costs the depth's threat budget, and how often it is picked among the
+/// kinds the budget can afford.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Spawn {
+    /// The first depth it appears on without being out of depth.
+    pub first_depth: u32,
+    /// What it costs; a pair costs this for both.
+    pub cost: u32,
+    /// Relative chance of being picked.
+    pub weight: u32,
+}
+
+impl Kind {
+    /// Every kind that spawns, in a fixed order.
+    pub const SPAWNED: [Kind; 10] = [
+        Kind::InfiniteLoop,
+        Kind::NullPointer,
+        Kind::MemoryLeak,
+        Kind::Heisenbug,
+        Kind::OffByOne,
+        Kind::FlakyTest,
+        Kind::RaceCondition,
+        Kind::Deadlock,
+        Kind::ForkBomb,
+        Kind::ZombieProcess,
+    ];
+
+    /// How it spawns; `None` for the player and leaked blocks.
+    pub const fn spawn(self) -> Option<Spawn> {
+        let (first_depth, cost, weight) = match self {
+            Kind::Player | Kind::LeakedBlock => return None,
+            Kind::InfiniteLoop | Kind::NullPointer => (1, 2, 2),
+            Kind::MemoryLeak => (2, 3, 1),
+            Kind::Heisenbug | Kind::OffByOne => (3, 3, 1),
+            Kind::FlakyTest => (3, 2, 1),
+            Kind::RaceCondition | Kind::Deadlock => (4, 5, 1),
+            Kind::ForkBomb => (4, 4, 1),
+            Kind::ZombieProcess => (4, 3, 1),
+        };
+        Some(Spawn {
+            first_depth,
+            cost,
+            weight,
+        })
+    }
+}
+
 /// The numbers behind a kind.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Stats {

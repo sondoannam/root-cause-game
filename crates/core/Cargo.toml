@@ -13,6 +13,10 @@ rand_chacha = { version = "0.10", default-features = false }
 rand_core = { version = "0.10", default-features = false }
 slotmap = "1"
 
+[features]
+# Test support for other crates' tests: lets them place bugs directly.
+testing = []
+
 [lints]
 workspace = true
 
