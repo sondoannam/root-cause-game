@@ -706,6 +706,9 @@ impl<'a> GameView<'a> {
                 deep,
                 Span::styled(text, style),
             ]));
+            if let Some(note) = state_note(bug) {
+                lines.push(Line::styled(format!("  {note}"), Style::new().fg(p.dim)));
+            }
         }
         Paragraph::new(lines).render(inner, buf);
     }
@@ -935,6 +938,14 @@ const fn type_name(kind: Kind) -> &'static str {
         Kind::Deadlock => "Deadlock",
         Kind::ForkBomb => "ForkBomb",
         Kind::ZombieProcess => "ZombieProcess",
+        Kind::StackOverflow => "StackOverflow",
+        Kind::Timeout => "Timeout",
+        Kind::MergeConflict => "MergeConflict",
+        Kind::PriorityInversion => "PriorityInversion",
+        Kind::Spinlock => "Spinlock",
+        Kind::BufferOverflow => "BufferOverflow",
+        Kind::GarbageCollector => "GarbageCollector",
+        Kind::BitRot => "BitRot",
     }
 }
 
@@ -951,6 +962,14 @@ const fn verb(kind: Kind) -> &'static str {
         Kind::Deadlock => "acquire",
         Kind::ForkBomb => "fork",
         Kind::ZombieProcess => "bite",
+        Kind::StackOverflow => "recurse",
+        Kind::Timeout => "expire",
+        Kind::MergeConflict => "merge",
+        Kind::PriorityInversion => "preempt",
+        Kind::Spinlock => "spin",
+        Kind::BufferOverflow => "write",
+        Kind::GarbageCollector => "collect",
+        Kind::BitRot => "decay",
         Kind::Player | Kind::LeakedBlock => "hit",
     }
 }
@@ -982,6 +1001,14 @@ const fn glyph_of(kind: Kind) -> &'static str {
         Kind::Deadlock => "D",
         Kind::ForkBomb => "B",
         Kind::ZombieProcess => "Z",
+        Kind::StackOverflow => "S",
+        Kind::Timeout => "T",
+        Kind::MergeConflict => "X",
+        Kind::PriorityInversion => "P",
+        Kind::Spinlock => "L",
+        Kind::BufferOverflow => "V",
+        Kind::GarbageCollector => "G",
+        Kind::BitRot => "W",
     }
 }
 
@@ -994,13 +1021,16 @@ const fn marker(kind: IntentKind) -> Option<&'static str> {
         IntentKind::Blink => Some("*"),
         IntentKind::Grow => Some("~"),
         IntentKind::Fork { actions_left: 1 } => Some("f"),
+        IntentKind::Collect => Some("$"),
         IntentKind::Charge { .. }
         | IntentKind::Sleep
         | IntentKind::Frozen
         | IntentKind::Absent
         | IntentKind::Deadlocked
         | IntentKind::Rise { .. }
-        | IntentKind::Fork { .. } => None,
+        | IntentKind::Fork { .. }
+        | IntentKind::Burst
+        | IntentKind::Idle => None,
     }
 }
 
@@ -1036,7 +1066,40 @@ fn describe(intent: Option<Intent>, player: Pos, game: &Game) -> (String, bool) 
         IntentKind::Rise { actions_left } => {
             (format!("defunct, rises in {actions_left} (r reaps)"), false)
         }
+        IntentKind::Burst => (
+            "GOES OFF next, 2 tiles round".into(),
+            intent.target.chebyshev(player) <= 2,
+        ),
+        IntentKind::Collect => ("eats what lies on $".into(), false),
+        IntentKind::Idle => {
+            let waiting_for = match game
+                .entities()
+                .find(|(_, e)| e.pos == intent.target)
+                .map(|(_, e)| e.kind)
+            {
+                Some(Kind::MergeConflict) => "copies your steps backwards",
+                Some(Kind::PriorityInversion) => "acts when you hit something else",
+                Some(Kind::Timeout) => "ticking",
+                Some(Kind::GarbageCollector) => "nothing to collect",
+                _ => "idle",
+            };
+            (waiting_for.into(), false)
+        }
     }
+}
+
+/// What else a bug's state tells: a Timeout's countdown, a Stack
+/// Overflow's frames.
+fn state_note(e: &root_cause_core::Entity) -> Option<String> {
+    if let Some(left) = e.countdown() {
+        return Some(format!("goes off in {left}"));
+    }
+    e.frames().map(|f| {
+        format!(
+            "{f}/{} frames, overflows on the last",
+            root_cause_core::actor::OVERFLOW_FRAMES
+        )
+    })
 }
 
 impl Widget for GameView<'_> {
@@ -1237,8 +1300,9 @@ pub fn describe_tile(game: &Game, at: Pos) -> String {
             ),
             kind => {
                 let (plan, _) = describe(game.intent(id), player, game);
+                let note = state_note(e).map_or(String::new(), |n| format!(", {n}"));
                 format!(
-                    "A {}{} ({}/{} HP), {plan}",
+                    "A {}{} ({}/{} HP), {plan}{note}",
                     kind.name(),
                     if e.out_of_depth {
                         " from deeper down"
@@ -1246,7 +1310,7 @@ pub fn describe_tile(game: &Game, at: Pos) -> String {
                         ""
                     },
                     e.hp,
-                    kind.stats().max_hp
+                    kind.stats().max_hp,
                 )
             }
         });

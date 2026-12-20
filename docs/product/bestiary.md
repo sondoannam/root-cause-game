@@ -16,6 +16,14 @@ it.
 | Deadlock | Comes in pairs; adjacent pair freezes both | AI, positioning | built (p2-bestiary-10) |
 | Flaky Test | Each turn has a 50% chance to exist | RNG, targeting | built (p2-bestiary-10) |
 | Zombie Process | Rises after death until reaped with a dedicated action | actions | built (p2-bestiary-10) |
+| Stack Overflow | Every melee blow it takes stacks a frame; the last overflows onto everything next to it | combat, range | built (p4-bestiary-a) |
+| Timeout | Counts down while it chases; at zero hits everything within two tiles | telegraph, positioning | built (p4-bestiary-a) |
+| Merge Conflict | Copies the player's steps the other way round | movement, hazards | built (p4-bestiary-a) |
+| Priority Inversion | Acts only on turns the player hits something else | scheduler, combat | built (p4-bestiary-a) |
+| Spinlock | Holds a walking player in place until they wait or hit | actions | built (p4-bestiary-a) |
+| Buffer Overflow | Its blows carry on to the tile behind the target | combat, positioning | built (p4-bestiary-a) |
+| Garbage Collector | Eats items, leaked blocks and defunct zombies; fights only when cornered | items, AI | built (p4-bestiary-a) |
+| Bit Rot | Walls next to where it walks rot into legacy floor | map, fire | built (p4-bestiary-a) |
 | Legacy Code | Cannot be killed; avoid it or refactor it with a rare item | items | idea |
 
 ## As built in phase 1
@@ -62,3 +70,32 @@ Telegraph glyphs (pillar 4: a glyph, never color alone): `+` step, `!` hit,
 `*` blink, `~` leak. A bug about to hit the player turns the `@` inside out
 instead. The sidebar (screens 70 columns or wider) names each bug in sight and
 its plan in words.
+
+## As built in phase 4, bestiary A
+
+Bugs now spawn from a per-depth threat budget (`Kind::spawn`: first depth,
+cost, weight); one depth in four from depth 2 gets one bug from up to two
+depths deeper, announced on arrival and underlined.
+
+- Stack Overflow `S` (depth 3): 16 HP, weak blows. Every melee blow it takes
+  stacks a frame (shown in the sidebar); the fourth overflows and hits
+  everything next to it for 4, then it starts again. Throw things at it,
+  or lead it into fire.
+- Timeout `T` (depth 3): chases with a countdown over its head (6 actions);
+  the action before it goes off is telegraphed, then it hits everything
+  within two tiles for 5 and starts again. It never hits otherwise, and
+  hitting it resets nothing.
+- Merge Conflict `X` (depth 4): doesn't chase. Each step you take, it takes
+  the other way round, so walls stop it and you can walk it into fire.
+  Hits when next to you.
+- Priority Inversion `P` (depth 4): 3 to 5 damage, but it acts only on turns
+  you hit something else. Fight it alone and it never moves.
+- Spinlock `L` (depth 5): next to it, a step after a step fails: it holds
+  you in place for a turn. Wait or hit something and the next step is free.
+- Buffer Overflow `V` (depth 5): its blows carry on to whoever stands behind
+  the target, in the same line.
+- Garbage Collector `G` (depth 6): walks to the nearest item, leaked block or
+  defunct zombie and eats it (`$` marks the tile). Next to you it backs
+  away; it fights only when cornered.
+- Bit Rot `W` (depth 7, more common): walls next to each tile it walks onto
+  rot into legacy floor one time in three, never the map's edge.

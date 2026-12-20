@@ -102,6 +102,20 @@ impl Dir {
             Dir::NW => (-1, -1),
         }
     }
+
+    /// The direction the other way round.
+    pub const fn opposite(self) -> Dir {
+        match self {
+            Dir::N => Dir::S,
+            Dir::NE => Dir::SW,
+            Dir::E => Dir::W,
+            Dir::SE => Dir::NW,
+            Dir::S => Dir::N,
+            Dir::SW => Dir::NE,
+            Dir::W => Dir::E,
+            Dir::NW => Dir::SE,
+        }
+    }
 }
 
 #[cfg(test)]
@@ -135,6 +149,9 @@ mod tests {
         let p = Pos::new(3, 4);
         assert_eq!(p.step(Dir::NE).step(Dir::SW), p);
         assert_eq!(p.step(Dir::N).step(Dir::S), p);
+        for d in Dir::ALL {
+            assert_eq!(p.step(d).step(d.opposite()), p);
+        }
     }
 
     #[test]
