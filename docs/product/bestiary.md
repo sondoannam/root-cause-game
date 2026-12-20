@@ -114,9 +114,10 @@ depths deeper, announced on arrival and underlined.
 ## As built in phase 4, bestiary B
 
 - Kernel Panic `K` (depth 5): 10 HP. The first time it drops below half
-  health it starts to panic ("panicking, goes off in 2"); an action later it
+  health it starts to panic ("panicking, goes off in 2"); a turn later it
   hits everything it can see for 4, bugs included, then fights on as before.
-  Finish it in one go, or get out of its sight.
+  The turn before, your `@` turns inside out if it can see you. Fog blocks
+  its sight like yours. Finish it in one go, or get out of its sight.
 - Daemon `E` (depth 5): never drawn until it is next to you. It walks
   towards the last noise it heard, footsteps and fights included, and forgets
   it once it gets there. Move quietly, or make noise somewhere else.
@@ -125,8 +126,10 @@ depths deeper, announced on arrival and underlined.
 - Load Balancer `Q` (depth 6): damage it takes is split evenly between it and
   every bug within two tiles; it keeps the remainder. Catch it alone.
 - Regression `U` (depth 6): when it dies, the last bug you killed on this
-  depth comes back where it died, awake, a turn later. Not a Zombie, an
-  Infinite Loop, a pair or another Regression. Kill it first.
+  depth comes back at once, awake, where it died or on a free tile next to
+  it (not at all if there is none); it acts a turn later. Not a Zombie, an
+  Infinite Loop, a pair or another Regression, and not a Fork Bomb past the
+  cap. Kill it first.
 - Spaghetti Code `J` (depth 6): the floor it leaves behind becomes a tangle
   `§`, which takes two turns to step onto, for everyone but it.
 - Cache Poisoning `C` (depth 5): walks to items you know (anything but a

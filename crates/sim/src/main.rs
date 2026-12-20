@@ -84,9 +84,12 @@ fn choose(game: &Game, explore: bool) -> Action {
     }) {
         return Action::Move(dir);
     }
-    // Legacy Code next to us can't be beaten: step away from it, towards
-    // the stairs if that way is free.
+    // Legacy Code next to us can't be beaten: take the stairs if we stand
+    // on them, else step to the first free tile away from it.
     let near_legacy = |p: Pos| Dir::ALL.iter().any(|d| legacy_at(game, p.step(*d)));
+    if near_legacy(me) && game.map().tile(me) == Tile::StairsDown {
+        return Action::Descend;
+    }
     if near_legacy(me) {
         let away = Dir::ALL.iter().copied().find(|d| {
             let p = me.step(*d);

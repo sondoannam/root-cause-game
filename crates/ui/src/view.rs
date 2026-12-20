@@ -301,6 +301,11 @@ impl<'a> GameView<'a> {
             {
                 player_threatened = true;
             }
+            // A Kernel Panic about to go off hits everything it sees, and
+            // it sees the player when the player sees it.
+            if matches!(intent.kind, IntentKind::Panic { actions_left } if actions_left <= 1) {
+                player_threatened = true;
+            }
             if intent.kind == IntentKind::Sleep {
                 // A little z above and to the right, where nothing stands.
                 let z = entity.pos.step(Dir::NE);

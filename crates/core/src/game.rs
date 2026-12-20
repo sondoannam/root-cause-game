@@ -2014,8 +2014,11 @@ impl Game {
             | IntentKind::Absent
             | IntentKind::Deadlocked => {}
             IntentKind::Burst => self.burst(id, events),
+            // Like a Timeout's, the fuse burns once a turn, and a fuse that
+            // burned down this turn waits, so the panic always shows first.
             IntentKind::Panic { actions_left } => {
-                if actions_left <= 1 {
+                if self.once.contains(&id) {
+                } else if actions_left <= 1 {
                     self.panic(id, events);
                 } else if let Some(Entity {
                     ai: Ai::Panic { left, .. },
@@ -2023,6 +2026,7 @@ impl Game {
                 }) = self.entities.get_mut(id)
                 {
                     *left = Some(actions_left - 1);
+                    self.once.push(id);
                 }
             }
             IntentKind::Poison => self.poison(id, target, events),
@@ -2073,12 +2077,15 @@ impl Game {
             })
             .map(|(other, _)| other)
             .collect();
+        // Shared damage (a Load Balancer in reach) can kill the Timeout
+        // mid-blast; the blast goes on.
+        let kind = self.entities[id].kind;
         for victim in hit {
             if self.is_over() {
                 break;
             }
             if self.entities.contains_key(victim) {
-                self.deal_damage(id, victim, TIMEOUT_DAMAGE, events);
+                self.strike(id, kind, victim, TIMEOUT_DAMAGE, events);
             }
         }
         if let Some(Entity {
@@ -2098,7 +2105,17 @@ impl Game {
             *spent = true;
         }
         events.push(Event::Panicked { entity: id, at });
-        let sight = fov::compute(&self.map, at, fov::FOV_RADIUS);
+        // What it sees, as the player would see from there: fog blocks sight,
+        // and thick fog hides what stands in it.
+        let fields = &self.fields;
+        let mut sight =
+            fov::compute_with(&self.map, at, fov::FOV_RADIUS, |p| fields.blocks_sight(p));
+        for p in self.fields.foggy() {
+            if p != at {
+                sight.hide(p);
+            }
+        }
+        let kind = self.entities[id].kind;
         let hit: Vec<EntityId> = self
             .entities
             .iter()
@@ -2109,8 +2126,8 @@ impl Game {
             if self.is_over() {
                 break;
             }
-            if self.entities.contains_key(victim) && self.entities.contains_key(id) {
-                self.deal_damage(id, victim, PANIC_DAMAGE, events);
+            if self.entities.contains_key(victim) {
+                self.strike(id, kind, victim, PANIC_DAMAGE, events);
             }
         }
     }
@@ -2156,6 +2173,9 @@ impl Game {
         let Some(ai) = fresh_ai(kind, self.rng.stream(Stream::Ai)) else {
             return;
         };
+        if kind == Kind::ForkBomb && self.fork_bombs() >= MAX_FORK_BOMBS {
+            return;
+        }
         let mut back = Entity::new(kind, spot, ai);
         back.energy = -ACTION_COST;
         let id = self.entities.insert(back);
@@ -2545,24 +2565,9 @@ impl Game {
             if self.is_over() {
                 break;
             }
-            let Some(target_kind) = self.entities.get(victim).map(|e| e.kind) else {
-                continue;
-            };
-            events.push(Event::Attacked {
-                attacker: id,
-                attacker_kind: Kind::StackOverflow,
-                target: victim,
-                target_kind,
-                damage: OVERFLOW_DAMAGE,
-                at: self.entities[victim].pos,
-            });
-            self.harm(
-                victim,
-                OVERFLOW_DAMAGE,
-                Cause::Bug(Kind::StackOverflow),
-                false,
-                events,
-            );
+            if self.entities.contains_key(victim) {
+                self.strike(id, Kind::StackOverflow, victim, OVERFLOW_DAMAGE, events);
+            }
         }
     }
 
@@ -2575,7 +2580,22 @@ impl Game {
         events: &mut Vec<Event>,
     ) {
         let attacker_kind = self.entities[attacker].kind;
-        let damage = if self.entities[target].kind.is_unkillable() {
+        self.strike(attacker, attacker_kind, target, damage, events);
+    }
+
+    /// Like [`Self::deal_damage`], with the attacker's kind given, so a
+    /// blast goes on after shared damage has killed its source. What the
+    /// event reports is what the target takes: nothing, for Legacy Code.
+    fn strike(
+        &mut self,
+        attacker: EntityId,
+        attacker_kind: Kind,
+        target: EntityId,
+        damage: i32,
+        events: &mut Vec<Event>,
+    ) {
+        let target_kind = self.entities[target].kind;
+        let damage = if target_kind.is_unkillable() {
             0
         } else {
             damage
@@ -2584,7 +2604,7 @@ impl Game {
             attacker,
             attacker_kind,
             target,
-            target_kind: self.entities[target].kind,
+            target_kind,
             damage,
             at: self.entities[target].pos,
         });
@@ -2783,7 +2803,7 @@ impl Game {
             events.push(Event::Burned {
                 entity: id,
                 kind,
-                damage: FIRE_DAMAGE,
+                damage: if kind.is_unkillable() { 0 } else { FIRE_DAMAGE },
             });
             self.harm(id, FIRE_DAMAGE, Cause::Fire, false, events);
         }
@@ -3005,7 +3025,11 @@ impl Game {
                 entity: id,
                 at,
                 kind,
-                damage: PRIVILEGED_DAMAGE,
+                damage: if kind.is_unkillable() {
+                    0
+                } else {
+                    PRIVILEGED_DAMAGE
+                },
             });
             self.harm(id, PRIVILEGED_DAMAGE, Cause::Privileged, false, events);
         }
@@ -4598,6 +4622,98 @@ mod tests {
                 .any(|e| e.kind == Kind::Heisenbug && e.pos == Pos::new(2, 1))
         );
         assert_eq!(game.last_killed, None, "used up");
+    }
+
+    /// A Kernel Panic armed while the player wades still waits a turn, so
+    /// its panic shows first.
+    #[test]
+    fn a_kernel_panic_never_goes_off_unannounced() {
+        let mut game = in_room();
+        let k = add(
+            &mut game,
+            Kind::KernelPanic,
+            Pos::new(3, 1),
+            Ai::Panic {
+                left: Some(2),
+                spent: false,
+            },
+        );
+        game.entities[k].hp = 100;
+        game.fields.add_flood(Pos::new(1, 2), 5);
+        let events = game.apply(Action::Move(Dir::S));
+        assert!(!events.iter().any(|e| matches!(e, Event::Panicked { .. })));
+        assert_eq!(
+            game.intent(k).map(|i| i.kind),
+            Some(IntentKind::Panic { actions_left: 1 })
+        );
+    }
+
+    /// Fog blocks a Kernel Panic's sight like the player's.
+    #[test]
+    fn a_kernel_panic_cannot_see_through_fog() {
+        let mut game = in_room();
+        let k = add(
+            &mut game,
+            Kind::KernelPanic,
+            Pos::new(8, 1),
+            Ai::Panic {
+                left: Some(1),
+                spent: false,
+            },
+        );
+        game.entities[k].hp = 100;
+        for y in 1..=4 {
+            game.fields.add_fog(Pos::new(5, y), FOG_MAX);
+        }
+        let full = game.player_hp().0;
+        let events = game.apply(Action::Wait);
+        assert!(events.iter().any(|e| matches!(e, Event::Panicked { .. })));
+        assert_eq!(game.player_hp().0, full);
+    }
+
+    /// A Regression brings no Fork Bomb back past the cap.
+    #[test]
+    fn a_regression_keeps_to_the_fork_bomb_cap() {
+        let mut game = in_room();
+        for x in 0..MAX_FORK_BOMBS {
+            let b = add(
+                &mut game,
+                Kind::ForkBomb,
+                Pos::new(2 + i32::try_from(x).unwrap(), 4),
+                Ai::Fork {
+                    fuse: FORK_FUSE,
+                    spot: None,
+                },
+            );
+            game.entities[b].asleep = true;
+        }
+        let mut events = Vec::new();
+        game.regress(Kind::ForkBomb, Pos::new(6, 2), &mut events);
+        assert_eq!(game.fork_bombs(), MAX_FORK_BOMBS);
+        assert!(events.is_empty());
+    }
+
+    /// A Timeout's blast goes on when shared damage kills the Timeout.
+    #[test]
+    fn a_timeout_blast_survives_its_source() {
+        let mut game = in_room();
+        let t = add(
+            &mut game,
+            Kind::Timeout,
+            Pos::new(5, 2),
+            Ai::Countdown { left: 1 },
+        );
+        game.entities[t].hp = 1;
+        let lb = add(&mut game, Kind::LoadBalancer, Pos::new(6, 2), Ai::Chase);
+        game.entities[lb].asleep = true;
+        game.entities[lb].hp = 100;
+        let far = add(&mut game, Kind::Heisenbug, Pos::new(7, 4), Ai::Heisen);
+        game.entities[far].asleep = true;
+        game.entities[far].hp = 100;
+        let mut events = Vec::new();
+        game.burst(t, &mut events);
+        assert!(!game.entities.contains_key(t), "the shared hit killed it");
+        assert!(game.entities[far].hp < 100, "the blast went on");
     }
 
     /// Feature p4-bestiary-b: Spaghetti Code tangles the floor it leaves,
