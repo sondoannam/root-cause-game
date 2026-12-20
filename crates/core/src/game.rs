@@ -9,8 +9,9 @@ use slotmap::{SlotMap, new_key_type};
 
 pub use crate::actor::{ACTION_COST, Ai, Intent, IntentKind, Kind, Stats};
 use crate::actor::{
-    BLINK_CHARGE, BLINK_RADIUS, FORK_FUSE, MAX_FORK_BOMBS, MAX_LEAK_BLOCKS, OVERFLOW_DAMAGE,
-    OVERFLOW_FRAMES, ROT_CHANCE, Spawn, TIMEOUT_DAMAGE, TIMEOUT_FUSE, TIMEOUT_REACH, ZOMBIE_RISE,
+    BALANCE_REACH, BLINK_CHARGE, BLINK_RADIUS, FORK_FUSE, HERD_SIZE, MAX_FORK_BOMBS,
+    MAX_LEAK_BLOCKS, OVERFLOW_DAMAGE, OVERFLOW_FRAMES, PANIC_DAMAGE, PANIC_FUSE, ROT_CHANCE, Spawn,
+    TIMEOUT_DAMAGE, TIMEOUT_FUSE, TIMEOUT_REACH, ZOMBIE_RISE,
 };
 use crate::dijkstra::DijkstraMap;
 use crate::door::{Door, DoorKind, RATE_COOLDOWN, RATE_LIMIT, TIMEOUT_TURNS, TIMEOUT_WARNING};
@@ -311,6 +312,43 @@ pub enum Event {
         /// Where.
         at: Pos,
     },
+    /// A Kernel Panic panicked and hit everything it saw.
+    Panicked {
+        /// Which one.
+        entity: EntityId,
+        /// Where it stood.
+        at: Pos,
+    },
+    /// A Load Balancer passed part of a blow on to a bug near it.
+    Shared {
+        /// The Load Balancer.
+        entity: EntityId,
+        /// Who took the share.
+        to: EntityId,
+        /// Hit points it took.
+        damage: i32,
+    },
+    /// A Regression died and the last bug the player killed came back.
+    Regressed {
+        /// The bug that came back.
+        entity: EntityId,
+        /// What it is.
+        kind: Kind,
+        /// Where.
+        at: Pos,
+    },
+    /// A Spaghetti Code tangled the floor it left.
+    Tangled {
+        /// Where.
+        at: Pos,
+    },
+    /// A Cache Poisoning turned an item back into an unknown package.
+    Poisoned {
+        /// The Cache Poisoning.
+        entity: EntityId,
+        /// Where the item lies.
+        at: Pos,
+    },
     /// A NullPointer jumped across the map.
     Blinked {
         /// Who blinked.
@@ -582,6 +620,67 @@ fn pick_kind(rng: &mut GameRng, fits: impl Fn(Kind, Spawn) -> bool) -> Option<Ki
     None
 }
 
+/// A new bug's mind, for every kind that needs no room to place it: not
+/// an Infinite Loop, which walks round its room, nor the kinds that come in
+/// pairs.
+fn fresh_ai(kind: Kind, rng: &mut GameRng) -> Option<Ai> {
+    Some(match kind {
+        Kind::NullPointer => Ai::Blink {
+            charge: u8::try_from(rng.below(u32::from(BLINK_CHARGE))).unwrap_or(0),
+            target: None,
+        },
+        Kind::MemoryLeak => Ai::Leak { next: None },
+        Kind::Heisenbug => Ai::Heisen,
+        Kind::OffByOne => Ai::Lunge,
+        Kind::FlakyTest => Ai::Flaky { here: true },
+        Kind::ForkBomb => Ai::Fork {
+            fuse: FORK_FUSE,
+            spot: None,
+        },
+        Kind::ZombieProcess => Ai::Zombie { defunct: None },
+        Kind::StackOverflow => Ai::Stack { frames: 0 },
+        Kind::Timeout => Ai::Countdown { left: TIMEOUT_FUSE },
+        Kind::MergeConflict => Ai::Mirror,
+        Kind::PriorityInversion => Ai::Inversion,
+        Kind::Spinlock
+        | Kind::BufferOverflow
+        | Kind::BitRot
+        | Kind::ThunderingHerd
+        | Kind::LoadBalancer
+        | Kind::Regression
+        | Kind::SpaghettiCode
+        | Kind::LegacyCode => Ai::Chase,
+        Kind::GarbageCollector => Ai::Collect,
+        Kind::KernelPanic => Ai::Panic {
+            left: None,
+            spent: false,
+        },
+        Kind::Daemon => Ai::Lurk,
+        Kind::CachePoisoning => Ai::Poison,
+        Kind::Player
+        | Kind::LeakedBlock
+        | Kind::InfiniteLoop
+        | Kind::RaceCondition
+        | Kind::Deadlock => return None,
+    })
+}
+
+/// Whether a Regression can bring `kind` back: anything [`fresh_ai`]
+/// places, but a Zombie Process, which is never quite gone, and another
+/// Regression.
+const fn regresses(kind: Kind) -> bool {
+    !matches!(
+        kind,
+        Kind::Player
+            | Kind::LeakedBlock
+            | Kind::InfiniteLoop
+            | Kind::RaceCondition
+            | Kind::Deadlock
+            | Kind::ZombieProcess
+            | Kind::Regression
+    )
+}
+
 /// One run.
 #[derive(Clone, Debug)]
 pub struct Game {
@@ -626,6 +725,9 @@ pub struct Game {
     /// Whether a Spinlock lets the player go: after a wait or a blow, until
     /// the next step.
     unspun: bool,
+    /// The last bug the player killed on this depth, and where, for a
+    /// Regression to bring back.
+    last_killed: Option<(Kind, Pos)>,
 }
 
 impl Game {
@@ -663,6 +765,7 @@ impl Game {
             once: Vec::new(),
             struck: None,
             unspun: true,
+            last_killed: None,
         };
         game.record(FrameKind::Boot);
         game.update_sight();
@@ -715,13 +818,15 @@ impl Game {
             left -= kind.spawn().map_or(0, |s| s.cost);
         }
         // Now and then, one from deeper down, on top of the budget: one bug,
-        // so never a kind that comes in pairs.
+        // so never a kind that comes in pairs or a herd.
         let depth = self.depth;
         let rng = self.rng.stream(Stream::Mapgen);
         if depth >= 2 && rng.chance(OUT_OF_DEPTH_CHANCE, 4) {
             let deeper = pick_kind(rng, |k, s| {
-                !matches!(k, Kind::RaceCondition | Kind::Deadlock)
-                    && s.first_depth > depth
+                !matches!(
+                    k,
+                    Kind::RaceCondition | Kind::Deadlock | Kind::ThunderingHerd
+                ) && s.first_depth > depth
                     && s.first_depth <= depth + OUT_OF_DEPTH_REACH
             });
             if let Some(kind) = deeper {
@@ -739,32 +844,21 @@ impl Game {
         if matches!(kind, Kind::RaceCondition | Kind::Deadlock) {
             return self.spawn_pair(kind, room, stairs);
         }
+        // Nothing could ever let the player out of a transaction room with
+        // Legacy Code in it.
+        if kind.is_unkillable() && self.locks.iter().any(|l| l.overlaps(room)) {
+            return Vec::new();
+        }
         let rng = self.rng.stream(Stream::Mapgen);
         let ai = match kind {
             Kind::InfiniteLoop => match Ai::loop_around(room, rng) {
                 Some(ai) => ai,
                 None => return Vec::new(),
             },
-            Kind::NullPointer => Ai::Blink {
-                charge: u8::try_from(rng.below(u32::from(BLINK_CHARGE))).unwrap_or(0),
-                target: None,
+            kind => match fresh_ai(kind, rng) {
+                Some(ai) => ai,
+                None => return Vec::new(),
             },
-            Kind::MemoryLeak => Ai::Leak { next: None },
-            Kind::Heisenbug => Ai::Heisen,
-            Kind::OffByOne => Ai::Lunge,
-            Kind::FlakyTest => Ai::Flaky { here: true },
-            Kind::ForkBomb => Ai::Fork {
-                fuse: FORK_FUSE,
-                spot: None,
-            },
-            Kind::ZombieProcess => Ai::Zombie { defunct: None },
-            Kind::StackOverflow => Ai::Stack { frames: 0 },
-            Kind::Timeout => Ai::Countdown { left: TIMEOUT_FUSE },
-            Kind::MergeConflict => Ai::Mirror,
-            Kind::PriorityInversion => Ai::Inversion,
-            Kind::Spinlock | Kind::BufferOverflow | Kind::BitRot => Ai::Chase,
-            Kind::GarbageCollector => Ai::Collect,
-            _ => return Vec::new(),
         };
         // An Infinite Loop starts on its loop; anything else in the middle,
         // or anywhere free in the room if that is taken. Never on the
@@ -790,7 +884,20 @@ impl Game {
         };
         let id = self.entities.insert(Entity::new(kind, pos, ai));
         self.plan_leak(id);
-        vec![id]
+        let mut placed = vec![id];
+        // The rest of a herd lies round the first.
+        if kind == Kind::ThunderingHerd {
+            for dir in Dir::ALL {
+                let p = pos.step(dir);
+                if placed.len() == HERD_SIZE {
+                    break;
+                }
+                if free(self, p) {
+                    placed.push(self.entities.insert(Entity::new(kind, p, Ai::Chase)));
+                }
+            }
+        }
+        placed
     }
 
     /// Bugs from deeper down on this depth, for the arrival warning.
@@ -1109,7 +1216,96 @@ impl Game {
                 kind: IntentKind::Idle,
             }),
             Ai::Collect => self.collect_intent(id),
+            Ai::Panic {
+                left: Some(left),
+                spent: false,
+            } => Some(Intent {
+                target: e.pos,
+                kind: IntentKind::Panic {
+                    actions_left: *left,
+                },
+            }),
+            Ai::Panic { .. } | Ai::Lurk | Ai::Poison if hits_player => Some(attack(player)),
+            Ai::Panic { .. } => self.chase_step(id).map(|target| Intent {
+                target,
+                kind: IntentKind::Step,
+            }),
+            Ai::Lurk => Some(
+                e.heard
+                    .filter(|n| *n != e.pos)
+                    .and_then(|n| self.bug_step_towards(id, &[n]))
+                    .map_or(
+                        Intent {
+                            target: e.pos,
+                            kind: IntentKind::Idle,
+                        },
+                        |target| Intent {
+                            target,
+                            kind: IntentKind::Step,
+                        },
+                    ),
+            ),
+            Ai::Poison => self.poison_intent(id),
         }
+    }
+
+    /// The step that brings `id` closest, on foot, to one of `goals`, onto a
+    /// free tile.
+    fn bug_step_towards(&self, id: EntityId, goals: &[Pos]) -> Option<Pos> {
+        let from = self.entities[id].pos;
+        let goals: Vec<(Pos, i32)> = goals.iter().map(|p| (*p, 0)).collect();
+        let field = DijkstraMap::compute(&self.map, &goals, |p| {
+            self.map.tile(p).is_walkable() && self.entity_at(p).is_none_or(|o| o == id)
+        });
+        field
+            .downhill(from, |p| self.is_free(p))
+            .map(|d| from.step(d))
+    }
+
+    /// Whether a Cache Poisoning would poison the item on `at`: anything
+    /// the player knows, short of a package already known to be malicious.
+    fn poisonable(&self, at: Pos) -> bool {
+        match self.items.get(&at) {
+            Some(ItemKind::Package(p)) => self.is_identified(*p) && !p.is_malicious(),
+            Some(_) => true,
+            None => false,
+        }
+    }
+
+    /// The Cache Poisoning's plan: hit a player next to it; else poison an
+    /// item next to it or walk to the nearest; with none left, chase.
+    fn poison_intent(&self, id: EntityId) -> Option<Intent> {
+        let from = self.entities[id].pos;
+        let near = std::iter::once(from)
+            .chain(Dir::ALL.iter().map(|d| from.step(*d)))
+            .find(|p| self.poisonable(*p));
+        if let Some(target) = near {
+            return Some(Intent {
+                target,
+                kind: IntentKind::Poison,
+            });
+        }
+        let known: Vec<Pos> = self
+            .items
+            .keys()
+            .copied()
+            .filter(|p| self.poisonable(*p))
+            .collect();
+        self.bug_step_towards(id, &known)
+            .or_else(|| self.chase_step(id))
+            .map(|target| Intent {
+                target,
+                kind: IntentKind::Step,
+            })
+    }
+
+    /// Whether the player can see the entity `id` right now: in sight, and
+    /// for a Daemon, next to them.
+    pub fn shows(&self, id: EntityId) -> bool {
+        self.entities.get(id).is_some_and(|e| {
+            self.visible.is_visible(e.pos)
+                && (e.kind != Kind::Daemon || e.pos.chebyshev(self.player_pos()) <= 1)
+        })
     }
 
     /// The Spinlock next to `at` that holds the player there, if any.
@@ -1265,8 +1461,8 @@ impl Game {
                     self.unspun = false;
                     self.mirrored = Some(dir);
                     self.entities[player].pos = to;
-                    if self.fields.is_flooded(to) {
-                        // Wading costs a second turn's energy.
+                    if self.fields.is_flooded(to) || self.map.tile(to) == Tile::Tangle {
+                        // Wading or untangling costs a second turn's energy.
                         self.entities[player].energy -= ACTION_COST;
                     }
                     self.make_noise(to, NOISE_STEP, events);
@@ -1674,6 +1870,7 @@ impl Game {
             .collect();
         self.arrived = self.turn + 1;
         self.locks.clone_from(&level.locks);
+        self.last_killed = None;
         self.entities[player].pos = level.start;
         self.depth += 1;
         self.items.clear();
@@ -1758,7 +1955,9 @@ impl Game {
                 if self.entity_at(target).is_some() || !self.map.tile(target).is_walkable() {
                     return;
                 }
-                let wading = self.fields.is_flooded(target);
+                let kind = self.entities[id].kind;
+                let wading = self.fields.is_flooded(target)
+                    || (self.map.tile(target) == Tile::Tangle && kind != Kind::SpaghettiCode);
                 let e = &mut self.entities[id];
                 let from = e.pos;
                 e.pos = target;
@@ -1768,14 +1967,21 @@ impl Game {
                 if let Ai::Loop { cycle, at } = &mut e.ai {
                     *at = (*at + 1) % cycle.len();
                 }
-                let rots = e.kind == Kind::BitRot;
+                // A Daemon that reached the noise has nothing left to follow.
+                if e.heard == Some(target) && kind == Kind::Daemon {
+                    e.heard = None;
+                }
                 events.push(Event::Moved {
                     entity: id,
                     from,
                     to: target,
                 });
-                if rots {
+                if kind == Kind::BitRot {
                     self.rot_around(target, events);
+                }
+                if kind == Kind::SpaghettiCode && self.map.tile(from) == Tile::Floor {
+                    self.map.set(from, Tile::Tangle);
+                    events.push(Event::Tangled { at: from });
                 }
             }
             IntentKind::Blink => {
@@ -1795,12 +2001,35 @@ impl Game {
                     });
                 }
             }
+            IntentKind::Idle => {
+                // A Daemon with nowhere to go forgets the noise.
+                if let Some(e) = self.entities.get_mut(id)
+                    && e.kind == Kind::Daemon
+                {
+                    e.heard = None;
+                }
+            }
             IntentKind::Sleep
             | IntentKind::Frozen
             | IntentKind::Absent
-            | IntentKind::Deadlocked
-            | IntentKind::Idle => {}
+            | IntentKind::Deadlocked => {}
             IntentKind::Burst => self.burst(id, events),
+            // Like a Timeout's, the fuse burns once a turn, and a fuse that
+            // burned down this turn waits, so the panic always shows first.
+            IntentKind::Panic { actions_left } => {
+                if self.once.contains(&id) {
+                } else if actions_left <= 1 {
+                    self.panic(id, events);
+                } else if let Some(Entity {
+                    ai: Ai::Panic { left, .. },
+                    ..
+                }) = self.entities.get_mut(id)
+                {
+                    *left = Some(actions_left - 1);
+                    self.once.push(id);
+                }
+            }
+            IntentKind::Poison => self.poison(id, target, events),
             IntentKind::Collect => self.collect(id, target, events),
             IntentKind::Fork { actions_left } => self.fork(id, actions_left, events),
             IntentKind::Rise { actions_left } => self.rise(id, actions_left, events),
@@ -1848,12 +2077,15 @@ impl Game {
             })
             .map(|(other, _)| other)
             .collect();
+        // Shared damage (a Load Balancer in reach) can kill the Timeout
+        // mid-blast; the blast goes on.
+        let kind = self.entities[id].kind;
         for victim in hit {
             if self.is_over() {
                 break;
             }
             if self.entities.contains_key(victim) {
-                self.deal_damage(id, victim, TIMEOUT_DAMAGE, events);
+                self.strike(id, kind, victim, TIMEOUT_DAMAGE, events);
             }
         }
         if let Some(Entity {
@@ -1862,6 +2094,109 @@ impl Game {
         }) = self.entities.get_mut(id)
         {
             *left = TIMEOUT_FUSE;
+        }
+    }
+
+    /// A Kernel Panic panics: everything it sees takes a hit, once.
+    fn panic(&mut self, id: EntityId, events: &mut Vec<Event>) {
+        let at = self.entities[id].pos;
+        if let Ai::Panic { left, spent } = &mut self.entities[id].ai {
+            *left = None;
+            *spent = true;
+        }
+        events.push(Event::Panicked { entity: id, at });
+        // What it sees, as the player would see from there: fog blocks sight,
+        // and thick fog hides what stands in it.
+        let fields = &self.fields;
+        let mut sight =
+            fov::compute_with(&self.map, at, fov::FOV_RADIUS, |p| fields.blocks_sight(p));
+        for p in self.fields.foggy() {
+            if p != at {
+                sight.hide(p);
+            }
+        }
+        let kind = self.entities[id].kind;
+        let hit: Vec<EntityId> = self
+            .entities
+            .iter()
+            .filter(|(other, e)| *other != id && e.is_present() && sight.is_visible(e.pos))
+            .map(|(other, _)| other)
+            .collect();
+        for victim in hit {
+            if self.is_over() {
+                break;
+            }
+            if self.entities.contains_key(victim) {
+                self.strike(id, kind, victim, PANIC_DAMAGE, events);
+            }
+        }
+    }
+
+    /// A Cache Poisoning turns the item on `at` back into an unknown
+    /// package: a kind the player hasn't identified, or, if they know them
+    /// all, a malicious one.
+    fn poison(&mut self, id: EntityId, at: Pos, events: &mut Vec<Event>) {
+        if !self.poisonable(at) {
+            return;
+        }
+        let unknown: Vec<PackageKind> = PackageKind::ALL
+            .iter()
+            .copied()
+            .filter(|p| !self.is_identified(*p))
+            .collect();
+        let pool: Vec<PackageKind> = if unknown.is_empty() {
+            PackageKind::ALL
+                .iter()
+                .copied()
+                .filter(|p| p.is_malicious())
+                .collect()
+        } else {
+            unknown
+        };
+        let n = u32::try_from(pool.len()).unwrap_or(1);
+        let pick = pool[self.rng.stream(Stream::Ai).below(n) as usize];
+        self.items.insert(at, ItemKind::Package(pick));
+        events.push(Event::Poisoned { entity: id, at });
+    }
+
+    /// Brings back, near `at`, a `kind` the player killed, awake and a turn
+    /// behind. Nothing comes back if there is no room.
+    fn regress(&mut self, kind: Kind, at: Pos, events: &mut Vec<Event>) {
+        let spot = if self.is_free(at) {
+            Some(at)
+        } else {
+            self.fork_spot(at)
+        };
+        let Some(spot) = spot else {
+            return;
+        };
+        let Some(ai) = fresh_ai(kind, self.rng.stream(Stream::Ai)) else {
+            return;
+        };
+        if kind == Kind::ForkBomb && self.fork_bombs() >= MAX_FORK_BOMBS {
+            return;
+        }
+        let mut back = Entity::new(kind, spot, ai);
+        back.energy = -ACTION_COST;
+        let id = self.entities.insert(back);
+        self.plan_leak(id);
+        events.push(Event::Regressed {
+            entity: id,
+            kind,
+            at: spot,
+        });
+    }
+
+    /// Wakes every sleeping Thundering Herd on this depth.
+    fn stampede(&mut self, events: &mut Vec<Event>) {
+        for (id, e) in &mut self.entities {
+            if e.kind == Kind::ThunderingHerd && e.asleep {
+                e.asleep = false;
+                events.push(Event::Woke {
+                    entity: id,
+                    kind: e.kind,
+                });
+            }
         }
     }
 
@@ -2014,7 +2349,10 @@ impl Game {
             .map(|(id, _)| id)
             .collect();
         for id in ids {
-            self.entities[id].asleep = self.rng.stream(Stream::Mapgen).chance(SLEEP_CHANCE, 2);
+            let dozes = self.rng.stream(Stream::Mapgen).chance(SLEEP_CHANCE, 2);
+            let e = &mut self.entities[id];
+            // A herd always starts asleep, together.
+            e.asleep = dozes || e.kind == Kind::ThunderingHerd;
         }
     }
 
@@ -2041,11 +2379,17 @@ impl Game {
             })
             .map(|(id, _)| id)
             .collect();
+        let mut herd = false;
         for id in heard {
             let sees_player = self.visible.is_visible(self.entities[id].pos);
             let e = &mut self.entities[id];
+            // A Daemon follows every noise, even one it can see the cause of.
+            if matches!(e.ai, Ai::Lurk) {
+                e.heard = Some(at);
+            }
             if e.asleep {
                 e.asleep = false;
+                herd |= e.kind == Kind::ThunderingHerd;
                 events.push(Event::Woke {
                     entity: id,
                     kind: e.kind,
@@ -2053,6 +2397,9 @@ impl Game {
             } else if !sees_player && matches!(e.ai, Ai::Blink { .. }) {
                 e.heard = Some(at);
             }
+        }
+        if herd {
+            self.stampede(events);
         }
     }
 
@@ -2218,24 +2565,9 @@ impl Game {
             if self.is_over() {
                 break;
             }
-            let Some(target_kind) = self.entities.get(victim).map(|e| e.kind) else {
-                continue;
-            };
-            events.push(Event::Attacked {
-                attacker: id,
-                attacker_kind: Kind::StackOverflow,
-                target: victim,
-                target_kind,
-                damage: OVERFLOW_DAMAGE,
-                at: self.entities[victim].pos,
-            });
-            self.harm(
-                victim,
-                OVERFLOW_DAMAGE,
-                Cause::Bug(Kind::StackOverflow),
-                false,
-                events,
-            );
+            if self.entities.contains_key(victim) {
+                self.strike(id, Kind::StackOverflow, victim, OVERFLOW_DAMAGE, events);
+            }
         }
     }
 
@@ -2248,11 +2580,31 @@ impl Game {
         events: &mut Vec<Event>,
     ) {
         let attacker_kind = self.entities[attacker].kind;
+        self.strike(attacker, attacker_kind, target, damage, events);
+    }
+
+    /// Like [`Self::deal_damage`], with the attacker's kind given, so a
+    /// blast goes on after shared damage has killed its source. What the
+    /// event reports is what the target takes: nothing, for Legacy Code.
+    fn strike(
+        &mut self,
+        attacker: EntityId,
+        attacker_kind: Kind,
+        target: EntityId,
+        damage: i32,
+        events: &mut Vec<Event>,
+    ) {
+        let target_kind = self.entities[target].kind;
+        let damage = if target_kind.is_unkillable() {
+            0
+        } else {
+            damage
+        };
         events.push(Event::Attacked {
             attacker,
             attacker_kind,
             target,
-            target_kind: self.entities[target].kind,
+            target_kind,
             damage,
             at: self.entities[target].pos,
         });
@@ -2265,7 +2617,8 @@ impl Game {
         );
     }
 
-    /// Takes `damage` from `target`, and handles its death.
+    /// Takes `damage` from `target`, and handles its death. A Load
+    /// Balancer passes an even share on to each bug near it first.
     fn harm(
         &mut self,
         target: EntityId,
@@ -2274,7 +2627,63 @@ impl Game {
         by_player: bool,
         events: &mut Vec<Event>,
     ) {
+        let t = &self.entities[target];
+        if t.kind != Kind::LoadBalancer || damage <= 0 {
+            self.hurt(target, damage, cause, by_player, events);
+            return;
+        }
+        let at = t.pos;
+        let player = self.player;
+        let near: Vec<EntityId> = self
+            .entities
+            .iter()
+            .filter(|(id, e)| {
+                *id != target
+                    && *id != player
+                    && e.is_present()
+                    && e.kind != Kind::LeakedBlock
+                    && !e.kind.is_unkillable()
+                    && e.pos.chebyshev(at) <= BALANCE_REACH
+            })
+            .map(|(id, _)| id)
+            .collect();
+        let others = i32::try_from(near.len()).unwrap_or(i32::MAX);
+        let share = damage / (others + 1);
+        let mut kept = damage;
+        if share > 0 {
+            for to in near {
+                if self.is_over() || !self.entities.contains_key(to) {
+                    continue;
+                }
+                kept -= share;
+                events.push(Event::Shared {
+                    entity: target,
+                    to,
+                    damage: share,
+                });
+                self.hurt(to, share, cause, by_player, events);
+            }
+        }
+        if self.entities.contains_key(target) {
+            self.hurt(target, kept, cause, by_player, events);
+        }
+    }
+
+    /// Takes `damage` from `target` as it is, and handles its death.
+    fn hurt(
+        &mut self,
+        target: EntityId,
+        damage: i32,
+        cause: Cause,
+        by_player: bool,
+        events: &mut Vec<Event>,
+    ) {
         let target_kind = self.entities[target].kind;
+        let damage = if target_kind.is_unkillable() {
+            0
+        } else {
+            damage
+        };
         let t = &mut self.entities[target];
         t.hp -= damage;
         let dead = t.hp <= 0;
@@ -2285,17 +2694,31 @@ impl Game {
                 kind: target_kind,
             });
         }
+        // The first time it drops below half, a Kernel Panic starts to panic.
+        if let Ai::Panic {
+            left: left @ None,
+            spent: false,
+        } = &mut t.ai
+            && !dead
+            && t.hp * 2 < target_kind.stats().max_hp
+        {
+            *left = Some(PANIC_FUSE);
+        }
+        if target_kind == Kind::ThunderingHerd {
+            self.stampede(events);
+        }
         if target == self.player {
             self.record(FrameKind::Hurt { by: cause, damage });
         }
         if !dead {
             return;
         }
+        let at = self.entities[target].pos;
         events.push(Event::Died {
             entity: target,
             kind: target_kind,
             killer: cause,
-            at: self.entities[target].pos,
+            at,
         });
         if target == self.player {
             self.outcome = Some(Outcome::Died { killer: cause });
@@ -2303,6 +2726,18 @@ impl Game {
         }
         if by_player && target_kind != Kind::LeakedBlock {
             self.record(FrameKind::Killed { kind: target_kind });
+        }
+        if target_kind == Kind::Regression
+            && let Some((kind, was)) = self.last_killed.take()
+        {
+            self.entities.remove(target);
+            self.regress(kind, was, events);
+            return;
+        }
+        // What a Regression can bring back: anything that needs no room or
+        // partner to be placed, and isn't itself a Regression.
+        if by_player && regresses(target_kind) {
+            self.last_killed = Some((target_kind, at));
         }
         if target_kind == Kind::ZombieProcess {
             // Not gone: defunct, until it rises or the player reaps it.
@@ -2368,7 +2803,7 @@ impl Game {
             events.push(Event::Burned {
                 entity: id,
                 kind,
-                damage: FIRE_DAMAGE,
+                damage: if kind.is_unkillable() { 0 } else { FIRE_DAMAGE },
             });
             self.harm(id, FIRE_DAMAGE, Cause::Fire, false, events);
         }
@@ -2444,6 +2879,14 @@ impl Game {
         let at: Vec<Pos> = self.doors.keys().copied().collect();
         for p in at {
             let occupied = self.entity_at(p).is_some();
+            // A timeout door that would cut the player off from the stairs
+            // stays open: the depth's time is up, but never a dead end.
+            let strands = elapsed >= TIMEOUT_TURNS
+                && self
+                    .doors
+                    .get(&p)
+                    .is_some_and(|d| d.kind == DoorKind::Timeout && !d.is_shut())
+                && self.strands_player(p);
             let Some(door) = self.doors.get_mut(&p) else {
                 continue;
             };
@@ -2470,7 +2913,9 @@ impl Game {
                         kind: DoorKind::RateLimit,
                     });
                 }
-                DoorKind::Timeout if !door.is_shut() && !occupied && elapsed >= TIMEOUT_TURNS => {
+                DoorKind::Timeout
+                    if !door.is_shut() && !occupied && !strands && elapsed >= TIMEOUT_TURNS =>
+                {
                     door.shut_for = u8::MAX;
                     self.map.set(p, Tile::ShutDoor);
                     events.push(Event::DoorShut {
@@ -2499,6 +2944,7 @@ impl Game {
                     id != player
                         && e.is_present()
                         && e.kind != Kind::LeakedBlock
+                        && !e.kind.is_unkillable()
                         && r.contains(e.pos)
                 })
             })
@@ -2530,6 +2976,19 @@ impl Game {
                 _ => {}
             }
         }
+    }
+
+    /// Whether shutting `door` would leave the player no way to the stairs.
+    fn strands_player(&self, door: Pos) -> bool {
+        let map = &self.map;
+        let reach = DijkstraMap::compute(map, &[(self.player_pos(), 0)], |q| {
+            q != door && map.tile(q).is_walkable()
+        });
+        let (w, h) = (map.width(), map.height());
+        let stairs = (0..h)
+            .flat_map(|y| (0..w).map(move |x| Pos::new(x, y)))
+            .find(|q| map.tile(*q) == Tile::StairsDown);
+        stairs.is_some_and(|q| reach.get(q) == crate::dijkstra::UNREACHED)
     }
 
     /// The door at `at` that answers back, if there is one.
@@ -2566,7 +3025,11 @@ impl Game {
                 entity: id,
                 at,
                 kind,
-                damage: PRIVILEGED_DAMAGE,
+                damage: if kind.is_unkillable() {
+                    0
+                } else {
+                    PRIVILEGED_DAMAGE
+                },
             });
             self.harm(id, PRIVILEGED_DAMAGE, Cause::Privileged, false, events);
         }
@@ -2790,6 +3253,7 @@ mod tests {
             for seed in 0..60 {
                 let (game, events) = at_depth(seed, depth);
                 let mut spent = 0;
+                let mut herd: usize = 0;
                 for (_, e) in game.entities().filter(|(id, _)| *id != game.player) {
                     let s = e.kind.spawn().unwrap();
                     if e.out_of_depth {
@@ -2805,11 +3269,17 @@ mod tests {
                         out_of_depth += 1;
                     } else {
                         assert!(s.first_depth <= depth, "{:?} at depth {depth}", e.kind);
-                        // A pair costs once.
+                        // A pair costs once, and so does a whole herd.
                         let pair = matches!(e.kind, Kind::RaceCondition | Kind::Deadlock);
-                        spent += if pair { s.cost } else { 2 * s.cost };
+                        if e.kind == Kind::ThunderingHerd {
+                            herd += 1;
+                        } else {
+                            spent += if pair { s.cost } else { 2 * s.cost };
+                        }
                     }
                 }
+                let herd_cost = Kind::ThunderingHerd.spawn().map_or(0, |s| s.cost);
+                spent += u32::try_from(herd.div_ceil(HERD_SIZE)).unwrap_or(0) * 2 * herd_cost;
                 // At most one from deeper down, announced once.
                 let deep = game.out_of_depth().count();
                 let announced = events
@@ -2834,9 +3304,17 @@ mod tests {
             (0..40)
                 .map(|seed| {
                     let (game, _) = at_depth(seed, depth);
-                    // A pair is charged once, as the spawner charges it.
+                    // A pair or a herd is charged once, as the spawner
+                    // charges it.
+                    let herd = game
+                        .entities()
+                        .filter(|(_, e)| e.kind == Kind::ThunderingHerd && !e.out_of_depth)
+                        .count();
+                    let herd_cost = Kind::ThunderingHerd.spawn().map_or(0, |s| s.cost);
                     game.entities()
-                        .filter(|(id, e)| *id != game.player && !e.out_of_depth)
+                        .filter(|(id, e)| {
+                            *id != game.player && !e.out_of_depth && e.kind != Kind::ThunderingHerd
+                        })
                         .map(|(_, e)| {
                             let s = e.kind.spawn().unwrap();
                             let pair = matches!(e.kind, Kind::RaceCondition | Kind::Deadlock);
@@ -2844,6 +3322,7 @@ mod tests {
                         })
                         .sum::<u32>()
                         / 2
+                        + u32::try_from(herd.div_ceil(HERD_SIZE)).unwrap_or(0) * herd_cost
                 })
                 .sum()
         };
@@ -3639,6 +4118,19 @@ mod tests {
         assert_eq!(game.map().tile(door), Tile::Door);
     }
 
+    /// A timeout door never shuts the player into a dead end: past its time
+    /// it stays open while the player's only way to the stairs runs through
+    /// it.
+    #[test]
+    fn timeout_doors_never_strand_the_player() {
+        let door = Pos::new(3, 1);
+        let mut game = with_door("#######\n#@./.>#\n#######", door, DoorKind::Timeout);
+        for _ in 0..TIMEOUT_TURNS + 5 {
+            game.apply(Action::Wait);
+        }
+        assert_eq!(game.map().tile(door), Tile::Door);
+    }
+
     /// Feature p4-layers: timeout doors shut for good once the depth's time
     /// is up, with a warning first.
     #[test]
@@ -3982,6 +4474,343 @@ mod tests {
             }
         }
         assert!(rotted);
+    }
+
+    /// Feature p4-bestiary-b: below half health a Kernel Panic shows its
+    /// panic an action ahead, then hits everything it sees, once.
+    #[test]
+    fn kernel_panic_panics_once_below_half() {
+        let mut game = in_room();
+        let k = add(
+            &mut game,
+            Kind::KernelPanic,
+            Pos::new(2, 1),
+            Ai::Panic {
+                left: None,
+                spent: false,
+            },
+        );
+        game.entities[k].hp = 6;
+        let far = add(&mut game, Kind::Heisenbug, Pos::new(7, 4), Ai::Heisen);
+        game.entities[far].asleep = true;
+        game.entities[far].hp = 100;
+        game.apply(Action::Move(Dir::E));
+        assert_eq!(
+            game.intent(k).map(|i| i.kind),
+            Some(IntentKind::Panic { actions_left: 1 }),
+            "shown an action ahead"
+        );
+        let events = game.apply(Action::Wait);
+        assert!(events.contains(&Event::Panicked {
+            entity: k,
+            at: Pos::new(2, 1)
+        }));
+        assert_eq!(game.entities[far].hp, 100 - PANIC_DAMAGE);
+        let mut events = Vec::new();
+        game.harm(k, 1, Cause::Fire, false, &mut events);
+        assert!(
+            matches!(
+                game.entities[k].ai,
+                Ai::Panic {
+                    left: None,
+                    spent: true
+                }
+            ),
+            "only once"
+        );
+    }
+
+    /// Feature p4-bestiary-b: a Daemon can't be seen until it is next to
+    /// the player, and walks towards the last noise it heard.
+    #[test]
+    fn daemon_is_unseen_and_follows_noise() {
+        let mut game = in_room();
+        let d = add(&mut game, Kind::Daemon, Pos::new(8, 4), Ai::Lurk);
+        assert!(game.visible().is_visible(Pos::new(8, 4)));
+        assert!(!game.shows(d), "in sight but unseen");
+        game.apply(Action::Wait);
+        assert_eq!(game.entities[d].pos, Pos::new(8, 4), "no noise, no move");
+        let mut events = Vec::new();
+        game.make_noise(game.player_pos(), 20, &mut events);
+        for _ in 0..10 {
+            if game.entities[d].pos.chebyshev(game.player_pos()) == 1 {
+                break;
+            }
+            assert!(!game.shows(d));
+            game.apply(Action::Wait);
+        }
+        assert_eq!(game.entities[d].pos.chebyshev(game.player_pos()), 1);
+        assert!(game.shows(d), "next to you, it shows");
+    }
+
+    /// Feature p4-bestiary-b: a Thundering Herd comes as a sleeping group,
+    /// and when one wakes they all do.
+    #[test]
+    fn thundering_herd_wakes_together() {
+        let mut game = in_room();
+        let room = Rect {
+            x: 4,
+            y: 1,
+            w: 5,
+            h: 4,
+        };
+        let herd = game.place_bug(Kind::ThunderingHerd, room, Pos::new(1, 4));
+        assert_eq!(herd.len(), HERD_SIZE);
+        game.put_some_to_sleep();
+        assert!(herd.iter().all(|h| game.entities[*h].asleep));
+        let mut events = Vec::new();
+        let first = game.entities[herd[0]].pos;
+        game.make_noise(first, 0, &mut events);
+        assert!(herd.iter().all(|h| !game.entities[*h].asleep));
+        let woke = events
+            .iter()
+            .filter(|e| matches!(e, Event::Woke { .. }))
+            .count();
+        assert_eq!(woke, HERD_SIZE);
+    }
+
+    /// Feature p4-bestiary-b: a Load Balancer shares the damage it takes
+    /// evenly with the bugs near it.
+    #[test]
+    fn load_balancer_shares_damage() {
+        let mut game = in_room();
+        let lb = add(&mut game, Kind::LoadBalancer, Pos::new(4, 2), Ai::Chase);
+        let near = add(&mut game, Kind::Heisenbug, Pos::new(5, 3), Ai::Heisen);
+        let edge = add(&mut game, Kind::Heisenbug, Pos::new(6, 2), Ai::Heisen);
+        let far = add(&mut game, Kind::Heisenbug, Pos::new(8, 4), Ai::Heisen);
+        for id in [lb, near, edge, far] {
+            game.entities[id].hp = 100;
+        }
+        let mut events = Vec::new();
+        game.harm(lb, 10, Cause::Fire, false, &mut events);
+        assert_eq!(game.entities[near].hp, 97);
+        assert_eq!(game.entities[edge].hp, 97);
+        assert_eq!(game.entities[far].hp, 100, "too far to share");
+        assert_eq!(game.entities[lb].hp, 96, "keeps the rest");
+        let shared = events
+            .iter()
+            .filter(|e| matches!(e, Event::Shared { .. }))
+            .count();
+        assert_eq!(shared, 2);
+    }
+
+    /// Feature p4-bestiary-b: when a Regression dies, the last bug the
+    /// player killed on this depth comes back.
+    #[test]
+    fn regression_brings_back_the_last_kill() {
+        let mut game = in_room();
+        let first = add(&mut game, Kind::Heisenbug, Pos::new(2, 1), Ai::Heisen);
+        game.entities[first].hp = 1;
+        let r = add(&mut game, Kind::Regression, Pos::new(2, 2), Ai::Chase);
+        game.entities[r].asleep = true;
+        game.entities[r].hp = 1;
+        game.apply(Action::Move(Dir::E));
+        assert!(!game.entities.contains_key(first));
+        let events = game.apply(Action::Move(Dir::SE));
+        assert!(!game.entities.contains_key(r));
+        assert!(events.iter().any(|e| matches!(
+            e,
+            Event::Regressed {
+                kind: Kind::Heisenbug,
+                at,
+                ..
+            } if *at == Pos::new(2, 1)
+        )));
+        assert!(
+            game.entities
+                .values()
+                .any(|e| e.kind == Kind::Heisenbug && e.pos == Pos::new(2, 1))
+        );
+        assert_eq!(game.last_killed, None, "used up");
+    }
+
+    /// A Kernel Panic armed while the player wades still waits a turn, so
+    /// its panic shows first.
+    #[test]
+    fn a_kernel_panic_never_goes_off_unannounced() {
+        let mut game = in_room();
+        let k = add(
+            &mut game,
+            Kind::KernelPanic,
+            Pos::new(3, 1),
+            Ai::Panic {
+                left: Some(2),
+                spent: false,
+            },
+        );
+        game.entities[k].hp = 100;
+        game.fields.add_flood(Pos::new(1, 2), 5);
+        let events = game.apply(Action::Move(Dir::S));
+        assert!(!events.iter().any(|e| matches!(e, Event::Panicked { .. })));
+        assert_eq!(
+            game.intent(k).map(|i| i.kind),
+            Some(IntentKind::Panic { actions_left: 1 })
+        );
+    }
+
+    /// Fog blocks a Kernel Panic's sight like the player's.
+    #[test]
+    fn a_kernel_panic_cannot_see_through_fog() {
+        let mut game = in_room();
+        let k = add(
+            &mut game,
+            Kind::KernelPanic,
+            Pos::new(8, 1),
+            Ai::Panic {
+                left: Some(1),
+                spent: false,
+            },
+        );
+        game.entities[k].hp = 100;
+        for y in 1..=4 {
+            game.fields.add_fog(Pos::new(5, y), FOG_MAX);
+        }
+        let full = game.player_hp().0;
+        let events = game.apply(Action::Wait);
+        assert!(events.iter().any(|e| matches!(e, Event::Panicked { .. })));
+        assert_eq!(game.player_hp().0, full);
+    }
+
+    /// A Regression brings no Fork Bomb back past the cap.
+    #[test]
+    fn a_regression_keeps_to_the_fork_bomb_cap() {
+        let mut game = in_room();
+        for x in 0..MAX_FORK_BOMBS {
+            let b = add(
+                &mut game,
+                Kind::ForkBomb,
+                Pos::new(2 + i32::try_from(x).unwrap(), 4),
+                Ai::Fork {
+                    fuse: FORK_FUSE,
+                    spot: None,
+                },
+            );
+            game.entities[b].asleep = true;
+        }
+        let mut events = Vec::new();
+        game.regress(Kind::ForkBomb, Pos::new(6, 2), &mut events);
+        assert_eq!(game.fork_bombs(), MAX_FORK_BOMBS);
+        assert!(events.is_empty());
+    }
+
+    /// A Timeout's blast goes on when shared damage kills the Timeout.
+    #[test]
+    fn a_timeout_blast_survives_its_source() {
+        let mut game = in_room();
+        let t = add(
+            &mut game,
+            Kind::Timeout,
+            Pos::new(5, 2),
+            Ai::Countdown { left: 1 },
+        );
+        game.entities[t].hp = 1;
+        let lb = add(&mut game, Kind::LoadBalancer, Pos::new(6, 2), Ai::Chase);
+        game.entities[lb].asleep = true;
+        game.entities[lb].hp = 100;
+        let far = add(&mut game, Kind::Heisenbug, Pos::new(7, 4), Ai::Heisen);
+        game.entities[far].asleep = true;
+        game.entities[far].hp = 100;
+        let mut events = Vec::new();
+        game.burst(t, &mut events);
+        assert!(!game.entities.contains_key(t), "the shared hit killed it");
+        assert!(game.entities[far].hp < 100, "the blast went on");
+    }
+
+    /// Feature p4-bestiary-b: Spaghetti Code tangles the floor it leaves,
+    /// and stepping onto a tangle takes two turns.
+    #[test]
+    fn spaghetti_code_tangles_the_floor() {
+        let mut game = in_room();
+        let j = add(&mut game, Kind::SpaghettiCode, Pos::new(6, 3), Ai::Chase);
+        let events = game.apply(Action::Wait);
+        assert!(events.contains(&Event::Tangled { at: Pos::new(6, 3) }));
+        assert_ne!(game.entities[j].pos, Pos::new(6, 3));
+        assert_eq!(game.map().tile(Pos::new(6, 3)), Tile::Tangle);
+        let bug_moves = |tangled: bool| {
+            let (mut game, bug) = with_loop(ARENA, &[(4, 1), (5, 1), (5, 2), (4, 2)]);
+            if tangled {
+                game.map.set(Pos::new(2, 1), Tile::Tangle);
+            }
+            game.apply(Action::Move(Dir::E))
+                .iter()
+                .filter(|e| matches!(e, Event::Moved { entity, .. } if *entity == bug))
+                .count()
+        };
+        assert_eq!(bug_moves(false), 1);
+        assert_eq!(bug_moves(true), 2);
+    }
+
+    /// Feature p4-bestiary-b: a Cache Poisoning turns known items back into
+    /// unknown packages, and leaves packages known to be malicious alone.
+    #[test]
+    fn cache_poisoning_turns_known_items_unknown() {
+        let mut game = in_room();
+        game.identified[PackageKind::Malware.index()] = true;
+        add(&mut game, Kind::CachePoisoning, Pos::new(5, 3), Ai::Poison);
+        game.items.insert(Pos::new(6, 3), ItemKind::Coffee);
+        game.items
+            .insert(Pos::new(4, 3), ItemKind::Package(PackageKind::Malware));
+        let events = game.apply(Action::Wait);
+        assert!(events.iter().any(|e| matches!(
+            e,
+            Event::Poisoned { at, .. } if *at == Pos::new(6, 3)
+        )));
+        let Some(ItemKind::Package(p)) = game.items.get(&Pos::new(6, 3)).copied() else {
+            panic!("the coffee is a package now");
+        };
+        assert!(!game.is_identified(p), "and an unknown one");
+        assert_eq!(
+            game.items.get(&Pos::new(4, 3)),
+            Some(&ItemKind::Package(PackageKind::Malware))
+        );
+    }
+
+    /// Feature p4-bestiary-b: nothing kills Legacy Code, it never holds a
+    /// transaction shut, and it never spawns in a transaction room.
+    #[test]
+    fn legacy_code_cannot_be_killed() {
+        let mut game = in_room();
+        let a = add(&mut game, Kind::LegacyCode, Pos::new(2, 1), Ai::Chase);
+        let full = game.entities[a].hp;
+        for _ in 0..3 {
+            let events = game.apply(Action::Move(Dir::E));
+            assert!(events.iter().any(|e| matches!(
+                e,
+                Event::Attacked { target, damage: 0, .. } if *target == a
+            )));
+        }
+        let mut events = Vec::new();
+        game.harm(a, 1_000, Cause::Fire, false, &mut events);
+        assert_eq!(game.entities[a].hp, full);
+
+        let (map, start) = Map::parse(
+            "\
+#########
+#@./....#
+###.#####
+#########",
+        )
+        .unwrap();
+        let mut game = Game::new(1, map, start);
+        let door = Pos::new(3, 1);
+        game.doors.insert(door, Door::new(DoorKind::Lock));
+        let lock = Rect {
+            x: 4,
+            y: 1,
+            w: 4,
+            h: 1,
+        };
+        game.locks.push(lock);
+        let a = add(&mut game, Kind::LegacyCode, Pos::new(7, 1), Ai::Chase);
+        game.entities[a].asleep = true;
+        for _ in 0..3 {
+            game.apply(Action::Move(Dir::E));
+        }
+        assert_eq!(game.map().tile(door), Tile::Door, "nothing to commit");
+        assert!(
+            game.place_bug(Kind::LegacyCode, lock, Pos::new(1, 1))
+                .is_empty()
+        );
     }
 
     /// Feature p4-layers: Kernel space hurts anything without root, and

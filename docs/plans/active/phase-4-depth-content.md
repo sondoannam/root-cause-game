@@ -176,6 +176,17 @@ earlier step moves them.
   Inversion, Spinlock, Buffer Overflow, Garbage Collector, Bit Rot, each
   with a rule test, glyph, stack frame and sidebar line. RULES_VERSION 6.
   Bot 20/300, explore 0/300, 0 stuck.
+- [x] p4-bestiary-b: Kernel Panic, Daemon, Thundering Herd, Load Balancer,
+  Regression, Spaghetti Code (and its tangle tile), Cache Poisoning, Legacy
+  Code, each with a rule test, glyph, stack frame and log line. Legacy Code
+  never spawns in or holds a transaction room; the refactor item comes with
+  p4-items. A Daemon is hidden from every view until it is next to you. The
+  bot never fights Legacy Code and, when it paces over a few tiles (a Merge
+  Conflict mirroring it), pushes through on the whole-map route for a while.
+  It also fixes a soft lock from p4-layers: a timeout door that would cut
+  the player off from the stairs stays open past its time. The bot also
+  counts a long stretch with nothing new seen as stuck.
+  RULES_VERSION 7. Bot 59/1000, explore 3/1000, 0 stuck.
 
 ## Validation
 

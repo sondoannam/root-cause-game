@@ -79,6 +79,26 @@ pub enum Kind {
     GarbageCollector,
     /// Chases; walls next to where it walks rot into legacy floor.
     BitRot,
+    /// Chases and hits; the first time it drops below half health it
+    /// panics a turn later and hits everything it can see.
+    KernelPanic,
+    /// Unseen until it is next to the player; walks towards the last noise
+    /// it heard and hits when adjacent.
+    Daemon,
+    /// Comes in a sleeping group; when one wakes, they all do.
+    ThunderingHerd,
+    /// Chases; damage it takes is shared with the bugs near it.
+    LoadBalancer,
+    /// Chases; when it dies, the last bug the player killed on this depth
+    /// comes back.
+    Regression,
+    /// Chases, leaving tangled floor that takes two turns to step onto.
+    SpaghettiCode,
+    /// Turns items on the floor back into unknown packages, some of them
+    /// malicious; fights when next to the player.
+    CachePoisoning,
+    /// Slow, and can't be killed: walk around it.
+    LegacyCode,
 }
 
 /// Melee blows a Stack Overflow takes before it overflows.
@@ -93,6 +113,14 @@ pub const TIMEOUT_DAMAGE: i32 = 5;
 pub const TIMEOUT_REACH: i32 = 2;
 /// Chance, out of 3, that a wall next to a Bit Rot's new tile rots.
 pub const ROT_CHANCE: u32 = 1;
+/// Actions between a Kernel Panic dropping below half health and panicking.
+pub const PANIC_FUSE: u8 = 2;
+/// What a Kernel Panic deals to everything it sees when it panics.
+pub const PANIC_DAMAGE: i32 = 4;
+/// How many come in a Thundering Herd.
+pub const HERD_SIZE: usize = 3;
+/// How far a Load Balancer shares the damage it takes.
+pub const BALANCE_REACH: i32 = 2;
 
 /// When and how a kind spawns: the first depth it can appear on, what it
 /// costs the depth's threat budget, and how often it is picked among the
@@ -109,7 +137,7 @@ pub struct Spawn {
 
 impl Kind {
     /// Every kind that spawns, in a fixed order.
-    pub const SPAWNED: [Kind; 18] = [
+    pub const SPAWNED: [Kind; 26] = [
         Kind::InfiniteLoop,
         Kind::NullPointer,
         Kind::MemoryLeak,
@@ -128,6 +156,14 @@ impl Kind {
         Kind::BufferOverflow,
         Kind::GarbageCollector,
         Kind::BitRot,
+        Kind::KernelPanic,
+        Kind::Daemon,
+        Kind::ThunderingHerd,
+        Kind::LoadBalancer,
+        Kind::Regression,
+        Kind::SpaghettiCode,
+        Kind::CachePoisoning,
+        Kind::LegacyCode,
     ];
 
     /// How it spawns; `None` for the player and leaked blocks.
@@ -147,6 +183,13 @@ impl Kind {
             Kind::Spinlock | Kind::BufferOverflow => (5, 3, 1),
             Kind::GarbageCollector => (6, 1, 1),
             Kind::BitRot => (7, 2, 2),
+            Kind::KernelPanic => (5, 4, 1),
+            Kind::Daemon => (5, 3, 1),
+            Kind::CachePoisoning => (5, 2, 1),
+            Kind::ThunderingHerd => (6, 4, 1),
+            Kind::LoadBalancer | Kind::Regression => (6, 3, 1),
+            Kind::SpaghettiCode => (6, 2, 1),
+            Kind::LegacyCode => (7, 4, 1),
         };
         Some(Spawn {
             first_depth,
@@ -288,6 +331,54 @@ impl Kind {
                 attack_max: 3,
                 speed: 100,
             },
+            Kind::KernelPanic => Stats {
+                max_hp: 10,
+                attack_min: 2,
+                attack_max: 3,
+                speed: 100,
+            },
+            Kind::Daemon => Stats {
+                max_hp: 6,
+                attack_min: 3,
+                attack_max: 4,
+                speed: 100,
+            },
+            Kind::ThunderingHerd => Stats {
+                max_hp: 3,
+                attack_min: 1,
+                attack_max: 2,
+                speed: 100,
+            },
+            Kind::LoadBalancer => Stats {
+                max_hp: 8,
+                attack_min: 1,
+                attack_max: 2,
+                speed: 100,
+            },
+            Kind::Regression => Stats {
+                max_hp: 5,
+                attack_min: 2,
+                attack_max: 3,
+                speed: 100,
+            },
+            Kind::SpaghettiCode => Stats {
+                max_hp: 6,
+                attack_min: 1,
+                attack_max: 3,
+                speed: 100,
+            },
+            Kind::CachePoisoning => Stats {
+                max_hp: 5,
+                attack_min: 1,
+                attack_max: 2,
+                speed: 100,
+            },
+            Kind::LegacyCode => Stats {
+                max_hp: 10,
+                attack_min: 2,
+                attack_max: 3,
+                speed: 50,
+            },
         }
     }
 
@@ -314,7 +405,20 @@ impl Kind {
             Kind::BufferOverflow => "Buffer Overflow",
             Kind::GarbageCollector => "Garbage Collector",
             Kind::BitRot => "Bit Rot",
+            Kind::KernelPanic => "Kernel Panic",
+            Kind::Daemon => "Daemon",
+            Kind::ThunderingHerd => "Thundering Herd",
+            Kind::LoadBalancer => "Load Balancer",
+            Kind::Regression => "Regression",
+            Kind::SpaghettiCode => "Spaghetti Code",
+            Kind::CachePoisoning => "Cache Poisoning",
+            Kind::LegacyCode => "Legacy Code",
         }
+    }
+
+    /// Whether nothing can kill it.
+    pub const fn is_unkillable(self) -> bool {
+        matches!(self, Kind::LegacyCode)
     }
 }
 
@@ -390,6 +494,18 @@ pub enum Ai {
     /// A Garbage Collector: eats what lies around, keeps away from the
     /// player.
     Collect,
+    /// A Kernel Panic: chases until it drops below half health, then
+    /// counts `left` down to its panic, once.
+    Panic {
+        /// Actions left before it panics; `None` while calm.
+        left: Option<u8>,
+        /// Whether it has panicked already.
+        spent: bool,
+    },
+    /// A Daemon: walks towards the last noise it heard.
+    Lurk,
+    /// A Cache Poisoning: poisons known items on the floor, else chases.
+    Poison,
     /// Chases the player while alive; once killed, `defunct` counts the
     /// actions until it rises.
     Zombie {
@@ -451,6 +567,14 @@ pub enum IntentKind {
     Idle,
     /// A Garbage Collector eating what lies on the tile.
     Collect,
+    /// A Kernel Panic about to panic; `target` is its own tile. At one
+    /// action left it hits everything it sees.
+    Panic {
+        /// Actions left before it panics.
+        actions_left: u8,
+    },
+    /// A Cache Poisoning poisoning the item on the tile.
+    Poison,
 }
 
 impl Ai {

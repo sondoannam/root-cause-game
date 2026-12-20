@@ -77,7 +77,12 @@ impl MessageLog {
                     if !involves_player && !pos.is_some_and(seen) {
                         continue;
                     }
-                    let text = if attacker == player {
+                    let text = if target_kind.is_unkillable() && damage == 0 {
+                        format!(
+                            "The {} shrugs it off. It can't be killed: walk round it.",
+                            target_kind.name()
+                        )
+                    } else if attacker == player {
                         format!("You hit the {} for {damage}.", target_kind.name())
                     } else if target == player {
                         format!("The {} hits you for {damage}.", attacker_kind.name())
@@ -139,7 +144,7 @@ impl MessageLog {
                     }
                 }
                 Event::Woke { entity, kind } => {
-                    if game.entity(entity).is_some_and(|e| seen(e.pos)) {
+                    if game.shows(entity) {
                         self.push(format!("The {} wakes up.", kind.name()), false);
                     }
                 }
@@ -150,9 +155,7 @@ impl MessageLog {
                 } => {
                     if entity == player {
                         self.push(format!("The production fire burns you for {damage}."), true);
-                    } else if kind != Kind::LeakedBlock
-                        && game.entity(entity).is_some_and(|e| seen(e.pos))
-                    {
+                    } else if kind != Kind::LeakedBlock && game.shows(entity) {
                         self.push(format!("The {} burns.", kind.name()), false);
                     }
                 }
@@ -243,6 +246,25 @@ impl MessageLog {
                 Event::Rotted { at } if seen(at) => {
                     self.push("A wall rots into legacy floor.".into(), false);
                 }
+                Event::Panicked { at, .. } if seen(at) => {
+                    self.push("KERNEL PANIC: it hits everything in sight!".into(), true)
+                }
+                Event::Shared { to, damage, .. } => {
+                    if game.shows(to) {
+                        let name = game.entity(to).map_or("bug", |e| e.kind.name());
+                        self.push(
+                            format!("The Load Balancer passes {damage} on to the {name}."),
+                            false,
+                        );
+                    }
+                }
+                Event::Regressed { kind, at, .. } if seen(at) => {
+                    self.push(format!("Regression! The {} is back.", kind.name()), true)
+                }
+                Event::Poisoned { at, .. } if seen(at) => self.push(
+                    "The Cache Poisoning turns an item into an unknown package.".into(),
+                    false,
+                ),
                 Event::OutOfDepth { kind, .. } => self.push(
                     format!(
                         "Warning: a {} from deeper down is on this depth.",
@@ -271,6 +293,10 @@ impl MessageLog {
                     }
                 }
                 Event::Moved { .. }
+                | Event::Panicked { .. }
+                | Event::Regressed { .. }
+                | Event::Poisoned { .. }
+                | Event::Tangled { .. }
                 | Event::Overflowed { .. }
                 | Event::Burst { .. }
                 | Event::Collected { .. }
