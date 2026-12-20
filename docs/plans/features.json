@@ -231,7 +231,7 @@
         "A test per stop condition",
         "The bot uses auto-explore and wins as often"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "p3-inspect-mouse",

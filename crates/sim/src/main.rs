@@ -1,11 +1,14 @@
-//! Headless runs: `root-cause-sim [--runs N] [--first-seed S] [--max-turns T]`.
+//! Headless runs: `root-cause-sim [--runs N] [--first-seed S] [--max-turns T]
+//! [--explore]`.
 //!
 //! A simple bot plays seeded runs straight through the core, with no screen.
-//! It sees the whole map (it is a robustness check, not a fair player): it
-//! drinks coffee when hurt, runs sudo before a fight, picks up what it walks
-//! over, hits any bug next to it, otherwise walks the shortest path to the
-//! stairs and takes them. Any panic in the rules fails the process; the summary
-//! line is for balancing.
+//! It drinks coffee when hurt, runs sudo before a fight, picks up what it
+//! walks over, hits any bug next to it, otherwise heads for the stairs and
+//! takes them. By default it sees the whole map and walks straight there (a
+//! robustness check, not a fair player, and the balance baseline). With
+//! `--explore` it only knows what it has seen, like a player: it walks to
+//! stairs it has seen and auto-explores until then. Any panic in the rules
+//! fails the process; the summary line is for balancing.
 
 use std::collections::VecDeque;
 use std::process::ExitCode;
@@ -29,7 +32,7 @@ struct Report {
 }
 
 /// The bot's next action.
-fn choose(game: &Game) -> Action {
+fn choose(game: &Game, explore: bool) -> Action {
     let me = game.player_pos();
     let slot_of = |kind| game.inventory().iter().position(|k| *k == kind);
     // Drink coffee when hurt.
@@ -85,6 +88,24 @@ fn choose(game: &Game) -> Action {
     if game.map().tile(me) == Tile::StairsDown {
         return Action::Descend;
     }
+    if !explore {
+        return first_step_to_stairs(game).map_or(Action::Wait, Action::Move);
+    }
+    // Like a player: walk to the stairs once seen (`>`), explore until
+    // then (`x`).
+    if let Some(dir) = game.stairs_step().or_else(|| game.explore_step()) {
+        return Action::Move(dir);
+    }
+    // Both stuck, most likely behind a Memory Leak's blocks: break through
+    // one next to us, else take the whole-map route, which walks into
+    // whatever is in the way.
+    if let Some(dir) = Dir::ALL.iter().copied().find(|d| {
+        let at = me.step(*d);
+        game.entities()
+            .any(|(_, e)| e.pos == at && e.kind == Kind::LeakedBlock)
+    }) {
+        return Action::Move(dir);
+    }
     first_step_to_stairs(game).map_or(Action::Wait, Action::Move)
 }
 
@@ -126,11 +147,11 @@ fn step_to_stairs(game: &Game, avoid_fire: bool) -> Option<Dir> {
     None
 }
 
-fn play(seed: u64, max_turns: u32) -> Report {
+fn play(seed: u64, max_turns: u32, explore: bool) -> Report {
     let mut game = Game::new_run(seed);
     let mut actions = 0u32;
     while !game.is_over() && game.turn() < max_turns && actions < max_turns * 4 {
-        game.apply(choose(&game));
+        game.apply(choose(&game, explore));
         actions += 1;
     }
     let end = match game.outcome() {
@@ -151,6 +172,7 @@ struct Options {
     first_seed: u64,
     max_turns: u32,
     verbose: bool,
+    explore: bool,
 }
 
 fn parse(mut args: impl Iterator<Item = String>) -> Result<Options, String> {
@@ -159,6 +181,7 @@ fn parse(mut args: impl Iterator<Item = String>) -> Result<Options, String> {
         first_seed: 0,
         max_turns: 5_000,
         verbose: false,
+        explore: false,
     };
     while let Some(arg) = args.next() {
         let mut number = |name: &str| -> Result<u64, String> {
@@ -173,9 +196,11 @@ fn parse(mut args: impl Iterator<Item = String>) -> Result<Options, String> {
                     u32::try_from(number("--max-turns")?).map_err(|_| "--max-turns: too big")?;
             }
             "-v" | "--verbose" => o.verbose = true,
+            "--explore" => o.explore = true,
             "-h" | "--help" => {
                 return Err(
-                    "usage: root-cause-sim [--runs N] [--first-seed S] [--max-turns T] [-v]".into(),
+                    "usage: root-cause-sim [--runs N] [--first-seed S] [--max-turns T] [--explore] [-v]"
+                        .into(),
                 );
             }
             other => return Err(format!("unknown argument: {other} (try --help)")),
@@ -193,7 +218,13 @@ fn main() -> ExitCode {
         }
     };
     let reports: Vec<Report> = (0..options.runs)
-        .map(|i| play(options.first_seed.wrapping_add(i), options.max_turns))
+        .map(|i| {
+            play(
+                options.first_seed.wrapping_add(i),
+                options.max_turns,
+                options.explore,
+            )
+        })
         .collect();
     if options.verbose {
         for r in &reports {
@@ -211,8 +242,9 @@ fn main() -> ExitCode {
     let total_depth: u64 = reports.iter().map(|r| u64::from(r.depth)).sum();
     let n = reports.len().max(1) as u64;
     println!(
-        "Root Cause sim (rules v{}): {} runs from seed {}: {} won, {} died, {} timed out; mean depth {}.{}, mean turns {}",
+        "Root Cause sim (rules v{}{}): {} runs from seed {}: {} won, {} died, {} timed out; mean depth {}.{}, mean turns {}",
         root_cause_core::RULES_VERSION,
+        if options.explore { ", exploring" } else { "" },
         reports.len(),
         options.first_seed,
         count(&|r| r.end == End::Won),
@@ -240,14 +272,26 @@ mod tests {
 
     #[test]
     fn runs_are_reproducible() {
-        let a = play(3, 2_000);
-        let b = play(3, 2_000);
+        let a = play(3, 2_000, false);
+        let b = play(3, 2_000, false);
         assert_eq!((a.end, a.depth, a.turns), (b.end, b.depth, b.turns));
     }
 
     #[test]
     fn the_bot_gets_somewhere() {
-        let deepest = (0..20).map(|s| play(s, 5_000).depth).max().unwrap();
+        let deepest = (0..20).map(|s| play(s, 5_000, false).depth).max().unwrap();
         assert!(deepest >= 3, "the bot should clear a few depths");
+    }
+
+    #[test]
+    fn exploring_never_gets_the_bot_stuck() {
+        // Seeds that once walked back and forth forever: round a Memory
+        // Leak's blocks, and between exploring and the stairs.
+        let stuck = [1, 4, 9, 24, 31, 80]
+            .into_iter()
+            .map(|s| play(s, 5_000, true))
+            .filter(|r| r.end == End::TimedOut)
+            .count();
+        assert_eq!(stuck, 0);
     }
 }

@@ -74,7 +74,11 @@ help, accessibility options.
   edge pulse; a throw's results wait until it lands.
 - [x] Lighting: banded player light, fire glow, depth tint; 16 colors as
   before.
-- [ ] Auto-explore and travel.
+- [x] Auto-explore and travel: `x`, `>` to seen stairs; stops on a bug or
+  item in sight or a hit. Nothing in the core tells the player what they
+  hear, so "something is heard" is covered by a waking bug coming into sight.
+  The exploring bot wins 39/100 against 78/100 for the whole-map bot: it has
+  to find the stairs and meets more bugs on the way.
 - [ ] Inspect and mouse.
 - [ ] Keybinds and help.
 - [ ] Accessibility options.
