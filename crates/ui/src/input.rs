@@ -23,6 +23,26 @@ pub enum Key {
     Enter,
 }
 
+/// What the mouse did.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MouseKind {
+    /// It moved over a cell.
+    Moved,
+    /// The main button went down on a cell.
+    Clicked,
+}
+
+/// A mouse event on a cell of the screen, the same on every front end.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Mouse {
+    /// The cell's column, from 0 at the left.
+    pub col: u16,
+    /// The cell's row, from 0 at the top.
+    pub row: u16,
+    /// What happened there.
+    pub kind: MouseKind,
+}
+
 /// What a key asks the front end to do.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Command {
@@ -36,13 +56,15 @@ pub enum Command {
     OpenThrow,
     /// Walk on alone towards whatever is still unexplored.
     Explore,
+    /// Move a cursor over the map to read what is there.
+    Look,
     /// Leave the game.
     Quit,
 }
 
 /// The default keymap: vi-keys (`hjkl` plus `yubn` for diagonals), arrows,
 /// the number row as a numpad, `.` or `5` to wait, `>` to descend (or walk to
-/// known stairs), `x` to explore, `g` to pick up, `i` or `a` to use an item,
+/// known stairs), `x` to explore, `;` to look, `g` to pick up, `i` or `a` to use an item,
 /// `d` to drop one, `t` to throw one, `q`, Esc or Ctrl+C to quit.
 pub fn command_for(key: Key) -> Option<Command> {
     use Command::{Act, Quit};
@@ -64,6 +86,7 @@ pub fn command_for(key: Key) -> Option<Command> {
         Key::Char('d') => Some(Command::OpenDrop),
         Key::Char('t') => Some(Command::OpenThrow),
         Key::Char('x') => Some(Command::Explore),
+        Key::Char(';') => Some(Command::Look),
         Key::Char('q') | Key::Esc | Key::CtrlC => Some(Quit),
         Key::Char(_) | Key::Enter => None,
     }

@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 // Headless-browser smoke test of the web build (feature p0-walk-web).
 // Opens the built site, checks the map and the player are drawn, presses `l`,
-// checks the player moved, and saves before/after screenshots.
+// checks the player moved, checks the mouse describes the tile under it, and
+// saves screenshots.
 //
 // Needs playwright-core (no bundled browser) and a Chrome or Chromium binary:
 //   CHROME_PATH=/usr/bin/google-chrome node scripts/web-smoke.cjs http://127.0.0.1:8080/ out/
@@ -62,9 +63,28 @@ async function playerColumn(page) {
   await page.keyboard.press("h");
   await page.waitForFunction(() => document.body.innerText.includes("turn 2"), null, { timeout: 5000 });
   await page.screenshot({ path: path.join(outDir, "3-after-resize-and-h.png") });
+
+  // The mouse over the player says so in the log (feature p3-inspect-mouse).
+  const at = await page.evaluate(() => {
+    const rows = Array.from(document.querySelectorAll("pre"));
+    const row = rows.find((p) => p.textContent.includes("@"));
+    const r = row.getBoundingClientRect();
+    const x = row.textContent.indexOf("@");
+    return { x: r.left + ((x + 0.5) * r.width) / row.textContent.length, y: r.top + r.height / 2 };
+  });
+  // Any description shows the hover works; the exact tile depends on where
+  // the font puts the cell edges, so a near miss on a neighbour still counts.
+  await page.mouse.move(at.x, at.y);
+  try {
+    await page.waitForFunction(() => document.body.innerText.includes("» "), null, { timeout: 5000 });
+  } catch (e) {
+    console.error("no hover description; mouse at", at, "page text:\n" + (await page.evaluate(() => document.body.innerText)));
+    throw e;
+  }
+  await page.screenshot({ path: path.join(outDir, "4-mouse-over-player.png") });
   await browser.close();
 
-  console.log(`rows ${before.rows}; @ moved from (${before.x},${before.y}) to (${after.x},${after.y}); turn 1 shown: ${status}; keys still work after a resize`);
+  console.log(`rows ${before.rows}; @ moved from (${before.x},${before.y}) to (${after.x},${after.y}); turn 1 shown: ${status}; keys still work after a resize; the mouse describes a tile`);
   if (errors.length) {
     console.error("page errors:\n" + errors.join("\n"));
     process.exit(1);

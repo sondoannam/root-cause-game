@@ -50,6 +50,16 @@ impl Game {
         self.step_towards(&stairs)
     }
 
+    /// The first step towards `target`, a tile the player has seen and could
+    /// stand on. `None` when it is not one, when already there, or when the
+    /// way is blocked.
+    pub fn step_to(&self, target: Pos) -> Option<Dir> {
+        if !self.travelable(target) {
+            return None;
+        }
+        self.step_towards(&[(target, 0)])
+    }
+
     /// Whether the player knows `p` as floor they could walk on and it is
     /// not burning.
     fn travelable(&self, p: Pos) -> bool {
@@ -130,5 +140,26 @@ mod tests {
         if !game.is_over() {
             assert_eq!(game.map().tile(game.player_pos()), Tile::StairsDown);
         }
+    }
+
+    #[test]
+    fn a_walk_to_a_seen_tile_gets_there_and_unseen_tiles_are_refused() {
+        let mut game = Game::sandbox(3).unwrap();
+        let me = game.player_pos();
+        let target = crate::geom::Pos::new(me.x - 5, me.y - 3);
+        assert!(game.explored().is_visible(target));
+        let mut steps = 0;
+        while let Some(dir) = game.step_to(target) {
+            game.apply(Action::Move(dir));
+            steps += 1;
+            assert!(steps <= 5, "a straight walk, diagonals count one");
+        }
+        assert_eq!(game.player_pos(), target);
+        assert_eq!(game.step_to(crate::geom::Pos::new(0, 0)), None, "a wall");
+        assert_eq!(
+            game.step_to(crate::geom::Pos::new(1, 13)),
+            None,
+            "never seen"
+        );
     }
 }

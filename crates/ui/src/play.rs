@@ -1,9 +1,9 @@
 //! A session: the run, its log, and what keys do when the run is over.
 
-use root_cause_core::{Action, Game, ItemKind, Kind, Pos, Tile};
+use root_cause_core::{Action, Dir, Game, ItemKind, Kind, Pos, Tile};
 
 use crate::fx::Effects;
-use crate::input::{Command, Key, command_for};
+use crate::input::{Command, Key, Mouse, MouseKind, command_for};
 use crate::log::MessageLog;
 
 /// What keys mean right now.
@@ -17,6 +17,11 @@ pub enum Mode {
     Aim {
         /// The slot being used.
         slot: usize,
+    },
+    /// Moving a cursor over the map to read what is there.
+    Look {
+        /// The tile looked at.
+        cursor: Pos,
     },
     /// Moving a cursor to pick where to throw the item in a slot.
     Target {
@@ -58,6 +63,8 @@ pub enum Goal {
     Explore,
     /// To the stairs already seen (`>` away from them).
     Stairs,
+    /// To a tile the player clicked.
+    To(Pos),
 }
 
 /// A walk in progress, one step per frame.
@@ -82,6 +89,7 @@ struct Seen {
     bug: Option<Kind>,
     over: bool,
     on_stairs: bool,
+    at: Pos,
 }
 
 /// Why a walk ended after a step.
@@ -97,12 +105,14 @@ enum Stop {
     Item,
     /// The stairs were reached.
     Arrived,
+    /// The clicked tile was reached.
+    There,
 }
 
 impl Stop {
     fn message(self) -> Option<String> {
         match self {
-            Self::Over | Self::Hurt => None,
+            Self::Over | Self::Hurt | Self::There => None,
             Self::Bug(kind) => Some(format!("You see a {}.", kind.name())),
             Self::Item => Some("You spot something.".into()),
             Self::Arrived => Some("You reach the stairs.".into()),
@@ -123,6 +133,8 @@ fn why_stop(goal: Goal, before: &Watch, after: &Seen) -> Option<Stop> {
         Some(Stop::Item)
     } else if goal == Goal::Stairs && after.on_stairs {
         Some(Stop::Arrived)
+    } else if goal == Goal::To(after.at) {
+        Some(Stop::There)
     } else {
         None
     }
@@ -146,6 +158,7 @@ pub struct Play {
     mode: Mode,
     effects: Effects,
     travel: Option<Travel>,
+    hover: Option<Pos>,
 }
 
 impl Play {
@@ -164,6 +177,7 @@ impl Play {
             mode: Mode::Play,
             effects,
             travel: None,
+            hover: None,
         }
     }
 
@@ -228,6 +242,48 @@ impl Play {
         }
     }
 
+    /// The tile the mouse is over, if it is over the map.
+    pub const fn hover(&self) -> Option<Pos> {
+        self.hover
+    }
+
+    /// Handles a mouse event on a screen of `area`, where the game is drawn
+    /// with [`GameView`](crate::GameView). Moving over the map says what is
+    /// under the pointer; a click walks there, or hits a bug next to the
+    /// player, and stops a walk or closes the look cursor.
+    pub fn mouse(&mut self, mouse: Mouse, area: ratatui::layout::Rect) -> Flow {
+        let tile = crate::view::tile_at(&self.game, area, mouse.col, mouse.row);
+        match mouse.kind {
+            MouseKind::Moved => {
+                self.hover = tile.filter(|p| self.game.explored().is_visible(*p));
+            }
+            MouseKind::Clicked => {
+                self.effects.skip();
+                if self.travel.take().is_some() {
+                    self.log.push("You stop.".into(), false);
+                    return Flow::Continue;
+                }
+                if self.mode != Mode::Play {
+                    self.mode = Mode::Play;
+                    return Flow::Continue;
+                }
+                let Some(at) = tile else {
+                    return Flow::Continue;
+                };
+                let me = self.game.player_pos();
+                if at.chebyshev(me) == 1 {
+                    // Next to the player: a step, or a blow if a bug is there.
+                    if let Some(dir) = Dir::ALL.iter().copied().find(|d| me.step(*d) == at) {
+                        self.act(Action::Move(dir));
+                    }
+                } else if at != me && self.game.step_to(at).is_some() {
+                    self.start_travel(Goal::To(at));
+                }
+            }
+        }
+        Flow::Continue
+    }
+
     /// Where the player is walking on their own, if anywhere.
     pub fn travelling(&self) -> Option<Goal> {
         self.travel.as_ref().map(|t| t.goal)
@@ -288,6 +344,7 @@ impl Play {
         let step = match goal {
             Goal::Explore => self.game.explore_step(),
             Goal::Stairs => self.game.stairs_step(),
+            Goal::To(at) => self.game.step_to(at),
         };
         let Some(dir) = step else {
             self.travel = None;
@@ -299,6 +356,8 @@ impl Play {
                     "Nothing left to explore here. Press > to walk to the stairs."
                 }
                 Goal::Explore => "Nothing left to explore that you can reach.",
+                Goal::To(at) if at == self.game.player_pos() => return,
+                Goal::To(_) => "Something is in the way.",
             };
             self.log.push(text.into(), false);
             return;
@@ -310,6 +369,7 @@ impl Play {
             bug: self.bug_in_sight(),
             over: self.game.is_over(),
             on_stairs: self.game.map().tile(self.game.player_pos()) == Tile::StairsDown,
+            at: self.game.player_pos(),
         };
         if let Some(stop) = why_stop(goal, &before, &after) {
             self.travel = None;
@@ -376,6 +436,20 @@ impl Play {
                         self.mode = Mode::Aim { slot };
                     }
                     MenuPurpose::Use => self.act(Action::Use { slot, dir: None }),
+                }
+                Flow::Continue
+            }
+            Mode::Look { cursor } => {
+                match key {
+                    Key::Esc | Key::Enter | Key::Char(';' | 'q') => self.mode = Mode::Play,
+                    _ => {
+                        if let Some(Command::Act(Action::Move(dir))) = command_for(key) {
+                            let next = cursor.step(dir);
+                            if self.game.map().contains(next) {
+                                self.mode = Mode::Look { cursor: next };
+                            }
+                        }
+                    }
                 }
                 Flow::Continue
             }
@@ -459,6 +533,16 @@ impl Play {
             }
             Command::Act(action) => {
                 self.act(action);
+                Flow::Continue
+            }
+            Command::Look if self.game.is_over() => {
+                self.restart(fresh_seed());
+                Flow::Continue
+            }
+            Command::Look => {
+                self.mode = Mode::Look {
+                    cursor: self.game.player_pos(),
+                };
                 Flow::Continue
             }
             Command::Explore if self.game.is_over() => {
@@ -1166,6 +1250,7 @@ mod tests {
                 bug: None,
                 over: false,
                 on_stairs: false,
+                at: Pos::new(0, 0),
             };
             let before = watch(10, &[(1, 1)]);
             assert_eq!(
@@ -1208,6 +1293,164 @@ mod tests {
                 ..stairs
             };
             assert_eq!(why_stop(Goal::Stairs, &before, &over), Some(Stop::Over));
+        }
+    }
+
+    mod look_and_mouse {
+        use super::*;
+        use crate::input::{Mouse, MouseKind};
+        use crate::view::{describe_tile, tile_at};
+        use ratatui::layout::Rect;
+
+        const AREA: Rect = Rect::new(0, 0, 80, 24);
+
+        /// The screen cell where `at` is drawn.
+        fn cell_of(play: &Play, at: Pos) -> (u16, u16) {
+            (0..AREA.height)
+                .flat_map(|row| (0..AREA.width).map(move |col| (col, row)))
+                .find(|&(col, row)| tile_at(play.game(), AREA, col, row) == Some(at))
+                .expect("drawn on screen")
+        }
+
+        fn mouse(play: &mut Play, at: Pos, kind: MouseKind) {
+            let (col, row) = cell_of(play, at);
+            play.mouse(Mouse { col, row, kind }, AREA);
+        }
+
+        fn bottom_log_row(play: &Play) -> String {
+            let t = {
+                let palette = crate::Palette::new(crate::ColorMode::TrueColor);
+                let mut terminal =
+                    ratatui::Terminal::new(ratatui::backend::TestBackend::new(80, 24)).unwrap();
+                terminal
+                    .draw(|f| f.render_widget(crate::GameView::of(play, palette), f.area()))
+                    .unwrap();
+                terminal
+            };
+            let buf = t.backend().buffer();
+            let y = 24 - 2;
+            (0..80)
+                .map(|x| buf[(x, y)].symbol())
+                .collect::<String>()
+                .trim_end()
+                .to_string()
+        }
+
+        /// An open floor tile in sight, `dist` steps from the player.
+        fn floor_at(play: &Play, dist: i32) -> Pos {
+            let game = play.game();
+            let me = game.player_pos();
+            game.visible()
+                .iter()
+                .filter(|p| p.chebyshev(me) == dist && game.map().tile(*p) == Tile::Floor)
+                .find(|p| {
+                    game.entities().all(|(_, e)| e.pos != *p) && game.items().all(|(q, _)| q != *p)
+                })
+                .expect("open floor")
+        }
+
+        #[test]
+        fn describing_tiles() {
+            let game = Game::sandbox(42).unwrap();
+            let me = game.player_pos();
+            assert_eq!(describe_tile(&game, me), "You on floor.");
+            assert_eq!(describe_tile(&game, Pos::new(me.x, 0)), "A wall.");
+            assert_eq!(
+                describe_tile(&game, Pos::new(1, 13)),
+                "You haven't seen that."
+            );
+            assert_eq!(
+                describe_tile(&game, Pos::new(-1, -1)),
+                "You haven't seen that."
+            );
+            assert_eq!(describe_tile(&game, Pos::new(me.x + 1, me.y)), "Floor.");
+            // A bug in sight says what it is and what it will do.
+            let play = (0..100)
+                .find_map(|seed| {
+                    let mut play = Play::new(seed);
+                    play.effects_mut().set_motion(crate::fx::Motion::Still);
+                    play.key(Key::Char('x'), || unreachable!());
+                    play.bug_in_sight().is_some().then_some(play)
+                })
+                .expect("exploring meets a bug");
+            let game = play.game();
+            let (_, bug) = game
+                .entities()
+                .find(|(id, e)| *id != game.player() && game.visible().is_visible(e.pos))
+                .unwrap();
+            let text = describe_tile(game, bug.pos);
+            assert!(
+                text.starts_with(&format!("A {} (", bug.kind.name())) && text.contains(" HP), "),
+                "{text}"
+            );
+        }
+
+        #[test]
+        fn look_mode_moves_a_cursor_and_costs_no_turn() {
+            let mut play = Play::new(1);
+            let turn = play.game().turn();
+            play.key(Key::Char(';'), || unreachable!());
+            let me = play.game().player_pos();
+            assert_eq!(play.mode(), Mode::Look { cursor: me });
+            assert_eq!(bottom_log_row(&play), " » You on floor.");
+            play.key(Key::Char('l'), || unreachable!());
+            assert_eq!(
+                play.mode(),
+                Mode::Look {
+                    cursor: me.step(Dir::E)
+                }
+            );
+            assert!(bottom_log_row(&play).starts_with(" » "));
+            play.key(Key::Esc, || unreachable!());
+            assert_eq!(play.mode(), Mode::Play);
+            assert_eq!(play.game().turn(), turn);
+            assert!(!bottom_log_row(&play).starts_with(" » "));
+        }
+
+        #[test]
+        fn the_mouse_says_what_it_is_over() {
+            let mut play = Play::new(1);
+            let me = play.game().player_pos();
+            mouse(&mut play, me, MouseKind::Moved);
+            assert_eq!(play.hover(), Some(me));
+            assert_eq!(bottom_log_row(&play), " » You on floor.");
+            // Off the map, nothing.
+            play.mouse(
+                Mouse {
+                    col: 79,
+                    row: 23,
+                    kind: MouseKind::Moved,
+                },
+                AREA,
+            );
+            assert_eq!(play.hover(), None);
+        }
+
+        #[test]
+        fn a_click_walks_there_and_a_click_stops_the_walk() {
+            let mut play = (0..100)
+                .map(Play::new)
+                .find(|p| p.bug_in_sight().is_none())
+                .unwrap();
+            let target = floor_at(&play, 3);
+            mouse(&mut play, target, MouseKind::Clicked);
+            assert_eq!(play.travelling(), Some(Goal::To(target)));
+            for i in 1..20 {
+                play.tick(i * 40);
+            }
+            assert_eq!(play.travelling(), None);
+            assert_eq!(play.game().player_pos(), target, "arrived");
+            // A click next to the player is one step, at once.
+            let next = floor_at(&play, 1);
+            mouse(&mut play, next, MouseKind::Clicked);
+            assert_eq!(play.game().player_pos(), next);
+            // Clicking during a walk stops it, and does nothing else.
+            let far = floor_at(&play, 3);
+            mouse(&mut play, far, MouseKind::Clicked);
+            let here = play.game().player_pos();
+            mouse(&mut play, far, MouseKind::Clicked);
+            assert_eq!(play.travelling(), None);
+            assert_eq!(play.game().player_pos(), here);
         }
     }
 }

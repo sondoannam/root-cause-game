@@ -3,6 +3,14 @@
 One entry per session, newest first, five lines at most: what changed, what was
 verified and how, what is next.
 
+## 2026-12-20: phase 3, look and mouse
+
+- `;` look cursor and mouse hover describe a tile (who, plan, HP, item,
+  fire); a click walks there or hits next to you. Mouse decoded to one
+  `ui::Mouse` from crossterm, SSH SGR reports and the browser window.
+- Verified: description, look, hover and click tests; SGR decode tests; SSH
+  e2e look; browser smoke hovers the player (CI). Core `step_to`.
+
 ## 2026-12-20: phase 3, auto-explore and travel
 
 - `x` explores and `>` walks to seen stairs, a step a frame; any key, a bug

@@ -242,7 +242,7 @@
         "Description text tests",
         "Mouse events decode the same on terminal, SSH and web"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "p3-keybinds",

@@ -87,6 +87,20 @@ async fn play_over_ssh() {
         .await
     );
 
+    assert!(
+        screen.windows(8).any(|w| w == b"\x1b[?1003h"),
+        "the server asks for mouse reports"
+    );
+
+    // Look mode shows what is under the cursor.
+    screen.clear();
+    channel.data_bytes(&b";"[..]).await.unwrap();
+    assert!(
+        read_until(&mut channel, &mut screen, |s| s.contains('»')).await,
+        "look mode over SSH"
+    );
+    channel.data_bytes(&b"\x1b"[..]).await.unwrap();
+
     screen.clear();
     channel.data_bytes(&b"l"[..]).await.unwrap();
     // Ratatui sends only changed cells; the turn counter cell changes to 1.
