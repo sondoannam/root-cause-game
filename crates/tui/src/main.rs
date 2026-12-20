@@ -42,6 +42,8 @@ fn run(terminal: &mut DefaultTerminal, mut play: Play, palette: Palette) -> io::
         if !key.is_press() {
             continue;
         }
+        // Any key press skips effects, even one that means nothing.
+        play.effects_mut().skip();
         let Some(key) = decode(key) else { continue };
         // A restart after death gets a new seed, even under --seed.
         if play.key(key, fresh_seed) == Flow::Quit {

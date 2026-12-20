@@ -7,6 +7,7 @@
 //! always precedes the close.
 
 use std::io::{self, Write};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -108,6 +109,11 @@ struct Screen {
     out: Option<mpsc::UnboundedSender<Out>>,
     /// Whether an animator task is running.
     animating: bool,
+    /// Bytes queued for the writer and not sent yet.
+    queued: Arc<AtomicUsize>,
+    /// Most bytes that may wait for a client: past this it is not reading,
+    /// and the connection is closed rather than grow without end.
+    backlog_limit: usize,
     /// The effect clock's zero.
     start: Instant,
 }
@@ -132,7 +138,16 @@ impl Screen {
         })?;
         let bytes = self.outbox.take();
         let len = bytes.len();
+        if self.queued.load(Ordering::Relaxed) + len > self.backlog_limit {
+            // The client has stopped reading. Dropping a frame would leave
+            // its screen out of step with ours, so stop drawing for it and
+            // let the writer send what is queued, then close.
+            self.out = None;
+            self.terminal = None;
+            return Ok(len);
+        }
         if !bytes.is_empty() {
+            self.queued.fetch_add(len, Ordering::Relaxed);
             // The writer only stops when the connection is going away.
             let _ = out.send(Out::Data(bytes));
         }
@@ -174,11 +189,16 @@ async fn animate(screen: Arc<Mutex<Screen>>) {
     }
 }
 
+/// Most bytes queued for one client (see `Screen::backlog_limit`): about
+/// thirty full truecolor redraws of a large screen.
+const BACKLOG_LIMIT: usize = 4 * 1024 * 1024;
+
 /// The state of one connection.
 pub struct Connection {
     screen: Arc<Mutex<Screen>>,
     input: Decoder,
     channel: Option<ChannelId>,
+    shell: bool,
 }
 
 impl std::fmt::Debug for Connection {
@@ -201,10 +221,13 @@ impl Connection {
                 terminal: None,
                 out: None,
                 animating: false,
+                queued: Arc::default(),
+                backlog_limit: BACKLOG_LIMIT,
                 start: Instant::now(),
             })),
             input: Decoder::default(),
             channel: None,
+            shell: false,
         }
     }
 
@@ -235,23 +258,29 @@ impl Connection {
     fn start_writer(&self, channel: ChannelId, session: &Session) {
         let handle = session.handle();
         let (tx, mut rx) = mpsc::unbounded_channel();
-        lock(&self.screen).out = Some(tx);
+        let queued = {
+            let mut s = lock(&self.screen);
+            s.out = Some(tx);
+            Arc::clone(&s.queued)
+        };
         tokio::spawn(async move {
             while let Some(out) = rx.recv().await {
                 match out {
                     Out::Data(bytes) => {
+                        let len = bytes.len();
                         if handle.data(channel, bytes).await.is_err() {
                             return;
                         }
+                        queued.fetch_sub(len, Ordering::Relaxed);
                     }
-                    Out::Close => {
-                        let _ = handle.exit_status_request(channel, 0).await;
-                        let _ = handle.eof(channel).await;
-                        let _ = handle.close(channel).await;
-                        return;
-                    }
+                    Out::Close => break,
                 }
             }
+            // Asked to close, or the screen gave up on a client that stopped
+            // reading and dropped its end of the queue.
+            let _ = handle.exit_status_request(channel, 0).await;
+            let _ = handle.eof(channel).await;
+            let _ = handle.close(channel).await;
         });
     }
 
@@ -348,6 +377,13 @@ impl Handler for Connection {
         channel: ChannelId,
         session: &mut Session,
     ) -> Result<(), Self::Error> {
+        // One shell per connection: a second writer could send frames out
+        // of order with the first.
+        if self.shell {
+            session.channel_failure(channel)?;
+            return Ok(());
+        }
+        self.shell = true;
         if let Some(terminal) = &mut lock(&self.screen).terminal {
             execute!(
                 terminal.backend_mut().writer_mut(),
@@ -458,6 +494,22 @@ mod tests {
         assert!(!s.play.effects().is_busy());
         drop(s);
         assert!(bytes(&mut rx) > 0, "the flash was taken off");
+    }
+
+    #[test]
+    fn a_client_that_stops_reading_is_closed_not_buffered_forever() {
+        let (conn, mut rx) = started(80, 24);
+        lock(&conn.screen).backlog_limit = 4_000;
+        lock(&conn.screen).draw().unwrap();
+        assert!(bytes(&mut rx) < 4_000, "the first frame fits");
+        // Nothing was sent, so the next full repaint would pass the limit.
+        conn.resize(100, 30).unwrap();
+        lock(&conn.screen).draw().unwrap();
+        let s = lock(&conn.screen);
+        assert!(s.out.is_none() && s.terminal.is_none(), "it gave up");
+        drop(s);
+        assert!(rx.try_recv().is_err(), "the oversized frame was not queued");
+        assert!(rx.is_closed(), "the writer sees the end and closes");
     }
 
     #[test]
