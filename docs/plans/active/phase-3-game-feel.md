@@ -70,7 +70,8 @@ help, accessibility options.
 - [x] Owner approves the feature list (2026-12-20).
 - [x] Animation layer: `ui::fx` (effect queue, frame rates, still motion),
   hit flash, timer redraws on all three surfaces, bench `--check` in CI.
-- [ ] Juice.
+- [x] Juice: flights, trails, bursts, fire flicker, @ blink, hurt tint or
+  edge pulse; a throw's results wait until it lands.
 - [ ] Lighting.
 - [ ] Auto-explore and travel.
 - [ ] Inspect and mouse.

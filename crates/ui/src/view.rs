@@ -9,7 +9,7 @@ use root_cause_core::{
     Cause, Dir, FrameKind, Game, Intent, IntentKind, ItemKind, Kind, Outcome, Pos, Tile,
 };
 
-use crate::fx::{Effect, Effects};
+use crate::fx::{Effect, Effects, FrameRate, Tone};
 use crate::log::MessageLog;
 use crate::palette::Palette;
 use crate::play::{MenuPurpose, Mode, Play, slot_letter};
@@ -62,6 +62,12 @@ impl<'a> GameView<'a> {
     /// Shows the last lines of `log` under the map.
     pub const fn with_log(mut self, log: &'a MessageLog) -> Self {
         self.log = Some(log);
+        self
+    }
+
+    /// Draws `effects` over the map.
+    pub const fn with_effects(mut self, effects: &'a Effects) -> Self {
+        self.effects = Some(effects);
         self
     }
 
@@ -309,7 +315,7 @@ impl<'a> GameView<'a> {
             };
             buf[cell].set_symbol(glyph).set_style(style);
         }
-        self.render_effects(&to_screen, buf);
+        self.render_effects(area, &to_screen, buf);
         if let Mode::Target { cursor, .. } = self.mode {
             // The flight path, then the cursor itself, inverted.
             for cell in player.line_to(cursor) {
@@ -550,14 +556,36 @@ fn trace(game: &Game) -> Vec<(String, String)> {
 }
 
 impl GameView<'_> {
-    /// Draws the effects in flight over the map. Each changes only the
-    /// style of cells already drawn, so it costs a few bytes a frame.
-    fn render_effects(&self, to_screen: &impl Fn(Pos) -> Option<(u16, u16)>, buf: &mut Buffer) {
+    /// Draws the effects in flight over the map. Most only restyle cells
+    /// already drawn or put a glyph on a floor tile, so a frame costs a few
+    /// bytes; the hurt tint is the one that repaints the map, and it pulses
+    /// the edges instead over SSH and in 16 colors.
+    fn render_effects(
+        &self,
+        area: Rect,
+        to_screen: &impl Fn(Pos) -> Option<(u16, u16)>,
+        buf: &mut Buffer,
+    ) {
         let Some(effects) = self.effects else { return };
         let p = self.palette;
-        for (effect, _frame) in effects.active() {
+        let visible = self.game.visible();
+        let map = self.game.map();
+        // A glyph on a floor tile in sight, leaving walls and whoever
+        // stands there alone.
+        let on_floor = |pos: Pos, buf: &Buffer| -> Option<(u16, u16)> {
+            let cell = to_screen(pos)?;
+            (visible.is_visible(pos)
+                && map.tile(pos).is_walkable()
+                && matches!(buf[cell].symbol(), "." | ":" | " "))
+            .then_some(cell)
+        };
+        for (effect, frame) in effects.active() {
             match effect {
-                Effect::HitFlash { at, .. } => {
+                Effect::HitFlash { at, player } => {
+                    // The player's tile blinks: on, off, on, off.
+                    if player && frame % 2 == 1 {
+                        continue;
+                    }
                     let Some(cell) = to_screen(at) else { continue };
                     // A solid block in the danger color with the glyph cut
                     // out of it, whoever was hit. Reversed rather than a
@@ -569,6 +597,64 @@ impl GameView<'_> {
                             .bg(Color::Reset)
                             .add_modifier(Modifier::BOLD | Modifier::REVERSED),
                     );
+                }
+                Effect::Hurt => match p.hurt_tint {
+                    Some(tint) if effects.rate() != FrameRate::SSH => {
+                        for y in area.top()..area.bottom() {
+                            for x in area.left()..area.right() {
+                                buf[(x, y)].set_bg(tint);
+                            }
+                        }
+                    }
+                    _ if frame == 0 => {
+                        for y in area.top()..area.bottom() {
+                            for x in [area.left(), area.right().saturating_sub(1)] {
+                                buf[(x, y)].set_bg(p.danger);
+                            }
+                        }
+                    }
+                    _ => {}
+                },
+                Effect::Flight { from, to, item } => {
+                    let at = Effect::flight_at(from, to, frame);
+                    if visible.is_visible(at)
+                        && let Some(cell) = to_screen(at)
+                    {
+                        buf[cell]
+                            .set_symbol(item_glyph(item))
+                            .set_style(Style::new().fg(p.item).add_modifier(Modifier::BOLD));
+                    }
+                }
+                Effect::Trail { from, to } => {
+                    let style = match frame {
+                        0 => Style::new().fg(p.bug),
+                        1 => Style::new().fg(p.dim),
+                        _ => Style::new().fg(p.dim).add_modifier(Modifier::DIM),
+                    };
+                    for pos in std::iter::once(from).chain(from.line_to(to)) {
+                        if pos == to {
+                            continue;
+                        }
+                        if let Some(cell) = on_floor(pos, buf) {
+                            buf[cell].set_symbol("·").set_style(style);
+                        }
+                    }
+                }
+                Effect::Burst { at, tone, seed } => {
+                    let color = match tone {
+                        Tone::Bug => p.bug,
+                        Tone::Package => p.item,
+                    };
+                    for (pos, bright) in Effect::particles(at, seed, frame) {
+                        if let Some(cell) = on_floor(pos, buf) {
+                            let (glyph, style) = if bright {
+                                ("*", Style::new().fg(color).add_modifier(Modifier::BOLD))
+                            } else {
+                                ("·", Style::new().fg(color))
+                            };
+                            buf[cell].set_symbol(glyph).set_style(style);
+                        }
+                    }
                 }
             }
         }
@@ -589,7 +675,9 @@ impl GameView<'_> {
                 let cell = &mut buf[(area.x + sx, area.y + sy)];
                 if visible.is_visible(world) {
                     if fields.is_burning(world) {
-                        cell.set_symbol("^").set_style(
+                        // Flames flicker while effects play.
+                        let flicker = self.effects.is_some_and(|fx| fx.flicker(world));
+                        cell.set_symbol(if flicker { "*" } else { "^" }).set_style(
                             Style::new()
                                 .fg(p.fire)
                                 .bg(p.ember)
@@ -962,5 +1050,176 @@ mod tests {
             viewport_origin(100, 50, 20, 10, Pos::new(50, 25)),
             Pos::new(40, 20)
         );
+    }
+
+    mod effects {
+        use super::*;
+        use crate::fx::{Effect, Effects, FrameRate, Tone};
+        use ratatui::buffer::Cell;
+        use root_cause_core::ItemKind;
+
+        const W: u16 = 60;
+        const H: u16 = 18;
+
+        /// The sandbox with `effect` pushed and the clock on `frame`.
+        fn at_frame(effect: Effect, rate: FrameRate, frame: u64) -> (Game, Effects) {
+            let game = Game::sandbox(42).unwrap();
+            let mut fx = Effects::new(rate);
+            fx.push(effect);
+            fx.tick(0);
+            // The middle of the frame, clear of rounding at its edges.
+            fx.tick((2 * frame + 1) * 500 / u64::from(rate.fps()));
+            (game, fx)
+        }
+
+        fn draw_with(game: &Game, fx: &Effects, mode: ColorMode) -> Terminal<TestBackend> {
+            let mut terminal = Terminal::new(TestBackend::new(W, H)).unwrap();
+            terminal
+                .draw(|f| {
+                    let view = GameView::new(game, Palette::new(mode)).with_effects(fx);
+                    f.render_widget(view, f.area());
+                })
+                .unwrap();
+            terminal
+        }
+
+        fn cells(t: &Terminal<TestBackend>) -> Vec<Cell> {
+            t.backend().buffer().content().to_vec()
+        }
+
+        fn player() -> Pos {
+            Game::sandbox(42).unwrap().player_pos()
+        }
+
+        fn offset(dx: i32, dy: i32) -> Pos {
+            let p = player();
+            Pos::new(p.x + dx, p.y + dy)
+        }
+
+        #[test]
+        fn a_thrown_coffee_flies_along_its_line() {
+            let flight = Effect::Flight {
+                from: player(),
+                to: offset(6, 0),
+                item: ItemKind::Coffee,
+            };
+            assert_eq!(flight.frames(), 3, "six tiles, two a frame");
+            let (game, fx) = at_frame(flight, FrameRate::LOCAL, 1);
+            assert_snapshot!(
+                "effect_flight_frame_1",
+                draw_with(&game, &fx, ColorMode::TrueColor).backend()
+            );
+        }
+
+        #[test]
+        fn a_blink_leaves_a_trail() {
+            let trail = Effect::Trail {
+                from: offset(-6, -3),
+                to: offset(-1, 0),
+            };
+            let (game, fx) = at_frame(trail, FrameRate::LOCAL, 0);
+            assert_snapshot!(
+                "effect_trail_frame_0",
+                draw_with(&game, &fx, ColorMode::TrueColor).backend()
+            );
+        }
+
+        #[test]
+        fn a_burst_spreads_and_fades() {
+            let burst = Effect::Burst {
+                at: offset(4, 2),
+                tone: Tone::Bug,
+                seed: 7,
+            };
+            for frame in [0, 2] {
+                let (game, fx) = at_frame(burst, FrameRate::LOCAL, frame);
+                assert_snapshot!(
+                    format!("effect_burst_frame_{frame}"),
+                    draw_with(&game, &fx, ColorMode::TrueColor).backend()
+                );
+            }
+        }
+
+        #[test]
+        fn the_player_blinks_when_hit() {
+            let flash = Effect::HitFlash {
+                at: player(),
+                player: true,
+            };
+            let plain = draw_with(
+                &Game::sandbox(42).unwrap(),
+                &Effects::default(),
+                ColorMode::Ansi16,
+            );
+            for frame in 0..4 {
+                let (game, fx) = at_frame(flash, FrameRate::LOCAL, frame);
+                let lit = draw_with(&game, &fx, ColorMode::Ansi16);
+                let changed = cells(&plain)
+                    .iter()
+                    .zip(cells(&lit))
+                    .filter(|(a, b)| *a != b)
+                    .count();
+                assert_eq!(changed, usize::from(frame % 2 == 0), "frame {frame}");
+            }
+        }
+
+        #[test]
+        fn being_hurt_tints_the_map_locally_and_pulses_its_edges_over_ssh() {
+            let game = Game::sandbox(42).unwrap();
+            let plain = cells(&draw_with(&game, &Effects::default(), ColorMode::Ansi256));
+            let tinted = |rate, mode, frame| {
+                let (game, fx) = at_frame(Effect::Hurt, rate, frame);
+                let lit = cells(&draw_with(&game, &fx, mode));
+                let plain = cells(&draw_with(&game, &Effects::default(), mode));
+                plain
+                    .iter()
+                    .zip(lit)
+                    .filter(|(a, b)| **a != *b)
+                    .map(|(_, b)| b.bg)
+                    .collect::<Vec<_>>()
+            };
+            // Locally the whole map, for both frames.
+            for frame in 0..2 {
+                let changed = tinted(FrameRate::LOCAL, ColorMode::Ansi256, frame);
+                assert!(changed.len() > usize::from(W) * 8, "frame {frame}");
+                assert!(changed.iter().all(|bg| *bg == Color::Indexed(52)));
+            }
+            // Over SSH, and in 16 colors, the left and right edges once.
+            let edges = usize::from(H - 1 - LOG_ROWS) * 2;
+            for (rate, mode) in [
+                (FrameRate::SSH, ColorMode::Ansi256),
+                (FrameRate::LOCAL, ColorMode::Ansi16),
+            ] {
+                let pulse = tinted(rate, mode, 0);
+                assert_eq!(pulse.len(), edges, "{mode:?}");
+                assert!(pulse.iter().all(|bg| *bg == Palette::new(mode).danger));
+                assert!(tinted(rate, mode, 1).is_empty());
+            }
+            assert_eq!(plain.len(), usize::from(W * H));
+        }
+
+        #[test]
+        fn effects_never_paint_over_walls_or_entities() {
+            // A burst against the north wall and a trail through the player.
+            let burst = Effect::Burst {
+                at: Pos::new(player().x, 1),
+                tone: Tone::Package,
+                seed: 3,
+            };
+            let trail = Effect::Trail {
+                from: offset(-3, 0),
+                to: offset(3, 0),
+            };
+            for effect in [burst, trail] {
+                let (game, fx) = at_frame(effect, FrameRate::LOCAL, 0);
+                let lit = cells(&draw_with(&game, &fx, ColorMode::TrueColor));
+                let plain = cells(&draw_with(&game, &Effects::default(), ColorMode::TrueColor));
+                for (a, b) in plain.iter().zip(&lit) {
+                    if a != b {
+                        assert_eq!(a.symbol(), ".", "{effect:?} drew on {:?}", a.symbol());
+                    }
+                }
+            }
+        }
     }
 }

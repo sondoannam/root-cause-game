@@ -9,7 +9,8 @@
 //! effect: the session skips whatever is in flight before it acts
 //! (decision 0007).
 
-use root_cause_core::{Event, Game, Pos};
+use root_cause_core::rng::{GameRng, Stream};
+use root_cause_core::{Dir, Event, Game, ItemKind, Pos};
 
 /// How often a surface may draw a new animation frame (decision 0007).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -50,30 +51,123 @@ pub enum Motion {
     /// Effects play.
     #[default]
     Full,
-    /// Every effect takes its still form: today, none at all. The message
-    /// log already says what happened.
+    /// Every effect takes its still form: none at all, and fire burns
+    /// steadily. The message log already says what happened.
     Still,
 }
+
+/// What a burst of particles is made of.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Tone {
+    /// A bug coming apart.
+    Bug,
+    /// A package breaking.
+    Package,
+}
+
+/// Particles in a [`Effect::Burst`].
+pub const BURST_PARTICLES: u32 = 6;
 
 /// One effect, in map coordinates.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Effect {
-    /// Someone was hit on this tile.
+    /// Someone was hit on this tile. The player's tile blinks twice.
     HitFlash {
         /// The tile.
         at: Pos,
         /// Whether it was the player.
         player: bool,
     },
+    /// The player was hurt: the map tints red for a moment, or its edges
+    /// pulse where a full tint costs too much (SSH, 16 colors).
+    Hurt,
+    /// Something thrown flies from `from` to `to`.
+    Flight {
+        /// Where it left.
+        from: Pos,
+        /// Where it lands.
+        to: Pos,
+        /// What it is.
+        item: ItemKind,
+    },
+    /// A NullPointer's jump leaves a fading line behind it.
+    Trail {
+        /// Where it jumped from.
+        from: Pos,
+        /// Where it landed.
+        to: Pos,
+    },
+    /// Particles fly out of a tile: a bug dying, a package breaking.
+    Burst {
+        /// The tile.
+        at: Pos,
+        /// What they look like.
+        tone: Tone,
+        /// Picks each particle's direction; drawn from the cosmetic stream.
+        seed: u32,
+    },
 }
 
 impl Effect {
     /// How many frames the effect lasts.
-    const fn frames(self) -> u64 {
+    pub fn frames(self) -> u64 {
         match self {
-            Self::HitFlash { .. } => 2,
+            Self::HitFlash { player: false, .. } | Self::Hurt => 2,
+            Self::HitFlash { player: true, .. } => 4,
+            Self::Trail { .. } => 3,
+            Self::Burst { .. } => 4,
+            Self::Flight { from, to, .. } => {
+                let (len, step) = flight_steps(from, to);
+                len.div_ceil(step).max(1)
+            }
         }
     }
+
+    /// Where a flight is on `frame`.
+    pub fn flight_at(from: Pos, to: Pos, frame: u64) -> Pos {
+        let (len, step) = flight_steps(from, to);
+        let path = from.line_to(to);
+        let index = (frame + 1).saturating_mul(step).min(len);
+        usize::try_from(index)
+            .ok()
+            .and_then(|i| i.checked_sub(1))
+            .and_then(|i| path.get(i))
+            .copied()
+            .unwrap_or(to)
+    }
+
+    /// The particles of a burst seeded `seed`, on `frame`: each one's tile
+    /// and whether it is still bright.
+    pub fn particles(at: Pos, seed: u32, frame: u64) -> impl Iterator<Item = (Pos, bool)> {
+        let reach = if frame < 2 { 1 } else { 2 };
+        // Six of the eight directions, each once: a random start, then
+        // steps of three, which visit all eight before repeating.
+        let start = mix(u64::from(seed), 0) % 8;
+        (0..BURST_PARTICLES).map(move |i| {
+            let dir = Dir::ALL[((start + 3 * u64::from(i)) % 8) as usize];
+            let mut p = at;
+            for _ in 0..reach {
+                p = p.step(dir);
+            }
+            (p, frame < 2)
+        })
+    }
+}
+
+/// A flight's length in tiles and how many tiles it covers a frame: never
+/// more than five frames, so a throw lands within a sixth of a second.
+fn flight_steps(from: Pos, to: Pos) -> (u64, u64) {
+    let len = u64::try_from(from.chebyshev(to)).unwrap_or(0);
+    (len, len.div_ceil(5).max(1))
+}
+
+/// A well-mixed 64-bit hash of two values (SplitMix64's finalizer), for
+/// cosmetic choices that must be the same every time they are drawn.
+const fn mix(a: u64, b: u64) -> u64 {
+    let mut z = a ^ b.wrapping_mul(0x9E37_79B9_7F4A_7C15);
+    z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+    z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+    z ^ (z >> 31)
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -81,6 +175,9 @@ struct Running {
     effect: Effect,
     /// When the first frame showed, or `None` until the next tick.
     started: Option<u64>,
+    /// Frames to wait before showing, so what a throw does shows when it
+    /// lands.
+    delay: u64,
 }
 
 /// The effects in flight for one session.
@@ -91,6 +188,8 @@ pub struct Effects {
     now: u64,
     running: Vec<Running>,
     cut: u32,
+    cosmetic: GameRng,
+    seed: u64,
 }
 
 impl Default for Effects {
@@ -101,14 +200,23 @@ impl Default for Effects {
 
 impl Effects {
     /// No effects yet, animated at `rate`.
-    pub const fn new(rate: FrameRate) -> Self {
+    pub fn new(rate: FrameRate) -> Self {
         Self {
             rate,
             motion: Motion::Full,
             now: 0,
             running: Vec::new(),
             cut: 0,
+            cosmetic: GameRng::new(0, Stream::Cosmetic),
+            seed: 0,
         }
+    }
+
+    /// Draws cosmetic choices from the run's cosmetic stream, which no rule
+    /// reads (decision 0004).
+    pub fn reseed(&mut self, seed: u64) {
+        self.seed = seed;
+        self.cosmetic = GameRng::new(seed, Stream::Cosmetic);
     }
 
     /// The frame rate this surface animates at.
@@ -136,10 +244,22 @@ impl Effects {
 
     /// Starts `effect` at the next tick.
     pub fn push(&mut self, effect: Effect) {
-        if self.motion == Motion::Full {
+        self.push_after(effect, 0);
+    }
+
+    /// Starts `effect` `delay` frames after the next tick.
+    /// The same effect asked for twice before the next tick (two bugs
+    /// hitting the player in one turn) plays once.
+    pub fn push_after(&mut self, effect: Effect, delay: u64) {
+        let queued = self
+            .running
+            .iter()
+            .any(|r| r.started.is_none() && r.effect == effect && r.delay == delay);
+        if self.motion == Motion::Full && !queued {
             self.running.push(Running {
                 effect,
                 started: None,
+                delay,
             });
         }
     }
@@ -169,7 +289,7 @@ impl Effects {
         let rate = self.rate;
         self.running.retain_mut(|r| {
             let started = *r.started.get_or_insert(now_ms);
-            rate.frame(now_ms.saturating_sub(started)) < r.effect.frames()
+            rate.frame(now_ms.saturating_sub(started)) < r.delay + r.effect.frames()
         });
     }
 
@@ -180,29 +300,91 @@ impl Effects {
     }
 
     /// The effects to draw now, each with the frame it is on. An effect
-    /// pushed since the last tick is on frame 0.
+    /// pushed since the last tick is on frame 0; one still waiting out its
+    /// delay is left out.
     pub fn active(&self) -> impl Iterator<Item = (Effect, u64)> + '_ {
-        self.running.iter().map(|r| {
-            let frame = r
+        self.running.iter().filter_map(|r| {
+            let elapsed = r
                 .started
                 .map_or(0, |s| self.rate.frame(self.now.saturating_sub(s)));
-            (r.effect, frame)
+            elapsed.checked_sub(r.delay).map(|frame| (r.effect, frame))
         })
     }
 
+    /// Whether the fire on `at` shows its other flame now. Flames change
+    /// ten times a second; a still screen never flickers.
+    pub fn flicker(&self, at: Pos) -> bool {
+        if self.motion == Motion::Still {
+            return false;
+        }
+        let phase = self.rate.frame(self.now) * 10 / u64::from(self.rate.fps);
+        let tile = (u64::from(at.x.unsigned_abs()) << 32) | u64::from(at.y.unsigned_abs());
+        mix(self.seed ^ phase, tile).is_multiple_of(4)
+    }
+
     /// Turns what an action did into effects. Only what the player could
-    /// see gets one.
+    /// see gets one. When the player threw something, the rest waits until
+    /// it lands.
     pub fn record(&mut self, game: &Game, events: &[Event]) {
         let player = game.player();
+        let me = game.player_pos();
+        let seen = |p: Pos| game.visible().is_visible(p);
+        let flight = events.iter().find_map(|e| match *e {
+            Event::Thrown { item, to } => Some((item, to)),
+            Event::Shattered { package, at } => Some((ItemKind::Package(package), at)),
+            _ => None,
+        });
+        let delay = flight.map_or(0, |(item, to)| {
+            let effect = Effect::Flight { from: me, to, item };
+            self.push(effect);
+            effect.frames()
+        });
         for event in events {
-            if let Event::Attacked { target, at, .. } = *event {
-                let is_player = target == player;
-                if is_player || game.visible().is_visible(at) {
-                    self.push(Effect::HitFlash {
-                        at,
-                        player: is_player,
-                    });
+            match *event {
+                Event::Attacked { target, at, .. } => {
+                    let is_player = target == player;
+                    if is_player || seen(at) {
+                        self.push_after(
+                            Effect::HitFlash {
+                                at,
+                                player: is_player,
+                            },
+                            delay,
+                        );
+                    }
+                    if is_player {
+                        self.push_after(Effect::Hurt, delay);
+                    }
                 }
+                Event::Burned { entity, .. } if entity == player => {
+                    self.push_after(Effect::Hurt, delay);
+                }
+                Event::Died { entity, at, .. } if entity != player && seen(at) => {
+                    let seed = self.cosmetic.next_u32();
+                    self.push_after(
+                        Effect::Burst {
+                            at,
+                            tone: Tone::Bug,
+                            seed,
+                        },
+                        delay,
+                    );
+                }
+                Event::Shattered { at, .. } if seen(at) => {
+                    let seed = self.cosmetic.next_u32();
+                    self.push_after(
+                        Effect::Burst {
+                            at,
+                            tone: Tone::Package,
+                            seed,
+                        },
+                        delay,
+                    );
+                }
+                Event::Blinked { from, to, .. } if seen(from) || seen(to) => {
+                    self.push_after(Effect::Trail { from, to }, delay);
+                }
+                _ => {}
             }
         }
     }
@@ -274,6 +456,20 @@ mod tests {
     }
 
     #[test]
+    fn the_same_effect_twice_in_one_action_plays_once() {
+        let mut fx = Effects::default();
+        fx.push(Effect::Hurt);
+        fx.push(Effect::Hurt);
+        fx.push(FLASH);
+        fx.push(FLASH);
+        assert_eq!(fx.active().count(), 2);
+        // Once it has started, a new one is a new blow.
+        fx.tick(0);
+        fx.push(Effect::Hurt);
+        assert_eq!(fx.active().count(), 3);
+    }
+
+    #[test]
     fn still_motion_plays_nothing() {
         let mut fx = Effects::default();
         fx.push(FLASH);
@@ -290,5 +486,117 @@ mod tests {
         fx.tick(500);
         fx.tick(10);
         assert_eq!(fx.active().next(), Some((FLASH, 0)));
+    }
+
+    #[test]
+    fn a_delayed_effect_waits_its_turn() {
+        let mut fx = Effects::new(FrameRate::SSH);
+        fx.push_after(FLASH, 2);
+        fx.tick(0);
+        assert_eq!(fx.active().count(), 0);
+        assert!(fx.is_busy(), "waiting still counts as animating");
+        fx.tick(100);
+        assert_eq!(fx.active().next(), Some((FLASH, 0)));
+        fx.tick(200);
+        assert!(!fx.is_busy());
+    }
+
+    #[test]
+    fn a_flight_lands_within_five_frames() {
+        let from = Pos::new(0, 0);
+        for len in 0..=12 {
+            let to = Pos::new(len, len / 2);
+            let flight = Effect::Flight {
+                from,
+                to,
+                item: ItemKind::Coffee,
+            };
+            let frames = flight.frames();
+            assert!((1..=5).contains(&frames), "{len}: {frames}");
+            assert_eq!(Effect::flight_at(from, to, frames - 1), to);
+            if len > 0 {
+                assert_ne!(Effect::flight_at(from, to, 0), from, "it leaves at once");
+            }
+        }
+    }
+
+    #[test]
+    fn burst_particles_go_six_ways_and_spread() {
+        let at = Pos::new(10, 10);
+        let near: Vec<_> = Effect::particles(at, 99, 0).collect();
+        let far: Vec<_> = Effect::particles(at, 99, 2).collect();
+        let mut tiles: Vec<_> = near.iter().map(|(p, _)| *p).collect();
+        tiles.sort_by_key(|p| (p.x, p.y));
+        tiles.dedup();
+        assert_eq!(tiles.len(), 6);
+        assert!(
+            near.iter()
+                .all(|(p, bright)| p.chebyshev(at) == 1 && *bright)
+        );
+        assert!(
+            far.iter()
+                .all(|(p, bright)| p.chebyshev(at) == 2 && !bright)
+        );
+    }
+
+    #[test]
+    fn fire_flickers_the_same_way_every_time_and_not_when_still() {
+        let mut fx = Effects::default();
+        fx.reseed(5);
+        let sample = |fx: &mut Effects| {
+            (0..60)
+                .map(|t| {
+                    fx.tick(t * 34);
+                    fx.flicker(Pos::new(3, 4))
+                })
+                .collect::<Vec<_>>()
+        };
+        let a = sample(&mut fx);
+        assert!(a.contains(&true) && a.contains(&false));
+        assert_eq!(a, sample(&mut fx));
+        fx.set_motion(Motion::Still);
+        assert!(!sample(&mut fx).contains(&true));
+    }
+
+    #[test]
+    fn what_a_throw_does_shows_when_it_lands() {
+        use root_cause_core::Kind;
+        let game = Game::sandbox(1).unwrap();
+        let me = game.player_pos();
+        let to = Pos::new(me.x + 4, me.y);
+        let events = [
+            Event::Thrown {
+                item: ItemKind::Coffee,
+                to,
+            },
+            Event::Attacked {
+                attacker: game.player(),
+                attacker_kind: Kind::Player,
+                target: game.player(),
+                target_kind: Kind::Player,
+                damage: 1,
+                at: me,
+            },
+        ];
+        let mut fx = Effects::default();
+        fx.record(&game, &events);
+        fx.tick(0);
+        let now: Vec<_> = fx.active().map(|(e, _)| e).collect();
+        assert_eq!(
+            now,
+            vec![Effect::Flight {
+                from: me,
+                to,
+                item: ItemKind::Coffee
+            }]
+        );
+        // Four tiles fly in four frames at 30 fps; then the hit shows.
+        fx.tick(4 * 34);
+        let later: Vec<_> = fx.active().map(|(e, _)| e).collect();
+        assert!(later.contains(&Effect::Hurt));
+        assert!(later.contains(&Effect::HitFlash {
+            at: me,
+            player: true
+        }));
     }
 }

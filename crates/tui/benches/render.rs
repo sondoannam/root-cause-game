@@ -7,7 +7,8 @@
 //!    background (diff + ANSI encoding of all 3200 cells);
 //! 3. a typical turn: the player moves one cell;
 //! 4. a screen shake: the whole game screen shifts one column and back;
-//! 5. an effect frame: a hit flash appears and goes.
+//! 5. an effect frame: a hit flash appears and goes;
+//! 6. being hurt: the map tint locally, the edge pulse over SSH.
 //!
 //! With `--check` it runs fewer iterations and fails if any median is over
 //! the 4 ms frame budget, or an effect frame is over the SSH byte budget
@@ -27,7 +28,7 @@ use ratatui::style::Color;
 use ratatui::widgets::Widget;
 use ratatui::{Terminal, TerminalOptions, Viewport};
 use root_cause_core::{Action, Dir, Game};
-use root_cause_ui::{ColorMode, Effect, GameView, Palette, Play, SSH_FRAME_BUDGET};
+use root_cause_ui::{ColorMode, Effect, FrameRate, GameView, Palette, Play, SSH_FRAME_BUDGET};
 
 const W: u16 = 80;
 const H: u16 = 40;
@@ -225,9 +226,49 @@ fn main() {
         bytes = bytes.max(out.take());
     }
     within &= report("effect frame: a hit flash", samples, Some(bytes));
-    let over_ssh = bytes > SSH_FRAME_BUDGET;
+    let mut over_ssh = bytes > SSH_FRAME_BUDGET;
+
+    // 6. Being hurt: the map tints locally, its edges pulse over SSH.
+    for (name, mode, rate) in [
+        (
+            "effect frame: hurt tint (local)",
+            ColorMode::TrueColor,
+            FrameRate::LOCAL,
+        ),
+        (
+            "effect frame: hurt pulse (SSH)",
+            ColorMode::Ansi256,
+            FrameRate::SSH,
+        ),
+    ] {
+        let palette = Palette::new(mode);
+        let (mut term, out) = terminal();
+        let mut play = Play::new(42);
+        play.effects_mut().set_rate(rate);
+        term.draw(|f| f.render_widget(GameView::of(&play, palette), f.area()))
+            .unwrap();
+        let mut samples = Vec::with_capacity(iterations);
+        let mut bytes = 0;
+        for i in 0..iterations {
+            if i % 2 == 0 {
+                play.effects_mut().push(Effect::Hurt);
+            } else {
+                play.effects_mut().skip();
+            }
+            out.take();
+            let t = Instant::now();
+            term.draw(|f| f.render_widget(GameView::of(&play, palette), f.area()))
+                .unwrap();
+            samples.push(t.elapsed());
+            bytes = bytes.max(out.take());
+        }
+        within &= report(name, samples, Some(bytes));
+        if rate == FrameRate::SSH {
+            over_ssh |= bytes > SSH_FRAME_BUDGET;
+        }
+    }
     if over_ssh {
-        println!("a hit flash frame is over the SSH budget of {SSH_FRAME_BUDGET} bytes");
+        println!("an SSH effect frame is over the budget of {SSH_FRAME_BUDGET} bytes");
     }
 
     if check && (!within || over_ssh) {
