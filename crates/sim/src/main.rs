@@ -241,9 +241,11 @@ fn step_to_stairs(game: &Game, avoid_hazards: bool) -> Option<Dir> {
 }
 
 /// Actions looked back on to tell that the bot is pacing.
-const PACING_WINDOW: usize = 40;
+const PACING_WINDOW: usize = 60;
 /// At most this many tiles in the window counts as pacing.
-const PACING_TILES: usize = 3;
+const PACING_TILES: usize = 6;
+/// Actions with nothing new seen, on one depth, that count as stuck.
+const STALL_ACTIONS: u32 = 150;
 /// Actions the bot pushes through on the whole-map route once it paces.
 const PUSH_THROUGH: u32 = 30;
 
@@ -255,13 +257,23 @@ fn play(seed: u64, max_turns: u32, explore: bool) -> Report {
     // the whole-map route for a while, as a player would just push through.
     let mut recent: VecDeque<Pos> = VecDeque::new();
     let mut push_through = 0u32;
+    // The last time the bot saw something new or went down, and what it
+    // had seen then: a long stretch with nothing new is stuck too, however
+    // many tiles it walks.
+    let mut progress = (0u32, 0u32, 0usize);
     while !game.is_over() && game.turn() < max_turns && actions < max_turns * 4 {
         let mut tiles: Vec<Pos> = recent.iter().copied().collect();
         tiles.sort_unstable();
         tiles.dedup();
-        if recent.len() == PACING_WINDOW && tiles.len() <= PACING_TILES {
+        let seen = (game.depth(), game.explored().iter().count());
+        if (progress.0, progress.2) != (seen.0, seen.1) {
+            progress = (seen.0, actions, seen.1);
+        }
+        let stalled = actions.saturating_sub(progress.1) > STALL_ACTIONS;
+        if (recent.len() == PACING_WINDOW && tiles.len() <= PACING_TILES) || stalled {
             push_through = PUSH_THROUGH;
             recent.clear();
+            progress.1 = actions;
         }
         game.apply(choose(&game, explore && push_through == 0));
         push_through = push_through.saturating_sub(1);
@@ -404,9 +416,10 @@ mod tests {
     fn exploring_never_gets_the_bot_stuck() {
         // Seeds that once walked back and forth forever: round a Memory
         // Leak's blocks, between exploring and the stairs, against a
-        // conveyor at a Flaky Test that wasn't there, and in front of a
-        // Merge Conflict mirroring every step.
-        let stuck = [0, 1, 4, 9, 17, 22, 24, 31, 75, 80, 494]
+        // conveyor at a Flaky Test that wasn't there, in front of a Merge
+        // Conflict mirroring every step, and behind timeout doors that shut
+        // the only way on.
+        let stuck = [0, 1, 4, 9, 17, 22, 24, 31, 75, 80, 494, 780]
             .into_iter()
             .map(|s| play(s, 5_000, true))
             .filter(|r| r.end == End::TimedOut)

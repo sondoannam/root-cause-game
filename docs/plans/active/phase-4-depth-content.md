@@ -183,7 +183,10 @@ earlier step moves them.
   p4-items. A Daemon is hidden from every view until it is next to you. The
   bot never fights Legacy Code and, when it paces over a few tiles (a Merge
   Conflict mirroring it), pushes through on the whole-map route for a while.
-  RULES_VERSION 7. Bot 54/1000, explore 2/1000, 0 stuck.
+  It also fixes a soft lock from p4-layers: a timeout door that would cut
+  the player off from the stairs stays open past its time. The bot also
+  counts a long stretch with nothing new seen as stuck.
+  RULES_VERSION 7. Bot 59/1000, explore 3/1000, 0 stuck.
 
 ## Validation
 

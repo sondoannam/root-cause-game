@@ -2859,6 +2859,14 @@ impl Game {
         let at: Vec<Pos> = self.doors.keys().copied().collect();
         for p in at {
             let occupied = self.entity_at(p).is_some();
+            // A timeout door that would cut the player off from the stairs
+            // stays open: the depth's time is up, but never a dead end.
+            let strands = elapsed >= TIMEOUT_TURNS
+                && self
+                    .doors
+                    .get(&p)
+                    .is_some_and(|d| d.kind == DoorKind::Timeout && !d.is_shut())
+                && self.strands_player(p);
             let Some(door) = self.doors.get_mut(&p) else {
                 continue;
             };
@@ -2885,7 +2893,9 @@ impl Game {
                         kind: DoorKind::RateLimit,
                     });
                 }
-                DoorKind::Timeout if !door.is_shut() && !occupied && elapsed >= TIMEOUT_TURNS => {
+                DoorKind::Timeout
+                    if !door.is_shut() && !occupied && !strands && elapsed >= TIMEOUT_TURNS =>
+                {
                     door.shut_for = u8::MAX;
                     self.map.set(p, Tile::ShutDoor);
                     events.push(Event::DoorShut {
@@ -2946,6 +2956,19 @@ impl Game {
                 _ => {}
             }
         }
+    }
+
+    /// Whether shutting `door` would leave the player no way to the stairs.
+    fn strands_player(&self, door: Pos) -> bool {
+        let map = &self.map;
+        let reach = DijkstraMap::compute(map, &[(self.player_pos(), 0)], |q| {
+            q != door && map.tile(q).is_walkable()
+        });
+        let (w, h) = (map.width(), map.height());
+        let stairs = (0..h)
+            .flat_map(|y| (0..w).map(move |x| Pos::new(x, y)))
+            .find(|q| map.tile(*q) == Tile::StairsDown);
+        stairs.is_some_and(|q| reach.get(q) == crate::dijkstra::UNREACHED)
     }
 
     /// The door at `at` that answers back, if there is one.
@@ -4068,6 +4091,19 @@ mod tests {
             at: door,
             kind: DoorKind::Lock
         }));
+        assert_eq!(game.map().tile(door), Tile::Door);
+    }
+
+    /// A timeout door never shuts the player into a dead end: past its time
+    /// it stays open while the player's only way to the stairs runs through
+    /// it.
+    #[test]
+    fn timeout_doors_never_strand_the_player() {
+        let door = Pos::new(3, 1);
+        let mut game = with_door("#######\n#@./.>#\n#######", door, DoorKind::Timeout);
+        for _ in 0..TIMEOUT_TURNS + 5 {
+            game.apply(Action::Wait);
+        }
         assert_eq!(game.map().tile(door), Tile::Door);
     }
 
