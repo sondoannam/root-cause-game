@@ -32,6 +32,9 @@ pub struct GameView<'a> {
     game: &'a Game,
     log: Option<&'a MessageLog>,
     effects: Option<&'a Effects>,
+    /// A tile being looked at, and whether with the look cursor (else the
+    /// mouse is over it).
+    look: Option<(Pos, bool)>,
     mode: Mode,
     palette: Palette,
     quit_hint: bool,
@@ -44,6 +47,7 @@ impl<'a> GameView<'a> {
             game,
             log: None,
             effects: None,
+            look: None,
             mode: Mode::Play,
             palette,
             quit_hint: true,
@@ -55,6 +59,10 @@ impl<'a> GameView<'a> {
         Self {
             log: Some(play.log()),
             effects: Some(play.effects()),
+            look: match play.mode() {
+                Mode::Look { cursor } => Some((cursor, true)),
+                _ => play.hover().map(|p| (p, false)),
+            },
             mode: play.mode(),
             ..Self::new(play.game(), palette)
         }
@@ -330,6 +338,17 @@ impl<'a> GameView<'a> {
             buf[cell].set_symbol(glyph).set_style(style);
         }
         self.render_effects(area, &to_screen, buf);
+        if let Some((at, cursor)) = self.look
+            && let Some(cell) = to_screen(at)
+        {
+            let c = &mut buf[cell];
+            let marked = if cursor {
+                Modifier::REVERSED
+            } else {
+                Modifier::UNDERLINED
+            };
+            c.set_style(c.style().add_modifier(marked));
+        }
         if let Mode::Target { cursor, .. } = self.mode {
             // The flight path, then the cursor itself, inverted.
             for cell in player.line_to(cursor) {
@@ -850,15 +869,7 @@ impl Widget for GameView<'_> {
         }
         let play_height = area.height - 1 - LOG_ROWS;
         let sidebar = area.width >= SIDEBAR_MIN_WIDTH;
-        let map_area = Rect {
-            height: play_height,
-            width: if sidebar {
-                area.width - SIDEBAR_WIDTH
-            } else {
-                area.width
-            },
-            ..area
-        };
+        let map_area = map_area(area);
         let log_area = Rect {
             y: area.y + map_area.height,
             height: LOG_ROWS,
@@ -889,10 +900,127 @@ impl Widget for GameView<'_> {
             self.render_sidebar(sidebar_area, buf);
         }
         self.render_log(log_area, buf);
+        if let Some((at, _)) = self.look {
+            // What is there, in place of the newest message.
+            let row = Rect {
+                y: log_area.y + log_area.height - 1,
+                height: 1,
+                ..log_area
+            };
+            buf.set_style(row, Style::reset());
+            for x in row.left()..row.right() {
+                buf[(x, row.y)].set_symbol(" ");
+            }
+            Line::from(vec![
+                Span::styled(" » ", Style::new().fg(self.palette.item)),
+                Span::styled(
+                    describe_tile(self.game, at),
+                    Style::new().fg(self.palette.status),
+                ),
+            ])
+            .render(row, buf);
+        }
         self.render_status(status_area, buf);
         if let Mode::Menu(purpose) = self.mode {
             self.render_menu(purpose, map_area, buf);
         }
+    }
+}
+
+/// Where the map is drawn on a screen of `area` (left of the sidebar,
+/// above the log and status line), when the screen is big enough.
+fn map_area(area: Rect) -> Rect {
+    let play_height = area.height.saturating_sub(1 + LOG_ROWS);
+    let width = if area.width >= SIDEBAR_MIN_WIDTH {
+        area.width - SIDEBAR_WIDTH
+    } else {
+        area.width
+    };
+    Rect {
+        height: play_height,
+        width,
+        ..area
+    }
+}
+
+/// The map tile under screen cell `col`, `row` when `game` is drawn on a
+/// screen of `area`, for the mouse. `None` off the map, on a screen too small
+/// to play, and once the run is over.
+pub fn tile_at(game: &Game, area: Rect, col: u16, row: u16) -> Option<Pos> {
+    if game.is_over() || area.width < MIN_WIDTH || area.height < MIN_HEIGHT {
+        return None;
+    }
+    let map = map_area(area);
+    if !map.contains(ratatui::layout::Position::new(col, row)) {
+        return None;
+    }
+    let origin = viewport_origin(
+        game.map().width(),
+        game.map().height(),
+        i32::from(map.width),
+        i32::from(map.height),
+        game.player_pos(),
+    );
+    let at = Pos::new(
+        origin.x + i32::from(col - map.x),
+        origin.y + i32::from(row - map.y),
+    );
+    game.map().contains(at).then_some(at)
+}
+
+/// What the player knows of tile `at`, in a sentence: who stands there and
+/// what they plan, what lies there, what burns or floods it, what it is.
+pub fn describe_tile(game: &Game, at: Pos) -> String {
+    let map = game.map();
+    if !map.contains(at) || !game.explored().is_visible(at) {
+        return "You haven't seen that.".into();
+    }
+    let ground = match map.tile(at) {
+        Tile::Wall => "a wall",
+        Tile::Floor => "floor",
+        Tile::StairsDown => "the stairs down (>)",
+        Tile::Legacy => "legacy floor, which burns",
+    };
+    if !game.visible().is_visible(at) {
+        return format!("You remember {ground} there.");
+    }
+    let player = game.player_pos();
+    let mut parts = Vec::new();
+    if let Some((id, e)) = game.entities().find(|(_, e)| e.pos == at) {
+        parts.push(match e.kind {
+            Kind::Player => "You".to_string(),
+            Kind::LeakedBlock => "A leaked memory block".to_string(),
+            kind if !e.is_present() => format!("A {} that isn't there right now", kind.name()),
+            kind => {
+                let (plan, _) = describe(game.intent(id), player, game);
+                format!(
+                    "A {} ({}/{} HP), {plan}",
+                    kind.name(),
+                    e.hp,
+                    kind.stats().max_hp
+                )
+            }
+        });
+    }
+    if let Some((_, item)) = game.items().find(|(p, _)| *p == at) {
+        parts.push(format!("a {}", game.item_name(item)));
+    }
+    let fields = game.fields();
+    let state = if fields.is_burning(at) {
+        " on fire"
+    } else if fields.is_flooded(at) {
+        " under a flood"
+    } else {
+        ""
+    };
+    if parts.is_empty() {
+        let mut ground = ground.to_string();
+        if let Some(first) = ground.get(..1) {
+            ground = first.to_uppercase() + &ground[1..];
+        }
+        format!("{ground}{state}.")
+    } else {
+        format!("{} on {ground}{state}.", parts.join(", "))
     }
 }
 

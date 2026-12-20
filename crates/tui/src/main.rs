@@ -4,8 +4,13 @@ use std::io;
 use std::time::{Duration, Instant};
 
 use ratatui::DefaultTerminal;
-use ratatui::crossterm::event::{self, Event, KeyCode, KeyEvent, KeyModifiers};
-use root_cause_ui::{ColorMode, Flow, GameView, Key, Palette, Play};
+use ratatui::crossterm::event::{
+    self, DisableMouseCapture, EnableMouseCapture, Event, KeyCode, KeyEvent, KeyModifiers,
+    MouseButton, MouseEvent, MouseEventKind,
+};
+use ratatui::crossterm::execute;
+use ratatui::layout::{Position, Rect};
+use root_cause_ui::{ColorMode, Flow, GameView, Key, Mouse, MouseKind, Palette, Play};
 
 fn main() -> io::Result<()> {
     let seed = parse_seed(std::env::args().skip(1)).unwrap_or_else(|message| {
@@ -17,7 +22,12 @@ fn main() -> io::Result<()> {
         std::env::var("TERM").ok().as_deref(),
     );
     let play = Play::new(seed);
-    ratatui::run(|terminal| run(terminal, play, Palette::new(mode)))
+    ratatui::run(|terminal| {
+        execute!(io::stdout(), EnableMouseCapture)?;
+        let result = run(terminal, play, Palette::new(mode));
+        execute!(io::stdout(), DisableMouseCapture)?;
+        result
+    })
 }
 
 fn run(terminal: &mut DefaultTerminal, mut play: Play, palette: Palette) -> io::Result<()> {
@@ -35,9 +45,18 @@ fn run(terminal: &mut DefaultTerminal, mut play: Play, palette: Palette) -> io::
         if play.is_animating() && !event::poll(interval)? {
             continue;
         }
-        // Resize events need no handling beyond the redraw at the top of the loop.
-        let Event::Key(key) = event::read()? else {
-            continue;
+        let key = match event::read()? {
+            Event::Key(key) => key,
+            Event::Mouse(mouse) => {
+                if let Some(mouse) = decode_mouse(mouse) {
+                    let area = terminal.size()?;
+                    play.mouse(mouse, Rect::from((Position::ORIGIN, area)));
+                }
+                continue;
+            }
+            // Resize events need no handling beyond the redraw at the top of
+            // the loop.
+            _ => continue,
         };
         if !key.is_press() {
             continue;
@@ -66,6 +85,21 @@ fn decode(key: KeyEvent) -> Option<Key> {
         KeyCode::Esc => Key::Esc,
         KeyCode::Enter => Key::Enter,
         _ => return None,
+    })
+}
+
+/// crossterm's mouse event, as the shared [`Mouse`]: movement, and the left
+/// button going down.
+fn decode_mouse(mouse: MouseEvent) -> Option<Mouse> {
+    let kind = match mouse.kind {
+        MouseEventKind::Moved | MouseEventKind::Drag(_) => MouseKind::Moved,
+        MouseEventKind::Down(MouseButton::Left) => MouseKind::Clicked,
+        _ => return None,
+    };
+    Some(Mouse {
+        col: mouse.column,
+        row: mouse.row,
+        kind,
     })
 }
 
@@ -99,7 +133,7 @@ fn parse_seed_or(
                 );
             }
             "-h" | "--help" => {
-                return Err("usage: root-cause [--seed N]\nkeys: hjkl/yubn or arrows move, > descends, . waits, q quits".into());
+                return Err("usage: root-cause [--seed N]\nkeys: hjkl/yubn or arrows move, > descends, x explores, ; looks, . waits, q quits; the mouse shows what is under it and a click walks there".into());
             }
             other => return Err(format!("unknown argument: {other} (try --help)")),
         }
@@ -144,5 +178,37 @@ mod tests {
         );
         assert_eq!(decode(k(KeyCode::Char('x'), KeyModifiers::CONTROL)), None);
         assert_eq!(decode(k(KeyCode::F(1), KeyModifiers::NONE)), None);
+    }
+
+    #[test]
+    fn decodes_the_mouse() {
+        let m = |kind| MouseEvent {
+            kind,
+            column: 7,
+            row: 3,
+            modifiers: KeyModifiers::NONE,
+        };
+        let at = |kind| {
+            Some(Mouse {
+                col: 7,
+                row: 3,
+                kind,
+            })
+        };
+        assert_eq!(decode_mouse(m(MouseEventKind::Moved)), at(MouseKind::Moved));
+        assert_eq!(
+            decode_mouse(m(MouseEventKind::Drag(MouseButton::Left))),
+            at(MouseKind::Moved)
+        );
+        assert_eq!(
+            decode_mouse(m(MouseEventKind::Down(MouseButton::Left))),
+            at(MouseKind::Clicked)
+        );
+        assert_eq!(
+            decode_mouse(m(MouseEventKind::Down(MouseButton::Right))),
+            None
+        );
+        assert_eq!(decode_mouse(m(MouseEventKind::Up(MouseButton::Left))), None);
+        assert_eq!(decode_mouse(m(MouseEventKind::ScrollUp)), None);
     }
 }

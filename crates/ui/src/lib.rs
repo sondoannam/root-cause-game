@@ -15,8 +15,11 @@ mod play;
 mod view;
 
 pub use fx::{Effect, Effects, FrameRate, Motion, SSH_FRAME_BUDGET};
-pub use input::{Command, Key, command_for};
+pub use input::{Command, Key, Mouse, MouseKind, command_for};
 pub use log::{LOG_CAPACITY, Message, MessageLog};
 pub use palette::{ColorMode, Palette};
 pub use play::{Flow, Goal, MenuPurpose, Mode, Play, slot_letter};
-pub use view::{GameView, LOG_ROWS, MIN_HEIGHT, MIN_WIDTH, SIDEBAR_MIN_WIDTH, SIDEBAR_WIDTH};
+pub use view::{
+    GameView, LOG_ROWS, MIN_HEIGHT, MIN_WIDTH, SIDEBAR_MIN_WIDTH, SIDEBAR_WIDTH, describe_tile,
+    tile_at,
+};

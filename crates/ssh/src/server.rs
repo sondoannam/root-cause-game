@@ -14,7 +14,7 @@ use std::time::{Duration, Instant};
 use ratatui::crossterm::cursor::{Hide, Show};
 use ratatui::crossterm::execute;
 use ratatui::crossterm::terminal::{EnterAlternateScreen, LeaveAlternateScreen};
-use ratatui::layout::{Rect, Size};
+use ratatui::layout::{Position, Rect, Size};
 use ratatui::{Terminal, TerminalOptions, Viewport};
 use root_cause_ui::{ColorMode, Flow, FrameRate, GameView, Palette, Play, SSH_FRAME_BUDGET};
 use russh::server::{Auth, Handler, Msg, Server, Session};
@@ -22,7 +22,7 @@ use russh::{Channel, ChannelId, Pty};
 use tokio::sync::mpsc;
 
 use crate::backend::RemoteBackend;
-use crate::input::Decoder;
+use crate::input::{Decoder, Input, MOUSE_OFF, MOUSE_ON};
 
 /// Accepts connections and gives each one a fresh game.
 #[derive(Clone, Debug)]
@@ -287,11 +287,9 @@ impl Connection {
     fn quit(&self) -> Result<(), russh::Error> {
         let mut s = lock(&self.screen);
         if let Some(mut terminal) = s.terminal.take() {
-            execute!(
-                terminal.backend_mut().writer_mut(),
-                Show,
-                LeaveAlternateScreen
-            )?;
+            let out = terminal.backend_mut().writer_mut();
+            out.write_all(MOUSE_OFF)?;
+            execute!(out, Show, LeaveAlternateScreen)?;
         }
         let bytes = s.outbox.take();
         if let Some(out) = s.out.take() {
@@ -385,11 +383,9 @@ impl Handler for Connection {
         }
         self.shell = true;
         if let Some(terminal) = &mut lock(&self.screen).terminal {
-            execute!(
-                terminal.backend_mut().writer_mut(),
-                EnterAlternateScreen,
-                Hide
-            )?;
+            let out = terminal.backend_mut().writer_mut();
+            execute!(out, EnterAlternateScreen, Hide)?;
+            out.write_all(MOUSE_ON)?;
         }
         session.channel_success(channel)?;
         self.start_writer(channel, session);
@@ -415,8 +411,19 @@ impl Handler for Connection {
         data: &[u8],
         _session: &mut Session,
     ) -> Result<(), Self::Error> {
-        for key in self.input.feed(data) {
-            if lock(&self.screen).play.key(key, rand::random) == Flow::Quit {
+        for input in self.input.feed(data) {
+            let mut s = lock(&self.screen);
+            let flow = match input {
+                Input::Key(key) => s.play.key(key, rand::random),
+                Input::Mouse(mouse) => {
+                    let Some(area) = s.terminal.as_ref().and_then(|t| t.size().ok()) else {
+                        continue;
+                    };
+                    s.play.mouse(mouse, Rect::from((Position::ORIGIN, area)))
+                }
+            };
+            drop(s);
+            if flow == Flow::Quit {
                 return self.quit();
             }
         }

@@ -3,16 +3,19 @@
 
 #[cfg(target_arch = "wasm32")]
 mod browser {
-    use std::cell::RefCell;
+    use std::cell::{Cell, RefCell};
     use std::io;
     use std::rc::Rc;
 
     use ratzilla::ratatui::Terminal;
+    use ratzilla::ratatui::layout::Rect;
     use ratzilla::{DomBackend, WebRenderer};
-    use root_cause_ui::{ColorMode, Command, GameView, Key, Mode, Palette, Play, command_for};
+    use root_cause_ui::{
+        ColorMode, Command, GameView, Key, Mode, Mouse, MouseKind, Palette, Play, command_for,
+    };
     use wasm_bindgen::JsCast;
     use wasm_bindgen::closure::Closure;
-    use web_sys::KeyboardEvent;
+    use web_sys::{KeyboardEvent, MouseEvent};
 
     /// A DOM `keydown`, as the shared [`Key`].
     fn decode(event: &KeyboardEvent) -> Option<Key> {
@@ -44,6 +47,33 @@ mod browser {
             .and_then(|w| w.performance())
             .map_or(0.0, |p| p.now())
             .max(0.0) as u64
+    }
+
+    /// A DOM mouse event, as the shared [`Mouse`] on a grid of `size` cells
+    /// drawn in the element with id `grid` (Ratzilla's). Read on the window,
+    /// like keys, because Ratzilla rebuilds the grid on resize.
+    fn decode_mouse(event: &MouseEvent, size: (u16, u16)) -> Option<Mouse> {
+        let kind = match event.type_().as_str() {
+            "mousemove" => MouseKind::Moved,
+            "mousedown" if event.button() == 0 => MouseKind::Clicked,
+            _ => return None,
+        };
+        let grid = web_sys::window()?.document()?.get_element_by_id("grid")?;
+        let rect = grid.get_bounding_client_rect();
+        let (cols, rows) = (f64::from(size.0), f64::from(size.1));
+        if rect.width() <= 0.0 || rect.height() <= 0.0 {
+            return None;
+        }
+        let x = (f64::from(event.client_x()) - rect.left()) / rect.width() * cols;
+        let y = (f64::from(event.client_y()) - rect.top()) / rect.height() * rows;
+        if !(0.0..cols).contains(&x) || !(0.0..rows).contains(&y) {
+            return None;
+        }
+        Some(Mouse {
+            col: x as u16,
+            row: y as u16,
+            kind,
+        })
     }
 
     fn js_error(context: &str) -> impl Fn(wasm_bindgen::JsValue) -> io::Error + '_ {
@@ -84,6 +114,25 @@ mod browser {
         // The listener lives as long as the page.
         on_key.forget();
 
+        // The grid size at the last draw, to turn pixels into cells.
+        let size = Rc::new(Cell::new((0_u16, 0_u16)));
+        let on_mouse = Closure::<dyn FnMut(MouseEvent)>::new({
+            let (play, size) = (Rc::clone(&play), Rc::clone(&size));
+            move |event: MouseEvent| {
+                let (cols, rows) = size.get();
+                let Some(mouse) = decode_mouse(&event, (cols, rows)) else {
+                    return;
+                };
+                play.borrow_mut().mouse(mouse, Rect::new(0, 0, cols, rows));
+            }
+        });
+        for kind in ["mousemove", "mousedown"] {
+            window
+                .add_event_listener_with_callback(kind, on_mouse.as_ref().unchecked_ref())
+                .map_err(js_error("mouse listener"))?;
+        }
+        on_mouse.forget();
+
         let terminal = Terminal::new(DomBackend::new()?)?;
         let palette = Palette::new(ColorMode::TrueColor);
         // Ratzilla calls this on every animation frame the browser offers;
@@ -92,6 +141,7 @@ mod browser {
         terminal.draw_web(move |f| {
             let mut play = play.borrow_mut();
             play.tick(now_ms());
+            size.set((f.area().width, f.area().height));
             let view = GameView::of(&play, palette).without_quit_hint();
             f.render_widget(view, f.area());
         });

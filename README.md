@@ -18,7 +18,8 @@ Move with `hjkl` (`yubn` diagonals), the arrow keys or the number row; `.`
 waits, `>` takes the stairs (or walks to stairs you have seen), `x` explores
 on its own until something needs you, `g` picks up, `i` uses an item, `t`
 throws one, `d` drops one, `r` reaps a defunct Zombie Process next to you,
-`q` quits; any key stops a walk. Walk into a bug to hit it. Take the
+`;` looks around with a cursor, `q` quits; any key stops a walk. The mouse
+works too: point at a tile to read what is there, click to walk to it. Walk into a bug to hit it. Take the
 stairs on depth 5 to win. Every bug shows its next move on the map (`+` step,
 `!` hit, `*` blink, `~` leak) and, on screens 70 columns or wider, in a
 sidebar. Some rooms have legacy floor (`:`), which burns: production fire

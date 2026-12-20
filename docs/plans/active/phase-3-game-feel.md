@@ -79,7 +79,8 @@ help, accessibility options.
   hear, so "something is heard" is covered by a waking bug coming into sight.
   The exploring bot wins 39/100 against 78/100 for the whole-map bot: it has
   to find the stairs and meets more bugs on the way.
-- [ ] Inspect and mouse.
+- [x] Inspect and mouse: `;` look, hover description, click to walk or hit;
+  terminal, SSH (SGR reports) and browser.
 - [ ] Keybinds and help.
 - [ ] Accessibility options.
 
