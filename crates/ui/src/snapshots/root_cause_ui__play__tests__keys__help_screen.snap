@@ -1,0 +1,28 @@
+---
+source: crates/ui/src/play.rs
+expression: help_screen(&play)
+---
+"Keys                                                                            "
+" north      k 8 up        move, or hit a bug there                              "
+" south      j 2 down      move, or hit a bug there                              "
+" west       h 4 left      move, or hit a bug there                              "
+" east       l 6 right     move, or hit a bug there                              "
+" northwest  y 7           move, or hit a bug there                              "
+" northeast  u 9           move, or hit a bug there                              "
+" southwest  b 1           move, or hit a bug there                              "
+" southeast  n 3           move, or hit a bug there                              "
+" wait       . 5           wait a turn                                           "
+" descend    >             take the stairs, or walk to seen ones                 "
+" explore    x             explore until something needs you                     "
+" pick-up    g ,           pick up                                               "
+" use        i a           use an item                                           "
+" throw      t             throw an item                                         "
+" drop       d             drop an item                                          "
+" reap       r             reap a defunct Zombie Process                         "
+" look       ;             look around                                           "
+" help       ?             this list                                             "
+" quit       q esc ctrl-c  quit                                                  "
+"up/down choose, Enter changes a key, Esc closes                                 "
+"                                                                                "
+"                                                                                "
+" HP 20/20  depth 1  turn 0  seed 1  ? keys  x explore  > descend  . wait  g get "

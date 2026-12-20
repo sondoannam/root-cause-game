@@ -253,7 +253,7 @@
         "Config round-trip test",
         "A conflicting binding is rejected with a message"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "p3-accessibility",

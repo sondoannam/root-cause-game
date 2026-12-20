@@ -1,6 +1,6 @@
 //! Keys, independent of where they came from.
 
-use root_cause_core::{Action, Dir};
+use root_cause_core::Action;
 
 /// A key press, already decoded by the front end.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -58,43 +58,22 @@ pub enum Command {
     Explore,
     /// Move a cursor over the map to read what is there.
     Look,
+    /// Show every key, and change them.
+    Help,
     /// Leave the game.
     Quit,
 }
 
-/// The default keymap: vi-keys (`hjkl` plus `yubn` for diagonals), arrows,
-/// the number row as a numpad, `.` or `5` to wait, `>` to descend (or walk to
-/// known stairs), `x` to explore, `;` to look, `g` to pick up, `i` or `a` to use an item,
-/// `d` to drop one, `t` to throw one, `q`, Esc or Ctrl+C to quit.
+/// What `key` does in the default keymap; see [`Keymap`](crate::Keymap)
+/// for the keys and for changing them.
 pub fn command_for(key: Key) -> Option<Command> {
-    use Command::{Act, Quit};
-    let dir = |d| Some(Act(Action::Move(d)));
-    match key {
-        Key::Up | Key::Char('k' | '8') => dir(Dir::N),
-        Key::Down | Key::Char('j' | '2') => dir(Dir::S),
-        Key::Left | Key::Char('h' | '4') => dir(Dir::W),
-        Key::Right | Key::Char('l' | '6') => dir(Dir::E),
-        Key::Char('y' | '7') => dir(Dir::NW),
-        Key::Char('u' | '9') => dir(Dir::NE),
-        Key::Char('b' | '1') => dir(Dir::SW),
-        Key::Char('n' | '3') => dir(Dir::SE),
-        Key::Char('.' | '5') => Some(Act(Action::Wait)),
-        Key::Char('>') => Some(Act(Action::Descend)),
-        Key::Char('g' | ',') => Some(Act(Action::PickUp)),
-        Key::Char('r') => Some(Act(Action::Reap)),
-        Key::Char('i' | 'a') => Some(Command::OpenUse),
-        Key::Char('d') => Some(Command::OpenDrop),
-        Key::Char('t') => Some(Command::OpenThrow),
-        Key::Char('x') => Some(Command::Explore),
-        Key::Char(';') => Some(Command::Look),
-        Key::Char('q') | Key::Esc | Key::CtrlC => Some(Quit),
-        Key::Char(_) | Key::Enter => None,
-    }
+    crate::keymap::Keymap::default().command(key)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use root_cause_core::Dir;
 
     #[test]
     fn vi_keys_and_arrows_agree() {
