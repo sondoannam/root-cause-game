@@ -3,7 +3,8 @@
 //! Keys changed on the help screen (`?`) are saved to a keys file and read
 //! back at the next start: `--keys FILE`, else `keys.conf` in
 //! `$XDG_CONFIG_HOME/root-cause`, `~/.config/root-cause` or, on Windows,
-//! `%APPDATA%\root-cause`.
+//! `%APPDATA%\root-cause`. Options set on the options screen (`o`) go to
+//! `options.conf` in the same folder as the keys file.
 
 use std::io;
 use std::path::{Path, PathBuf};
@@ -16,7 +17,9 @@ use ratatui::crossterm::event::{
 };
 use ratatui::crossterm::execute;
 use ratatui::layout::{Position, Rect};
-use root_cause_ui::{ColorMode, Flow, GameView, Key, Keymap, Mouse, MouseKind, Palette, Play};
+use root_cause_ui::{
+    ColorMode, Flow, GameView, Key, Keymap, Mouse, MouseKind, Options, Palette, Play,
+};
 
 fn main() -> io::Result<()> {
     let args = parse_args(std::env::args().skip(1)).unwrap_or_else(|message| {
@@ -29,12 +32,18 @@ fn main() -> io::Result<()> {
     );
     let mut play = Play::new(args.seed);
     let keys = args.keys.or_else(default_keys_file);
-    if let Some(path) = &keys {
-        load_keys(&mut play, path);
-    }
+    let options = keys.as_deref().map(options_file);
+    // A file that could not be read is left as it is: saving over it would
+    // lose whatever in it was still good.
+    let keys = keys.filter(|path| load_keys(&mut play, path));
+    let options = options.filter(|path| load_options(&mut play, path));
+    let files = Files {
+        keys: keys.as_deref(),
+        options: options.as_deref(),
+    };
     ratatui::run(|terminal| {
         execute!(io::stdout(), EnableMouseCapture)?;
-        let result = run(terminal, play, Palette::new(mode), keys.as_deref());
+        let result = run(terminal, play, Palette::new(mode), files);
         execute!(io::stdout(), DisableMouseCapture)?;
         result
     })
@@ -53,39 +62,83 @@ fn default_keys_file() -> Option<PathBuf> {
     Some(dir.join("root-cause").join("keys.conf"))
 }
 
-/// Uses the keys in `path`, if it exists. A file that cannot be read or
-/// says something wrong leaves the default keys, and the log says why.
-fn load_keys(play: &mut Play, path: &Path) {
-    let text = match std::fs::read_to_string(path) {
-        Ok(text) => text,
-        Err(e) if e.kind() == io::ErrorKind::NotFound => return,
-        Err(e) => {
-            play.note(format!("{}: {e}; using the default keys.", path.display()));
-            return;
-        }
-    };
-    match Keymap::parse(&text) {
-        Ok(keymap) => play.set_keymap(keymap),
-        Err(why) => play.note(format!(
-            "{}: {why}; using the default keys.",
-            path.display()
-        )),
+/// The options file that goes with the keys file at `keys`: `options.conf`
+/// beside it, or `root-cause-options.conf` when the keys file already has
+/// that name.
+fn options_file(keys: &Path) -> PathBuf {
+    let options = keys.with_file_name("options.conf");
+    if options == keys {
+        keys.with_file_name("root-cause-options.conf")
+    } else {
+        options
     }
 }
 
-/// Writes `text` to the keys file at `path`, making its folder if needed.
-fn save_keys(path: &Path, text: &str) -> io::Result<()> {
-    if let Some(dir) = path.parent() {
+/// Where the player's settings are saved, when there is anywhere.
+#[derive(Clone, Copy)]
+struct Files<'a> {
+    keys: Option<&'a Path>,
+    options: Option<&'a Path>,
+}
+
+/// Uses the options in `path`, the way [`load_keys`] does.
+fn load_options(play: &mut Play, path: &Path) -> bool {
+    load(play, path, "options", Options::parse, Play::set_options)
+}
+
+/// Uses the keys in `path`, if it exists. A file that cannot be read or
+/// says something wrong leaves the default keys, the log says why, and the
+/// answer is false: the file must not be saved over.
+fn load_keys(play: &mut Play, path: &Path) -> bool {
+    load(play, path, "keys", Keymap::parse, Play::set_keymap)
+}
+
+/// Reads the settings file at `path` with `parse` and hands the result to
+/// `apply`. Whether the file may be saved over: true when it was read or
+/// does not exist yet.
+fn load<T>(
+    play: &mut Play,
+    path: &Path,
+    what: &str,
+    parse: impl Fn(&str) -> Result<T, String>,
+    apply: impl Fn(&mut Play, T),
+) -> bool {
+    let why = match std::fs::read_to_string(path) {
+        Ok(text) => match parse(&text) {
+            Ok(settings) => {
+                apply(play, settings);
+                return true;
+            }
+            Err(why) => why,
+        },
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return true,
+        Err(e) => e.to_string(),
+    };
+    play.note(format!(
+        "{}: {why}; using the default {what}, and leaving the file as it is.",
+        path.display()
+    ));
+    false
+}
+
+/// Writes `text` to a settings file at `path`, making its folder if needed.
+/// The text goes to a file beside it first, then takes its place, so an
+/// interrupted save leaves the old file whole.
+fn save(path: &Path, text: &str) -> io::Result<()> {
+    if let Some(dir) = path.parent().filter(|d| !d.as_os_str().is_empty()) {
         std::fs::create_dir_all(dir)?;
     }
-    std::fs::write(path, text)
+    let mut part = path.as_os_str().to_owned();
+    part.push(".part");
+    std::fs::write(&part, text)?;
+    std::fs::rename(&part, path)
 }
 
 fn run(
     terminal: &mut DefaultTerminal,
     mut play: Play,
     palette: Palette,
-    keys: Option<&Path>,
+    files: Files,
 ) -> io::Result<()> {
     let start = Instant::now();
     let now_ms = || u64::try_from(start.elapsed().as_millis()).unwrap_or(u64::MAX);
@@ -125,15 +178,25 @@ fn run(
             return Ok(());
         }
         if let Some(text) = play.take_keymap_change() {
-            match keys {
-                Some(path) => {
-                    if let Err(e) = save_keys(path, &text) {
-                        play.note(format!("Could not save keys to {}: {e}", path.display()));
-                    }
-                }
-                None => play.note("No place to save keys; they last until you quit.".into()),
+            keep(&mut play, files.keys, &text, "keys");
+        }
+        if let Some(text) = play.take_options_change() {
+            keep(&mut play, files.options, &text, "options");
+        }
+    }
+}
+
+/// Saves the settings file `text` to `path`, or says in the log why not.
+fn keep(play: &mut Play, path: Option<&Path>, text: &str, what: &str) {
+    match path {
+        Some(path) => {
+            if let Err(e) = save(path, text) {
+                play.note(format!("Could not save {what} to {}: {e}", path.display()));
             }
         }
+        None => play.note(format!(
+            "Your {what} are not saved; they last until you quit."
+        )),
     }
 }
 
@@ -208,7 +271,7 @@ fn parse_args_or(
             }
             "--keys" => keys = Some(PathBuf::from(args.next().ok_or("--keys needs a file")?)),
             "-h" | "--help" => {
-                return Err("usage: root-cause [--seed N] [--keys FILE]\nkeys: ? lists them all and changes them; hjkl/yubn or arrows move, > descends, x explores, ; looks, . waits, q quits; the mouse shows what is under it and a click walks there".into());
+                return Err("usage: root-cause [--seed N] [--keys FILE]\nkeys: ? lists them all and changes them, o sets motion, speed and colors; hjkl/yubn or arrows move, > descends, x explores, ; looks, . waits, q quits; the mouse shows what is under it and a click walks there".into());
             }
             other => return Err(format!("unknown argument: {other} (try --help)")),
         }
@@ -259,17 +322,61 @@ mod tests {
         let mut keys = Keymap::default();
         keys.bind(root_cause_ui::Binding::Explore, Key::Char('z'))
             .unwrap();
-        save_keys(&path, &keys.to_text()).unwrap();
+        save(&path, &keys.to_text()).unwrap();
         load_keys(&mut play, &path);
         assert_eq!(play.keymap(), &keys);
         // A broken file leaves the keys alone and says why.
         std::fs::write(&path, "explore = x\nwait = x\n").unwrap();
         let mut fresh = Play::new(1);
-        load_keys(&mut fresh, &path);
+        assert!(
+            !load_keys(&mut fresh, &path),
+            "a broken file is not saved over"
+        );
         assert_eq!(fresh.keymap(), &Keymap::default());
         let last = fresh.log().recent(1)[0].text.clone();
         assert!(last.contains("x is bound to both"), "{last}");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn options_are_saved_beside_the_keys_and_read_back() {
+        let dir = std::env::temp_dir().join(format!("rc-options-{}", std::process::id()));
+        let path = options_file(&dir.join("keys.conf"));
+        assert_eq!(path, dir.join("options.conf"));
+        // A keys file named options.conf keeps the options out of it.
+        assert_eq!(
+            options_file(&dir.join("options.conf")),
+            dir.join("root-cause-options.conf")
+        );
+        let mut play = Play::new(1);
+        assert!(load_options(&mut play, &path), "no file yet: save freely");
+        assert_eq!(
+            play.options(),
+            Options::default(),
+            "no file, default options"
+        );
+        let mut options = Options::default();
+        options.cycle(root_cause_ui::Setting::Colors, false);
+        options.cycle(root_cause_ui::Setting::Motion, false);
+        save(&path, &options.to_text()).unwrap();
+        load_options(&mut play, &path);
+        assert_eq!(play.options(), options);
+        // A broken file leaves the options alone and says why.
+        std::fs::write(&path, "colors = plaid\n").unwrap();
+        let mut fresh = Play::new(1);
+        assert!(
+            !load_options(&mut fresh, &path),
+            "a broken file is not saved over"
+        );
+        assert_eq!(fresh.options(), Options::default());
+        assert!(
+            fresh
+                .log()
+                .recent(5)
+                .iter()
+                .any(|m| m.text.contains("default options"))
+        );
+        std::fs::remove_dir_all(&dir).ok();
     }
 
     #[test]

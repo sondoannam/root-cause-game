@@ -1,0 +1,16 @@
+---
+source: crates/ui/src/play.rs
+expression: roles
+---
+player Indexed(231)
+wall Indexed(246)
+floor Indexed(238)
+stairs Indexed(74)
+bug Indexed(175)
+danger Indexed(178)
+item Indexed(221)
+fire Indexed(166)
+flood Indexed(25)
+status Indexed(254)
+dim Indexed(102)
+hurt_tint Some(Indexed(52))

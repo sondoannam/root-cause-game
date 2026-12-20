@@ -6,6 +6,7 @@ use crate::fx::Effects;
 use crate::input::{Command, Key, Mouse, MouseKind};
 use crate::keymap::{Binding, Keymap, key_name};
 use crate::log::MessageLog;
+use crate::options::{Options, Setting, Speed};
 
 /// What keys mean right now.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -26,6 +27,12 @@ pub enum Mode {
         selected: usize,
         /// Whether the next key press becomes its key.
         rebinding: bool,
+    },
+    /// The options screen.
+    Options {
+        /// The setting the cursor is on, an index into
+        /// [`Setting::ALL`](crate::Setting::ALL).
+        selected: usize,
     },
     /// Moving a cursor over the map to read what is there.
     Look {
@@ -173,6 +180,9 @@ pub struct Play {
     keymap_changed: bool,
     /// A line for the help screen: what the last rebinding did.
     help_note: Option<String>,
+    options: Options,
+    /// The options changed since the front end last saved them.
+    options_changed: bool,
 }
 
 impl Play {
@@ -195,6 +205,8 @@ impl Play {
             keymap: Keymap::default(),
             keymap_changed: false,
             help_note: None,
+            options: Options::default(),
+            options_changed: false,
         }
     }
 
@@ -204,11 +216,32 @@ impl Play {
         effects.skip();
         effects.reseed(seed);
         let keymap = std::mem::take(&mut self.keymap);
-        let changed = self.keymap_changed;
+        let (keys_changed, options, options_changed) =
+            (self.keymap_changed, self.options, self.options_changed);
         *self = Self::new(seed);
         self.effects = effects;
         self.keymap = keymap;
-        self.keymap_changed = changed;
+        self.keymap_changed = keys_changed;
+        self.options = options;
+        self.options_changed = options_changed;
+    }
+
+    /// The player's options.
+    pub const fn options(&self) -> Options {
+        self.options
+    }
+
+    /// Uses `options` from now on, as loaded by the front end.
+    pub fn set_options(&mut self, options: Options) {
+        self.options = options;
+        self.effects.set_motion(options.motion);
+        self.effects.set_speed(options.speed);
+    }
+
+    /// The options file to save, once after each change on the options
+    /// screen.
+    pub fn take_options_change(&mut self) -> Option<String> {
+        std::mem::take(&mut self.options_changed).then(|| self.options.to_text())
     }
 
     /// Which keys do what.
@@ -275,7 +308,13 @@ impl Play {
     /// draw.
     pub fn tick(&mut self, now_ms: u64) {
         self.effects.tick(now_ms);
-        let interval = self.effects.rate().interval_ms();
+        // A step a frame; slow walks every other frame, fast two a frame.
+        let frame = self.effects.rate().interval_ms();
+        let (interval, steps) = match self.options.speed {
+            Speed::Slow => (frame * 2, 1),
+            Speed::Normal => (frame, 1),
+            Speed::Fast => (frame, 2),
+        };
         let Some(travel) = &mut self.travel else {
             return;
         };
@@ -283,10 +322,49 @@ impl Play {
             None => travel.next_at = Some(now_ms.saturating_add(interval)),
             Some(at) if now_ms >= at => {
                 travel.next_at = Some(now_ms.saturating_add(interval));
-                self.travel_step();
+                for _ in 0..steps {
+                    self.travel_step();
+                }
             }
             Some(_) => {}
         }
+    }
+
+    /// A key on the options screen: up and down choose a setting, left,
+    /// right or Enter change it, Esc or the options key closes.
+    fn options_key(&mut self, key: Key, selected: usize) {
+        let last = Setting::ALL.len() - 1;
+        let setting = Setting::ALL[selected.min(last)];
+        let command = self.keymap.command(key);
+        let change = |play: &mut Self, back| {
+            let mut options = play.options;
+            options.cycle(setting, back);
+            play.set_options(options);
+            play.options_changed = true;
+        };
+        let selected =
+            match (key, command) {
+                (Key::Esc, _) | (_, Some(Command::Options)) => {
+                    self.mode = Mode::Play;
+                    return;
+                }
+                (Key::Up, _) | (_, Some(Command::Act(Action::Move(Dir::N)))) => {
+                    selected.checked_sub(1).unwrap_or(last)
+                }
+                (Key::Down, _) | (_, Some(Command::Act(Action::Move(Dir::S)))) => {
+                    if selected >= last { 0 } else { selected + 1 }
+                }
+                (Key::Left, _) | (_, Some(Command::Act(Action::Move(Dir::W)))) => {
+                    change(self, true);
+                    selected
+                }
+                (Key::Right | Key::Enter, _) | (_, Some(Command::Act(Action::Move(Dir::E)))) => {
+                    change(self, false);
+                    selected
+                }
+                _ => selected,
+            };
+        self.mode = Mode::Options { selected };
     }
 
     /// A key on the help screen: arrows (or the move keys) choose a binding,
@@ -540,6 +618,10 @@ impl Play {
                 }
                 Flow::Continue
             }
+            Mode::Options { selected } => {
+                self.options_key(key, selected);
+                Flow::Continue
+            }
             Mode::Help {
                 selected,
                 rebinding,
@@ -641,6 +723,10 @@ impl Play {
             }
             Command::Act(action) => {
                 self.act(action);
+                Flow::Continue
+            }
+            Command::Options => {
+                self.mode = Mode::Options { selected: 0 };
                 Flow::Continue
             }
             Command::Help => {
@@ -775,6 +861,26 @@ mod tests {
             status.contains("HP 0/20") && status.contains("any key: new run"),
             "{status:?}"
         );
+        // The options and help screens open over the end screen too.
+        let text = |play: &Play| {
+            let palette = crate::Palette::new(crate::ColorMode::TrueColor);
+            let mut terminal =
+                ratatui::Terminal::new(ratatui::backend::TestBackend::new(80, 24)).unwrap();
+            terminal
+                .draw(|f| f.render_widget(crate::GameView::of(play, palette), f.area()))
+                .unwrap();
+            format!("{}", terminal.backend())
+        };
+        play.key(Key::Char('o'), || unreachable!());
+        assert!(text(&play).contains("colors"), "options are drawn");
+        play.key(Key::Esc, || unreachable!());
+        play.key(Key::Char('?'), || unreachable!());
+        assert!(
+            text(&play).contains("motion, speed and colors"),
+            "help is drawn"
+        );
+        play.key(Key::Esc, || unreachable!());
+        assert!(play.game().is_over(), "neither screen started a run");
         let flow = play.handle(Command::Act(Action::Wait), || 99);
         assert_eq!(flow, Flow::Continue);
         assert_eq!(play.game().seed(), 99);
@@ -1567,6 +1673,176 @@ mod tests {
             mouse(&mut play, far, MouseKind::Clicked);
             assert_eq!(play.travelling(), None);
             assert_eq!(play.game().player_pos(), here);
+        }
+    }
+
+    mod options_screen {
+        use super::*;
+        use crate::fx::Motion;
+        use crate::options::Scheme;
+        use crate::{ColorMode, Palette};
+
+        fn screen(
+            play: &Play,
+            mode: ColorMode,
+        ) -> ratatui::Terminal<ratatui::backend::TestBackend> {
+            let mut terminal =
+                ratatui::Terminal::new(ratatui::backend::TestBackend::new(80, 24)).unwrap();
+            terminal
+                .draw(|f| f.render_widget(crate::GameView::of(play, Palette::new(mode)), f.area()))
+                .unwrap();
+            terminal
+        }
+
+        #[test]
+        fn o_opens_the_options_and_esc_closes_them() {
+            let mut play = Play::new(1);
+            play.key(Key::Char('o'), || unreachable!());
+            assert_eq!(play.mode(), Mode::Options { selected: 0 });
+            insta::assert_snapshot!(
+                "options_screen",
+                format!("{}", screen(&play, ColorMode::TrueColor).backend())
+            );
+            play.key(Key::Char('o'), || unreachable!());
+            assert_eq!(play.mode(), Mode::Play);
+            play.key(Key::Char('o'), || unreachable!());
+            play.key(Key::Esc, || unreachable!());
+            assert_eq!(play.mode(), Mode::Play);
+            assert!(play.take_options_change().is_none(), "nothing changed");
+        }
+
+        #[test]
+        fn every_choice_shows_whole_on_the_narrowest_screen() {
+            let mut play = Play::new(1);
+            play.set_options(Options {
+                colors: Scheme::HighContrast,
+                ..Options::default()
+            });
+            play.key(Key::Char('o'), || unreachable!());
+            let mut terminal = ratatui::Terminal::new(ratatui::backend::TestBackend::new(
+                crate::view::MIN_WIDTH,
+                crate::view::MIN_HEIGHT,
+            ))
+            .unwrap();
+            let palette = Palette::new(ColorMode::TrueColor);
+            terminal
+                .draw(|f| f.render_widget(crate::GameView::of(&play, palette), f.area()))
+                .unwrap();
+            let text = format!("{}", terminal.backend());
+            assert!(text.contains("[high-contrast]"), "{text}");
+            assert!(text.contains("left/right change, Esc"), "{text}");
+        }
+
+        #[test]
+        fn a_change_takes_effect_at_once_and_is_saved_once() {
+            let mut play = Play::new(1);
+            play.key(Key::Char('o'), || unreachable!());
+            // Motion: full -> reduced.
+            play.key(Key::Right, || unreachable!());
+            assert_eq!(play.options().motion, Motion::Still);
+            assert_eq!(play.effects().motion(), Motion::Still);
+            // Down to colors, left wraps to the last scheme.
+            play.key(Key::Down, || unreachable!());
+            play.key(Key::Down, || unreachable!());
+            play.key(Key::Left, || unreachable!());
+            assert_eq!(play.options().colors, Scheme::HighContrast);
+            assert_eq!(play.mode(), Mode::Options { selected: 2 });
+            let text = play.take_options_change().expect("changed");
+            assert_eq!(Options::parse(&text), Ok(play.options()));
+            assert!(play.take_options_change().is_none(), "saved once");
+            // A new run keeps them.
+            play.restart(2);
+            assert_eq!(play.options().colors, Scheme::HighContrast);
+            assert_eq!(play.effects().motion(), Motion::Still);
+        }
+
+        #[test]
+        fn reduced_motion_draws_no_effects_and_walks_at_once() {
+            let mut play = Play::new(1);
+            play.set_options(Options {
+                motion: Motion::Still,
+                ..Options::default()
+            });
+            play.effects_mut().push(crate::Effect::Hurt);
+            assert!(!play.effects().is_busy(), "no effect is kept");
+            assert!(!play.is_animating());
+            let before = play.game().turn();
+            play.key(Key::Char('x'), || unreachable!());
+            assert!(play.travelling().is_none(), "explored in one go");
+            assert!(play.game().turn() > before);
+        }
+
+        #[test]
+        fn fast_walks_two_steps_a_frame_and_slow_one_every_other() {
+            let walked = |speed: Speed| {
+                let mut play = Play::new(1);
+                play.set_options(Options {
+                    speed,
+                    ..Options::default()
+                });
+                play.key(Key::Char('x'), || unreachable!());
+                let start = play.game().turn();
+                let frame = play.effects().rate().interval_ms();
+                for i in 0..=4 {
+                    play.tick(i * frame);
+                }
+                play.game().turn() - start
+            };
+            assert!(walked(Speed::Fast) > walked(Speed::Normal));
+            assert!(walked(Speed::Normal) > walked(Speed::Slow));
+        }
+
+        /// Each scheme's colors for each kind of terminal, so a change to a
+        /// palette shows up in review.
+        #[test]
+        fn every_scheme_has_a_palette_snapshot() {
+            for scheme in [Scheme::Standard, Scheme::Deuteranopia, Scheme::HighContrast] {
+                for mode in [ColorMode::TrueColor, ColorMode::Ansi256, ColorMode::Ansi16] {
+                    let p = Palette::scheme(mode, scheme);
+                    let roles = format!(
+                        "player {:?}\nwall {:?}\nfloor {:?}\nstairs {:?}\nbug {:?}\ndanger {:?}\nitem {:?}\nfire {:?}\nflood {:?}\nstatus {:?}\ndim {:?}\nhurt_tint {:?}",
+                        p.player,
+                        p.wall,
+                        p.floor,
+                        p.stairs,
+                        p.bug,
+                        p.danger,
+                        p.item,
+                        p.fire,
+                        p.flood,
+                        p.status,
+                        p.dim,
+                        p.hurt_tint
+                    );
+                    insta::assert_snapshot!(format!("palette_{scheme:?}_{mode:?}"), roles);
+                }
+            }
+        }
+
+        #[test]
+        fn the_view_uses_the_chosen_scheme() {
+            let mut play = Play::new(1);
+            let at = |play: &Play| {
+                let term = screen(play, ColorMode::TrueColor);
+                let buf = term.backend().buffer();
+                let cell = buf
+                    .content()
+                    .iter()
+                    .find(|c| c.symbol() == "@")
+                    .expect("the player is drawn")
+                    .clone();
+                cell.fg
+            };
+            let standard = at(&play);
+            play.set_options(Options {
+                colors: Scheme::HighContrast,
+                ..Options::default()
+            });
+            assert_ne!(at(&play), standard);
+            assert_eq!(
+                at(&play),
+                Palette::scheme(ColorMode::TrueColor, Scheme::HighContrast).player
+            );
         }
     }
 

@@ -2,6 +2,9 @@
 
 use ratatui::style::Color;
 
+use crate::light::nearest_256;
+use crate::options::Scheme;
+
 /// How many colors the output can show.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum ColorMode {
@@ -139,6 +142,135 @@ impl Palette {
     }
 }
 
+impl Palette {
+    /// The palette for `mode` in color scheme `scheme`. The standard scheme
+    /// is [`Palette::new`]; the others are drawn in RGB, then the nearest
+    /// xterm color in 256 colors, and chosen by hand from the sixteen.
+    pub fn scheme(mode: ColorMode, scheme: Scheme) -> Self {
+        let (rgb, basic) = match scheme {
+            Scheme::Standard => return Self::new(mode),
+            Scheme::Deuteranopia => (DEUTERANOPIA, DEUTERANOPIA_16),
+            Scheme::HighContrast => (HIGH_CONTRAST, HIGH_CONTRAST_16),
+        };
+        let pick = |i: usize| match mode {
+            ColorMode::TrueColor => {
+                let [r, g, b] = rgb[i];
+                Color::Rgb(r, g, b)
+            }
+            ColorMode::Ansi256 => {
+                let [r, g, b] = rgb[i];
+                Color::Indexed(nearest_256(r, g, b))
+            }
+            ColorMode::Ansi16 => basic[i],
+        };
+        Self {
+            mode,
+            player: pick(0),
+            wall: pick(1),
+            floor: pick(2),
+            stairs: pick(3),
+            memory: pick(4),
+            status: pick(5),
+            dim: pick(6),
+            bug: pick(7),
+            danger: pick(8),
+            item: pick(9),
+            legacy: pick(10),
+            fire: pick(11),
+            ember: pick(12),
+            flood: pick(13),
+            water: pick(14),
+            fog: pick(15),
+            hurt_tint: (mode != ColorMode::Ansi16).then(|| pick(16)),
+        }
+    }
+}
+
+/// Okabe and Ito's colors, which stay apart without telling red from green:
+/// danger is orange, bugs reddish purple, the stairs sky blue, items yellow.
+/// Order: player, wall, floor, stairs, memory, status, dim, bug, danger,
+/// item, legacy, fire, ember, flood, water, fog, hurt tint.
+const DEUTERANOPIA: [[u8; 3]; 17] = [
+    [255, 255, 255],
+    [140, 145, 160],
+    [66, 70, 82],
+    [86, 180, 233],
+    [46, 48, 56],
+    [225, 228, 232],
+    [130, 134, 142],
+    [204, 121, 167],
+    [230, 159, 0],
+    [240, 228, 66],
+    [140, 112, 60],
+    [213, 94, 0],
+    [70, 30, 0],
+    [0, 114, 178],
+    [8, 28, 60],
+    [170, 172, 180],
+    [72, 46, 0],
+];
+
+/// The same roles from the sixteen basic colors.
+const DEUTERANOPIA_16: [Color; 16] = [
+    Color::White,
+    Color::Gray,
+    Color::DarkGray,
+    Color::LightBlue,
+    Color::DarkGray,
+    Color::White,
+    Color::DarkGray,
+    Color::LightMagenta,
+    Color::Yellow,
+    Color::LightYellow,
+    Color::Gray,
+    Color::LightRed,
+    Color::Red,
+    Color::Blue,
+    Color::Black,
+    Color::Gray,
+];
+
+/// Bright, far-apart colors: white walls, light floor, pure hues.
+const HIGH_CONTRAST: [[u8; 3]; 17] = [
+    [255, 255, 0],
+    [255, 255, 255],
+    [150, 150, 150],
+    [0, 255, 0],
+    [90, 90, 90],
+    [255, 255, 255],
+    [200, 200, 200],
+    [255, 0, 255],
+    [255, 40, 40],
+    [0, 255, 255],
+    [210, 160, 60],
+    [255, 160, 0],
+    [90, 20, 0],
+    [80, 160, 255],
+    [0, 0, 90],
+    [230, 230, 230],
+    [90, 0, 0],
+];
+
+/// The same roles from the sixteen basic colors.
+const HIGH_CONTRAST_16: [Color; 16] = [
+    Color::LightYellow,
+    Color::White,
+    Color::Gray,
+    Color::LightGreen,
+    Color::DarkGray,
+    Color::White,
+    Color::Gray,
+    Color::LightMagenta,
+    Color::LightRed,
+    Color::LightCyan,
+    Color::Yellow,
+    Color::LightYellow,
+    Color::Red,
+    Color::LightBlue,
+    Color::Blue,
+    Color::White,
+];
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -169,6 +301,53 @@ mod tests {
             p.item, p.legacy, p.fire, p.ember, p.flood, p.water, p.fog,
         ] {
             assert!(!matches!(c, Color::Rgb(..) | Color::Indexed(_)), "{c:?}");
+        }
+    }
+
+    #[test]
+    fn every_scheme_keeps_its_roles_apart() {
+        for scheme in [Scheme::Standard, Scheme::Deuteranopia, Scheme::HighContrast] {
+            for mode in [ColorMode::TrueColor, ColorMode::Ansi256, ColorMode::Ansi16] {
+                let p = Palette::scheme(mode, scheme);
+                assert_eq!(p.mode, mode);
+                // What must never be confused: you, bugs, danger, items, the
+                // stairs and the floor.
+                let roles = [p.player, p.bug, p.danger, p.item, p.stairs, p.floor];
+                for (i, a) in roles.iter().enumerate() {
+                    for b in &roles[i + 1..] {
+                        assert_ne!(a, b, "{scheme:?} {mode:?}");
+                    }
+                }
+                if mode == ColorMode::Ansi16 {
+                    assert!(p.hurt_tint.is_none());
+                    for c in [p.player, p.wall, p.floor, p.danger, p.item, p.water] {
+                        assert!(!matches!(c, Color::Rgb(..) | Color::Indexed(_)));
+                    }
+                }
+            }
+        }
+        assert_eq!(
+            Palette::scheme(ColorMode::Ansi256, Scheme::Standard),
+            Palette::new(ColorMode::Ansi256)
+        );
+    }
+
+    #[test]
+    fn the_deuteranopia_scheme_has_no_red_green_pairs() {
+        // Danger, bugs, items and the stairs differ in blue or in lightness,
+        // not only in how red or green they are.
+        let p = Palette::scheme(ColorMode::TrueColor, Scheme::Deuteranopia);
+        let rgb = |c: Color| match c {
+            Color::Rgb(r, g, b) => (i32::from(r), i32::from(g), i32::from(b)),
+            _ => unreachable!(),
+        };
+        let roles = [p.danger, p.bug, p.item, p.stairs, p.player];
+        for (i, a) in roles.iter().enumerate() {
+            for b in &roles[i + 1..] {
+                let ((r1, g1, b1), (r2, g2, b2)) = (rgb(*a), rgb(*b));
+                let light = (r1 + g1 + b1 - r2 - g2 - b2).abs();
+                assert!((b1 - b2).abs() > 40 || light > 60, "{a:?} vs {b:?}");
+            }
         }
     }
 }

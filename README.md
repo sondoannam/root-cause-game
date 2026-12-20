@@ -19,12 +19,17 @@ Keys you change on the `?` screen are saved to `~/.config/root-cause/keys.conf`
 another), one binding a line, for example `explore = x`. The browser keeps them
 in its storage; over SSH they last for the session.
 
+`o` opens the options: reduced motion (no flashing or moving effects; a hit
+stays marked until your next key), animation speed, and color schemes for
+deuteranopia and high contrast. They are saved beside the keys
+(`options.conf`) and in the browser's storage the same way.
+
 Move with `hjkl` (`yubn` diagonals), the arrow keys or the number row; `.`
 waits, `>` takes the stairs (or walks to stairs you have seen), `x` explores
 on its own until something needs you, `g` picks up, `i` uses an item, `t`
 throws one, `d` drops one, `r` reaps a defunct Zombie Process next to you,
 `;` looks around with a cursor, `?` lists every key and lets you change
-them, `q` quits; any key stops a walk. The mouse
+them, `o` sets motion, speed and colors, `q` quits; any key stops a walk. The mouse
 works too: point at a tile to read what is there, click to walk to it. Walk into a bug to hit it. Take the
 stairs on depth 5 to win. Every bug shows its next move on the map (`+` step,
 `!` hit, `*` blink, `~` leak) and, on screens 70 columns or wider, in a
