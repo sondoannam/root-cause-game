@@ -32,6 +32,8 @@ impl ColorMode {
 /// The colors the game uses, resolved for one [`ColorMode`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Palette {
+    /// The colors this palette was resolved for.
+    pub mode: ColorMode,
     /// The player glyph.
     pub player: Color,
     /// Walls.
@@ -74,6 +76,7 @@ impl Palette {
     pub const fn new(mode: ColorMode) -> Self {
         match mode {
             ColorMode::TrueColor => Self {
+                mode,
                 player: Color::Rgb(255, 214, 102),
                 wall: Color::Rgb(118, 132, 150),
                 floor: Color::Rgb(58, 66, 78),
@@ -93,6 +96,7 @@ impl Palette {
                 hurt_tint: Some(Color::Rgb(72, 14, 18)),
             },
             ColorMode::Ansi256 => Self {
+                mode,
                 player: Color::Indexed(221),
                 wall: Color::Indexed(103),
                 floor: Color::Indexed(238),
@@ -112,6 +116,7 @@ impl Palette {
                 hurt_tint: Some(Color::Indexed(52)),
             },
             ColorMode::Ansi16 => Self {
+                mode,
                 player: Color::LightYellow,
                 wall: Color::Gray,
                 floor: Color::DarkGray,

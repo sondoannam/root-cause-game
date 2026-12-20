@@ -595,6 +595,55 @@ mod tests {
     /// alight, drawn as flames over the map.
     #[test]
     fn thrown_malware_draws_a_fire() {
+        let play = malware_fire();
+        let text: String = {
+            let terminal = screen(&play, 80, 24);
+            let buf = terminal.backend().buffer();
+            buf.content().iter().map(|c| c.symbol()).collect()
+        };
+        assert!(text.contains('^'), "flames on the map");
+        assert!(
+            play.game()
+                .is_identified(root_cause_core::PackageKind::Malware)
+        );
+        insta::assert_snapshot!("malware_fire", screen(&play, 80, 24).backend());
+    }
+
+    /// Feature p3-lighting: fire lights the floor around it.
+    #[test]
+    fn fire_glows_on_the_floor_around_it() {
+        use ratatui::style::Color;
+        let play = malware_fire();
+        let terminal = screen(&play, 80, 24);
+        let buf = terminal.backend().buffer();
+        let (w, h) = (buf.area.width, buf.area.height);
+        let flame = |x: u16, y: u16| buf[(x, y)].symbol() == "^";
+        let mut glowing = 0;
+        for y in 1..h - 1 {
+            for x in 1..w - 1 {
+                // Floor or legacy floor in sight; remembered tiles are dimmed
+                // and unlit.
+                let cell = &buf[(x, y)];
+                if !matches!(cell.symbol(), "." | ":")
+                    || cell.modifier.contains(ratatui::style::Modifier::DIM)
+                {
+                    continue;
+                }
+                let near = (y - 1..=y + 1).any(|yy| (x - 1..=x + 1).any(|xx| flame(xx, yy)));
+                if near {
+                    assert!(
+                        matches!(buf[(x, y)].bg, Color::Rgb(r, _, b) if r > b),
+                        "warm floor next to fire at {x},{y}"
+                    );
+                    glowing += 1;
+                }
+            }
+        }
+        assert!(glowing > 0, "some floor next to the flames");
+    }
+
+    /// Walks to a malware package and throws it three steps away.
+    fn malware_fire() -> Play {
         let malware = ItemKind::Package(root_cause_core::PackageKind::Malware);
         let (mut play, at) = (0..500)
             .find_map(|seed| {
@@ -621,17 +670,7 @@ mod tests {
             Command::Act(Action::Throw { slot, at: target }),
             || unreachable!(),
         );
-        let text: String = {
-            let terminal = screen(&play, 80, 24);
-            let buf = terminal.backend().buffer();
-            buf.content().iter().map(|c| c.symbol()).collect()
-        };
-        assert!(text.contains('^'), "flames on the map");
-        assert!(
-            play.game()
-                .is_identified(root_cause_core::PackageKind::Malware)
-        );
-        insta::assert_snapshot!("malware_fire", screen(&play, 80, 24).backend());
+        play
     }
 
     /// Feature p2-stealth: a sleeping bug shows a `z` and says so in the

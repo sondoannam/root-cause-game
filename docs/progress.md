@@ -3,6 +3,14 @@
 One entry per session, newest first, five lines at most: what changed, what was
 verified and how, what is next.
 
+## 2026-12-20: phase 3, lighting
+
+- `ui::light`: the player's light falls off in four rings, fire warms and
+  glows on the floor near it, each depth has a faint tint. Truecolor and
+  256 colors (nearest xterm color); 16 colors unchanged. Stairs stay bright.
+- Verified: brightness snapshot, glyphs identical lit or not, fire glow test;
+  a move costs 1.5 KB in truecolor (was 0.5 KB), bench within budget.
+
 ## 2026-12-20: phase 3, juice
 
 - Thrown items fly, NullPointers leave a trail, dying bugs and breaking

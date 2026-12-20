@@ -220,7 +220,7 @@
         "Snapshots in truecolor and 16 colors",
         "Light never changes what is visible"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "p3-auto-explore",
