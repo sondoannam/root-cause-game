@@ -597,7 +597,6 @@ impl<'a> GameView<'a> {
             }
             lines.push(Line::from(spans));
         }
-        lines.push(Line::default());
         // A sample of every role, so a color scheme can be judged here.
         lines.push(Line::from(vec![
             Span::styled(" @ you ", Style::new().fg(p.player)),
@@ -607,10 +606,13 @@ impl<'a> GameView<'a> {
             Span::styled(" > stairs ", Style::new().fg(p.stairs)),
         ]));
         lines.push(Line::styled(
-            "up/down choose, left/right change, Esc closes",
+            "up/down pick, left/right change, Esc",
             Style::new().fg(p.item),
         ));
-        Paragraph::new(lines).render(area, buf);
+        // Narrow screens wrap a long row of choices rather than cut it.
+        Paragraph::new(lines)
+            .wrap(Wrap { trim: false })
+            .render(area, buf);
     }
 
     fn render_sidebar(&self, area: Rect, buf: &mut Buffer) {
@@ -1016,6 +1018,8 @@ impl Widget for GameView<'_> {
             self.render_end(end_area, buf);
             self.render_log(log_area, buf);
             self.render_status(status_area, buf);
+            // The help and options screens open from the end screen too.
+            self.render_screens(area, buf);
             return;
         }
         self.render_map(map_area, buf);
@@ -1052,23 +1056,25 @@ impl Widget for GameView<'_> {
         if let Mode::Menu(purpose) = self.mode {
             self.render_menu(purpose, map_area, buf);
         }
-        if let Mode::Help {
-            selected,
-            rebinding,
-        } = self.mode
-        {
-            let help_area = Rect {
-                height: area.height - 1,
-                ..area
-            };
-            self.render_help(selected, rebinding, help_area, buf);
-        }
-        if let Mode::Options { selected } = self.mode {
-            let options_area = Rect {
-                height: area.height - 1,
-                ..area
-            };
-            self.render_options(selected, options_area, buf);
+        self.render_screens(area, buf);
+    }
+}
+
+impl GameView<'_> {
+    /// The help or options screen over everything but the status line, when
+    /// one is open.
+    fn render_screens(&self, area: Rect, buf: &mut Buffer) {
+        let screen = Rect {
+            height: area.height - 1,
+            ..area
+        };
+        match self.mode {
+            Mode::Help {
+                selected,
+                rebinding,
+            } => self.render_help(selected, rebinding, screen, buf),
+            Mode::Options { selected } => self.render_options(selected, screen, buf),
+            _ => {}
         }
     }
 }

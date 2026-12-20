@@ -91,6 +91,10 @@ mod browser {
         let play = Rc::new(RefCell::new(Play::new(seed)));
         // Keys changed on the help screen are kept in the browser's storage.
         let storage = web_sys::window().and_then(|w| w.local_storage().ok().flatten());
+        // Saved settings that do not read are left as they are: saving over
+        // them would lose whatever in them was still good.
+        let mut keys_kept = true;
+        let mut options_kept = true;
         if let Some(text) = storage
             .as_ref()
             .and_then(|s| s.get_item(KEYS_ITEM).ok().flatten())
@@ -98,7 +102,10 @@ mod browser {
             let mut play = play.borrow_mut();
             match Keymap::parse(&text) {
                 Ok(keymap) => play.set_keymap(keymap),
-                Err(why) => play.note(format!("Saved keys: {why}; using the default keys.")),
+                Err(why) => {
+                    keys_kept = false;
+                    play.note(format!("Saved keys: {why}; using the default keys."));
+                }
             }
         }
         if let Some(text) = storage
@@ -108,7 +115,10 @@ mod browser {
             let mut play = play.borrow_mut();
             match Options::parse(&text) {
                 Ok(options) => play.set_options(options),
-                Err(why) => play.note(format!("Saved options: {why}; using the default options.")),
+                Err(why) => {
+                    options_kept = false;
+                    play.note(format!("Saved options: {why}; using the default options."));
+                }
             }
         }
 
@@ -133,19 +143,21 @@ mod browser {
                 event.prevent_default();
                 play.key(key, || web_sys::js_sys::Date::now().to_bits());
                 if let Some(text) = play.take_keymap_change() {
-                    let saved = storage
-                        .as_ref()
-                        .is_some_and(|s| s.set_item(KEYS_ITEM, &text).is_ok());
+                    let saved = keys_kept
+                        && storage
+                            .as_ref()
+                            .is_some_and(|s| s.set_item(KEYS_ITEM, &text).is_ok());
                     if !saved {
-                        play.note("Could not save keys; they last until you leave.".into());
+                        play.note("Keys are not saved; they last until you leave.".into());
                     }
                 }
                 if let Some(text) = play.take_options_change() {
-                    let saved = storage
-                        .as_ref()
-                        .is_some_and(|s| s.set_item(OPTIONS_ITEM, &text).is_ok());
+                    let saved = options_kept
+                        && storage
+                            .as_ref()
+                            .is_some_and(|s| s.set_item(OPTIONS_ITEM, &text).is_ok());
                     if !saved {
-                        play.note("Could not save options; they last until you leave.".into());
+                        play.note("Options are not saved; they last until you leave.".into());
                     }
                 }
             }

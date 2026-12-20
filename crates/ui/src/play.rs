@@ -861,6 +861,26 @@ mod tests {
             status.contains("HP 0/20") && status.contains("any key: new run"),
             "{status:?}"
         );
+        // The options and help screens open over the end screen too.
+        let text = |play: &Play| {
+            let palette = crate::Palette::new(crate::ColorMode::TrueColor);
+            let mut terminal =
+                ratatui::Terminal::new(ratatui::backend::TestBackend::new(80, 24)).unwrap();
+            terminal
+                .draw(|f| f.render_widget(crate::GameView::of(play, palette), f.area()))
+                .unwrap();
+            format!("{}", terminal.backend())
+        };
+        play.key(Key::Char('o'), || unreachable!());
+        assert!(text(&play).contains("colors"), "options are drawn");
+        play.key(Key::Esc, || unreachable!());
+        play.key(Key::Char('?'), || unreachable!());
+        assert!(
+            text(&play).contains("motion, speed and colors"),
+            "help is drawn"
+        );
+        play.key(Key::Esc, || unreachable!());
+        assert!(play.game().is_over(), "neither screen started a run");
         let flow = play.handle(Command::Act(Action::Wait), || 99);
         assert_eq!(flow, Flow::Continue);
         assert_eq!(play.game().seed(), 99);
@@ -1689,6 +1709,28 @@ mod tests {
             play.key(Key::Esc, || unreachable!());
             assert_eq!(play.mode(), Mode::Play);
             assert!(play.take_options_change().is_none(), "nothing changed");
+        }
+
+        #[test]
+        fn every_choice_shows_whole_on_the_narrowest_screen() {
+            let mut play = Play::new(1);
+            play.set_options(Options {
+                colors: Scheme::HighContrast,
+                ..Options::default()
+            });
+            play.key(Key::Char('o'), || unreachable!());
+            let mut terminal = ratatui::Terminal::new(ratatui::backend::TestBackend::new(
+                crate::view::MIN_WIDTH,
+                crate::view::MIN_HEIGHT,
+            ))
+            .unwrap();
+            let palette = Palette::new(ColorMode::TrueColor);
+            terminal
+                .draw(|f| f.render_widget(crate::GameView::of(&play, palette), f.area()))
+                .unwrap();
+            let text = format!("{}", terminal.backend());
+            assert!(text.contains("[high-contrast]"), "{text}");
+            assert!(text.contains("left/right change, Esc"), "{text}");
         }
 
         #[test]
