@@ -515,10 +515,10 @@ pub const fn threat_budget(depth: u32) -> u32 {
 }
 
 /// A kind picked by weight among those `fits` allows; `None` if none does.
-fn pick_kind(rng: &mut GameRng, fits: impl Fn(Spawn) -> bool) -> Option<Kind> {
+fn pick_kind(rng: &mut GameRng, fits: impl Fn(Kind, Spawn) -> bool) -> Option<Kind> {
     let fitting: Vec<(Kind, u32)> = Kind::SPAWNED
         .iter()
-        .filter_map(|k| k.spawn().filter(|s| fits(*s)).map(|s| (*k, s.weight)))
+        .filter_map(|k| k.spawn().filter(|s| fits(*k, *s)).map(|s| (*k, s.weight)))
         .collect();
     let total: u32 = fitting.iter().map(|(_, w)| w).sum();
     if total == 0 {
@@ -638,7 +638,7 @@ impl Game {
         let mut misses = 0;
         while misses < SPAWN_MISSES {
             let rng = self.rng.stream(Stream::Mapgen);
-            let Some(kind) = pick_kind(rng, |s| s.first_depth <= self.depth && s.cost <= left)
+            let Some(kind) = pick_kind(rng, |_, s| s.first_depth <= self.depth && s.cost <= left)
             else {
                 break;
             };
@@ -647,14 +647,18 @@ impl Game {
                 misses += 1;
                 continue;
             }
+            misses = 0;
             left -= kind.spawn().map_or(0, |s| s.cost);
         }
-        // Now and then, one from deeper down, on top of the budget.
+        // Now and then, one from deeper down, on top of the budget: one bug,
+        // so never a kind that comes in pairs.
         let depth = self.depth;
         let rng = self.rng.stream(Stream::Mapgen);
         if depth >= 2 && rng.chance(OUT_OF_DEPTH_CHANCE, 4) {
-            let deeper = pick_kind(rng, |s| {
-                s.first_depth > depth && s.first_depth <= depth + OUT_OF_DEPTH_REACH
+            let deeper = pick_kind(rng, |k, s| {
+                !matches!(k, Kind::RaceCondition | Kind::Deadlock)
+                    && s.first_depth > depth
+                    && s.first_depth <= depth + OUT_OF_DEPTH_REACH
             });
             if let Some(kind) = deeper {
                 let room = pick_room(self.rng.stream(Stream::Mapgen));
@@ -2426,6 +2430,14 @@ mod tests {
                         spent += if pair { s.cost } else { 2 * s.cost };
                     }
                 }
+                // At most one from deeper down, announced once.
+                let deep = game.out_of_depth().count();
+                let announced = events
+                    .iter()
+                    .filter(|ev| matches!(ev, Event::OutOfDepth { .. }))
+                    .count();
+                assert!(deep <= 1, "depth {depth} seed {seed}: {deep} from deeper");
+                assert_eq!(announced, deep, "depth {depth} seed {seed}");
                 let budget = threat_budget(depth) * 2;
                 assert!(
                     spent <= budget,
@@ -2442,10 +2454,16 @@ mod tests {
             (0..40)
                 .map(|seed| {
                     let (game, _) = at_depth(seed, depth);
+                    // A pair is charged once, as the spawner charges it.
                     game.entities()
                         .filter(|(id, e)| *id != game.player && !e.out_of_depth)
-                        .map(|(_, e)| e.kind.spawn().unwrap().cost)
+                        .map(|(_, e)| {
+                            let s = e.kind.spawn().unwrap();
+                            let pair = matches!(e.kind, Kind::RaceCondition | Kind::Deadlock);
+                            if pair { s.cost } else { 2 * s.cost }
+                        })
                         .sum::<u32>()
+                        / 2
                 })
                 .sum()
         };

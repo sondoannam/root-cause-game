@@ -5,8 +5,9 @@ verified and how, what is next.
 
 ## 2026-12-21: phase 4, threat budget
 
-- Bugs spawn from a per-depth budget; one in four depths from 2 down gets a
-  bug from deeper, announced and marked. Verified: budget and
+- Bugs spawn from a per-depth budget; one in four depths from 2 down tries
+  to add one bug from deeper (when a deeper kind exists), announced and
+  marked. Verified: budget and
   announcement tests over 60 seeds per depth, marker test, reseeded UI
   tests; bot 18/100, explore 0/100. Next: bestiary A.
 

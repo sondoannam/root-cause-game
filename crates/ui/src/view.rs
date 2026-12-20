@@ -342,7 +342,11 @@ impl<'a> GameView<'a> {
                 // A Flaky Test that isn't there is a faint outline.
                 kind if !entity.is_present() => (
                     glyph_of(kind),
-                    Style::new().fg(p.dim).add_modifier(Modifier::DIM),
+                    Style::new().fg(p.dim).add_modifier(if entity.out_of_depth {
+                        Modifier::DIM | Modifier::UNDERLINED
+                    } else {
+                        Modifier::DIM
+                    }),
                 ),
                 // From deeper down: the danger color, underlined, so it
                 // reads as more than its glyph.
@@ -680,10 +684,6 @@ impl<'a> GameView<'a> {
                 ),
                 Span::styled(bug.kind.name(), Style::new().fg(p.status)),
                 Span::styled(format!(" {}/{max}", bug.hp), Style::new().fg(p.dim)),
-                Span::styled(
-                    if bug.out_of_depth { " deep" } else { "" },
-                    Style::new().fg(p.danger).add_modifier(Modifier::BOLD),
-                ),
             ]));
             let (text, danger) = describe(self.game.intent(id), player, self.game);
             let style = if danger {
@@ -691,7 +691,21 @@ impl<'a> GameView<'a> {
             } else {
                 Style::new().fg(p.dim)
             };
-            lines.push(Line::styled(format!("  {text}"), style));
+            // "deep" leads the plan line, where a long name can't push it
+            // off the sidebar.
+            let deep = if bug.out_of_depth {
+                Span::styled(
+                    "deep: ",
+                    Style::new().fg(p.danger).add_modifier(Modifier::BOLD),
+                )
+            } else {
+                Span::raw("")
+            };
+            lines.push(Line::from(vec![
+                Span::raw("  "),
+                deep,
+                Span::styled(text, style),
+            ]));
         }
         Paragraph::new(lines).render(inner, buf);
     }
@@ -1212,7 +1226,15 @@ pub fn describe_tile(game: &Game, at: Pos) -> String {
         parts.push(match e.kind {
             Kind::Player => "You".to_string(),
             Kind::LeakedBlock => "A leaked memory block".to_string(),
-            kind if !e.is_present() => format!("A {} that isn't there right now", kind.name()),
+            kind if !e.is_present() => format!(
+                "A {}{} that isn't there right now",
+                kind.name(),
+                if e.out_of_depth {
+                    " from deeper down"
+                } else {
+                    ""
+                }
+            ),
             kind => {
                 let (plan, _) = describe(game.intent(id), player, game);
                 format!(
@@ -1376,19 +1398,26 @@ mod tests {
     fn out_of_depth_bugs_are_marked() {
         let mut game = Game::sandbox(1).unwrap();
         let at = Pos::new(game.player_pos().x + 2, game.player_pos().y);
-        game.put_bug(Kind::Heisenbug, at, true);
+        game.put_bug(Kind::RaceCondition, at, true);
         game.apply(Action::Wait);
         let palette = Palette::new(ColorMode::TrueColor);
         let wide = draw(&game, 100, 30);
         let buf = wide.backend().buffer();
         // On the map; the sidebar draws the same glyph in the bug color.
         assert!(buf.content.iter().any(|c| {
-            c.symbol() == glyph_of(Kind::Heisenbug)
+            c.symbol() == glyph_of(Kind::RaceCondition)
                 && c.fg == palette.danger
                 && c.modifier.contains(Modifier::UNDERLINED)
         }));
+        // A long name keeps the whole mark in the sidebar.
         let text = rows(&wide).join("\n");
-        assert!(text.contains("Heisenbug 5/5 deep"), "{text}");
+        assert!(text.contains("Race Condition 4/4"), "{text}");
+        assert!(text.contains("deep: "), "{text}");
+        assert!(
+            describe_tile(&game, at).contains("from deeper down"),
+            "{}",
+            describe_tile(&game, at)
+        );
     }
 
     /// Seed 424 has an Infinite Loop walk into sight within 17 turns.
