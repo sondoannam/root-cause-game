@@ -11,7 +11,7 @@ mod browser {
     use ratzilla::ratatui::layout::Rect;
     use ratzilla::{DomBackend, WebRenderer};
     use root_cause_ui::{
-        ColorMode, Command, GameView, Key, Keymap, Mode, Mouse, MouseKind, Palette, Play,
+        ColorMode, Command, GameView, Key, Keymap, Mode, Mouse, MouseKind, Options, Palette, Play,
     };
     use wasm_bindgen::JsCast;
     use wasm_bindgen::closure::Closure;
@@ -19,6 +19,8 @@ mod browser {
 
     /// Where the keys file lives in the browser's local storage.
     const KEYS_ITEM: &str = "root-cause.keys";
+    /// Where the options file lives in the browser's local storage.
+    const OPTIONS_ITEM: &str = "root-cause.options";
 
     /// A DOM `keydown`, as the shared [`Key`].
     fn decode(event: &KeyboardEvent) -> Option<Key> {
@@ -99,6 +101,16 @@ mod browser {
                 Err(why) => play.note(format!("Saved keys: {why}; using the default keys.")),
             }
         }
+        if let Some(text) = storage
+            .as_ref()
+            .and_then(|s| s.get_item(OPTIONS_ITEM).ok().flatten())
+        {
+            let mut play = play.borrow_mut();
+            match Options::parse(&text) {
+                Ok(options) => play.set_options(options),
+                Err(why) => play.note(format!("Saved options: {why}; using the default options.")),
+            }
+        }
 
         // Keys are read on the whole window rather than through Ratzilla's
         // grid handler: Ratzilla 0.3.1 rebuilds the grid element after a
@@ -126,6 +138,14 @@ mod browser {
                         .is_some_and(|s| s.set_item(KEYS_ITEM, &text).is_ok());
                     if !saved {
                         play.note("Could not save keys; they last until you leave.".into());
+                    }
+                }
+                if let Some(text) = play.take_options_change() {
+                    let saved = storage
+                        .as_ref()
+                        .is_some_and(|s| s.set_item(OPTIONS_ITEM, &text).is_ok());
+                    if !saved {
+                        play.note("Could not save options; they last until you leave.".into());
                     }
                 }
             }

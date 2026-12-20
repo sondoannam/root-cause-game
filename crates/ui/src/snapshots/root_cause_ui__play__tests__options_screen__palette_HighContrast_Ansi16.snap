@@ -1,0 +1,16 @@
+---
+source: crates/ui/src/play.rs
+expression: roles
+---
+player LightYellow
+wall White
+floor Gray
+stairs LightGreen
+bug LightMagenta
+danger LightRed
+item LightCyan
+fire LightYellow
+flood LightBlue
+status White
+dim Gray
+hurt_tint None

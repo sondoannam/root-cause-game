@@ -3,6 +3,15 @@
 One entry per session, newest first, five lines at most: what changed, what was
 verified and how, what is next.
 
+## 2026-12-20: phase 3, accessibility
+
+- `o` options: motion (reduced holds hit marks still and drops the rest),
+  speed (slow/normal/fast effects and walks), colors (standard,
+  deuteranopia-safe, high contrast; each in 24-bit, 256 and 16 colors).
+  Saved to `options.conf` beside the keys file, or browser storage.
+- Verified: palette snapshots per scheme and terminal, still-mark and speed
+  tests, save/load tests; tmux run kept `colors = deuteranopia` on restart.
+
 ## 2026-12-20: phase 3, keys and help
 
 - `ui::Keymap`: every binding and its keys; `?` lists them and rebinds one

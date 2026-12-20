@@ -43,13 +43,15 @@ pub enum Binding {
     Look,
     /// Show the keys.
     Help,
+    /// Motion, speed and colors.
+    Options,
     /// Leave the game.
     Quit,
 }
 
 impl Binding {
     /// Every binding, in the order the help screen lists them.
-    pub const ALL: [Binding; 19] = [
+    pub const ALL: [Binding; 20] = [
         Binding::Move(Dir::N),
         Binding::Move(Dir::S),
         Binding::Move(Dir::W),
@@ -68,6 +70,7 @@ impl Binding {
         Binding::Reap,
         Binding::Look,
         Binding::Help,
+        Binding::Options,
         Binding::Quit,
     ];
 
@@ -92,6 +95,7 @@ impl Binding {
             Binding::Reap => "reap",
             Binding::Look => "look",
             Binding::Help => "help",
+            Binding::Options => "options",
             Binding::Quit => "quit",
         }
     }
@@ -110,6 +114,7 @@ impl Binding {
             Binding::Reap => "reap a defunct Zombie Process",
             Binding::Look => "look around",
             Binding::Help => "this list",
+            Binding::Options => "motion, speed and colors",
             Binding::Quit => "quit",
         }
     }
@@ -128,6 +133,7 @@ impl Binding {
             Binding::Drop => Command::OpenDrop,
             Binding::Look => Command::Look,
             Binding::Help => Command::Help,
+            Binding::Options => Command::Options,
             Binding::Quit => Command::Quit,
         }
     }
@@ -187,7 +193,7 @@ impl Default for Keymap {
     /// vi-keys (`hjkl`, `yubn`), arrows and the number row to move; `.` or
     /// `5` waits, `>` descends, `x` explores, `g` or `,` picks up, `i` or `a`
     /// uses, `t` throws, `d` drops, `r` reaps, `;` looks, `?` shows the
-    /// keys, `q`, Esc or Ctrl+C quit.
+    /// keys, `o` the options, `q`, Esc or Ctrl+C quit.
     fn default() -> Self {
         use Key::{Char as C, CtrlC, Down, Esc, Left, Right, Up};
         let keys = Binding::ALL
@@ -212,6 +218,7 @@ impl Default for Keymap {
                     Binding::Reap => vec![C('r')],
                     Binding::Look => vec![C(';')],
                     Binding::Help => vec![C('?')],
+                    Binding::Options => vec![C('o')],
                     Binding::Quit => vec![C('q'), Esc, CtrlC],
                 };
                 (b, keys)
@@ -427,7 +434,7 @@ mod tests {
     #[test]
     fn the_defaults_match_the_old_keymap() {
         let map = Keymap::default();
-        for c in "hjklyubn.5>xg,iatdr;?q12346789".chars() {
+        for c in "hjklyubn.5>xg,iatdr;?oq12346789".chars() {
             assert!(map.command(Key::Char(c)).is_some(), "{c}");
         }
         assert_eq!(

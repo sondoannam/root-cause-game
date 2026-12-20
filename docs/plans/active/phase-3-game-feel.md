@@ -83,7 +83,10 @@ help, accessibility options.
   terminal, SSH (SGR reports) and browser.
 - [x] Keybinds and help: `?` screen rebinds in game on every surface; keys
   file for the terminal, local storage in the browser, per session over SSH.
-- [ ] Accessibility options.
+- [x] Accessibility options: `o` screen for motion, speed and colors; saved
+  like the keys. Reduced motion keeps a hit's mark, still, until the next
+  key; flights, trails, bursts, tints and flicker are left out, since their
+  results stay on the map and in the log.
 
 ## Validation
 

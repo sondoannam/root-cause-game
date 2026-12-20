@@ -11,6 +11,7 @@ mod input;
 mod keymap;
 mod light;
 mod log;
+mod options;
 mod palette;
 mod play;
 mod view;
@@ -19,6 +20,7 @@ pub use fx::{Effect, Effects, FrameRate, Motion, SSH_FRAME_BUDGET};
 pub use input::{Command, Key, Mouse, MouseKind, command_for};
 pub use keymap::{Binding, Keymap, key_name};
 pub use log::{LOG_CAPACITY, Message, MessageLog};
+pub use options::{Options, Scheme, Setting, Speed};
 pub use palette::{ColorMode, Palette};
 pub use play::{Flow, Goal, MenuPurpose, Mode, Play, slot_letter};
 pub use view::{

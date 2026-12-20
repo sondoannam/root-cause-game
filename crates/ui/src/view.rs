@@ -13,6 +13,7 @@ use crate::fx::{Effect, Effects, FrameRate, Tone};
 use crate::keymap::{Binding, Keymap, key_name};
 use crate::light::Light;
 use crate::log::MessageLog;
+use crate::options::{Options, Setting};
 use crate::palette::Palette;
 use crate::play::{MenuPurpose, Mode, Play, slot_letter};
 
@@ -38,6 +39,7 @@ pub struct GameView<'a> {
     look: Option<(Pos, bool)>,
     keymap: Option<&'a Keymap>,
     help_note: Option<&'a str>,
+    options: Option<Options>,
     mode: Mode,
     palette: Palette,
     quit_hint: bool,
@@ -53,6 +55,7 @@ impl<'a> GameView<'a> {
             look: None,
             keymap: None,
             help_note: None,
+            options: None,
             mode: Mode::Play,
             palette,
             quit_hint: true,
@@ -71,7 +74,11 @@ impl<'a> GameView<'a> {
             keymap: Some(play.keymap()),
             help_note: play.help_note(),
             mode: play.mode(),
-            ..Self::new(play.game(), palette)
+            options: Some(play.options()),
+            ..Self::new(
+                play.game(),
+                Palette::scheme(palette.mode, play.options().colors),
+            )
         }
     }
 
@@ -560,6 +567,52 @@ impl<'a> GameView<'a> {
         Paragraph::new(lines).render(area, buf);
     }
 
+    fn render_options(&self, selected: usize, area: Rect, buf: &mut Buffer) {
+        let p = self.palette;
+        let options = self.options.unwrap_or_default();
+        ratatui::widgets::Clear.render(area, buf);
+        let mut lines = vec![Line::styled(
+            "Options",
+            Style::new().fg(p.status).add_modifier(Modifier::BOLD),
+        )];
+        for (i, setting) in Setting::ALL.iter().enumerate() {
+            let mut name = Style::new().fg(p.status);
+            if i == selected {
+                name = name.add_modifier(Modifier::REVERSED);
+            }
+            let mut spans = vec![Span::styled(format!(" {:<8} ", setting.name()), name)];
+            let current = options.value(*setting);
+            for choice in setting.choices() {
+                let style = if *choice == current {
+                    Style::new().fg(p.player).add_modifier(Modifier::BOLD)
+                } else {
+                    Style::new().fg(p.dim)
+                };
+                let text = if *choice == current {
+                    format!("[{choice}]")
+                } else {
+                    format!(" {choice} ")
+                };
+                spans.push(Span::styled(text, style));
+            }
+            lines.push(Line::from(spans));
+        }
+        lines.push(Line::default());
+        // A sample of every role, so a color scheme can be judged here.
+        lines.push(Line::from(vec![
+            Span::styled(" @ you ", Style::new().fg(p.player)),
+            Span::styled(" b bug ", Style::new().fg(p.bug)),
+            Span::styled(" ! item ", Style::new().fg(p.item)),
+            Span::styled(" ^ fire ", Style::new().fg(p.fire)),
+            Span::styled(" > stairs ", Style::new().fg(p.stairs)),
+        ]));
+        lines.push(Line::styled(
+            "up/down choose, left/right change, Esc closes",
+            Style::new().fg(p.item),
+        ));
+        Paragraph::new(lines).render(area, buf);
+    }
+
     fn render_sidebar(&self, area: Rect, buf: &mut Buffer) {
         let p = self.palette;
         for y in area.top()..area.bottom() {
@@ -1009,6 +1062,13 @@ impl Widget for GameView<'_> {
                 ..area
             };
             self.render_help(selected, rebinding, help_area, buf);
+        }
+        if let Mode::Options { selected } = self.mode {
+            let options_area = Rect {
+                height: area.height - 1,
+                ..area
+            };
+            self.render_options(selected, options_area, buf);
         }
     }
 }

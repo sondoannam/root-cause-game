@@ -265,7 +265,7 @@
         "Reduced motion turns every effect static",
         "Options persist"
       ],
-      "passes": false
+      "passes": true
     }
   ]
 }

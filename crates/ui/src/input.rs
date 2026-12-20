@@ -60,6 +60,8 @@ pub enum Command {
     Look,
     /// Show every key, and change them.
     Help,
+    /// Show the options: motion, speed, colors.
+    Options,
     /// Leave the game.
     Quit,
 }

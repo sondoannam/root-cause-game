@@ -9,6 +9,7 @@
 //! effect: the session skips whatever is in flight before it acts
 //! (decision 0007).
 
+use crate::options::Speed;
 use root_cause_core::rng::{GameRng, Stream};
 use root_cause_core::{Dir, Event, Game, ItemKind, Pos};
 
@@ -187,9 +188,13 @@ pub struct Effects {
     motion: Motion,
     now: u64,
     running: Vec<Running>,
+    /// Under still motion, the hit marks of the last action: they stay,
+    /// unmoving, until the next key.
+    held: Vec<Effect>,
     cut: u32,
     cosmetic: GameRng,
     seed: u64,
+    speed: Speed,
 }
 
 impl Default for Effects {
@@ -206,9 +211,11 @@ impl Effects {
             motion: Motion::Full,
             now: 0,
             running: Vec::new(),
+            held: Vec::new(),
             cut: 0,
             cosmetic: GameRng::new(0, Stream::Cosmetic),
             seed: 0,
+            speed: Speed::Normal,
         }
     }
 
@@ -229,6 +236,17 @@ impl Effects {
         self.rate = rate;
     }
 
+    /// How fast effects play.
+    pub const fn speed(&self) -> Speed {
+        self.speed
+    }
+
+    /// Plays effects slower or faster. The frame rate stays the same; an
+    /// effect just takes more or fewer frames.
+    pub const fn set_speed(&mut self, speed: Speed) {
+        self.speed = speed;
+    }
+
     /// Whether effects move.
     pub const fn motion(&self) -> Motion {
         self.motion
@@ -237,9 +255,8 @@ impl Effects {
     /// Sets whether effects move. Going still drops what is in flight.
     pub fn set_motion(&mut self, motion: Motion) {
         self.motion = motion;
-        if motion == Motion::Still {
-            self.running.clear();
-        }
+        self.running.clear();
+        self.held.clear();
     }
 
     /// Starts `effect` at the next tick.
@@ -255,18 +272,31 @@ impl Effects {
             .running
             .iter()
             .any(|r| r.started.is_none() && r.effect == effect && r.delay == delay);
-        if self.motion == Motion::Full && !queued {
-            self.running.push(Running {
+        match self.motion {
+            Motion::Full if queued => {}
+            Motion::Full => self.running.push(Running {
                 effect,
                 started: None,
                 delay,
-            });
+            }),
+            // The static form of a hit: its mark, held still. Everything
+            // else either leaves its result on the map (a landed item, a
+            // gone bug) or is only movement.
+            Motion::Still => {
+                if let Effect::HitFlash { at, .. } = effect {
+                    let mark = Effect::HitFlash { at, player: false };
+                    if !self.held.contains(&mark) {
+                        self.held.push(mark);
+                    }
+                }
+            }
         }
     }
 
-    /// Drops every effect in flight: a key was pressed.
+    /// Drops every effect in flight and every held mark: a key was pressed.
     pub fn skip(&mut self) {
         self.running.clear();
+        self.held.clear();
     }
 
     /// Drops every effect in flight because its frame was too costly to
@@ -286,10 +316,10 @@ impl Effects {
     /// Moves the clock to `now_ms`: new effects start, finished ones go.
     pub fn tick(&mut self, now_ms: u64) {
         self.now = now_ms;
-        let rate = self.rate;
+        let (rate, speed) = (self.rate, self.speed);
         self.running.retain_mut(|r| {
             let started = *r.started.get_or_insert(now_ms);
-            rate.frame(now_ms.saturating_sub(started)) < r.delay + r.effect.frames()
+            rate.frame(speed.scale(now_ms.saturating_sub(started))) < r.delay + r.effect.frames()
         });
     }
 
@@ -302,13 +332,16 @@ impl Effects {
     /// The effects to draw now, each with the frame it is on. An effect
     /// pushed since the last tick is on frame 0; one still waiting out its
     /// delay is left out.
+    /// Held marks are always on frame 0.
     pub fn active(&self) -> impl Iterator<Item = (Effect, u64)> + '_ {
-        self.running.iter().filter_map(|r| {
-            let elapsed = r
-                .started
-                .map_or(0, |s| self.rate.frame(self.now.saturating_sub(s)));
+        let held = self.held.iter().map(|e| (*e, 0));
+        held.chain(self.running.iter().filter_map(|r| {
+            let elapsed = r.started.map_or(0, |s| {
+                self.rate
+                    .frame(self.speed.scale(self.now.saturating_sub(s)))
+            });
             elapsed.checked_sub(r.delay).map(|frame| (r.effect, frame))
-        })
+        }))
     }
 
     /// Whether the fire on `at` shows its other flame now. Flames change
@@ -317,7 +350,7 @@ impl Effects {
         if self.motion == Motion::Still {
             return false;
         }
-        let phase = self.rate.frame(self.now) * 10 / u64::from(self.rate.fps);
+        let phase = self.rate.frame(self.speed.scale(self.now)) * 10 / u64::from(self.rate.fps);
         let tile = (u64::from(at.x.unsigned_abs()) << 32) | u64::from(at.y.unsigned_abs());
         mix(self.seed ^ phase, tile).is_multiple_of(4)
     }
@@ -480,6 +513,27 @@ mod tests {
     }
 
     #[test]
+    fn still_motion_holds_a_hit_mark_until_the_next_key() {
+        let mut fx = Effects::default();
+        fx.set_motion(Motion::Still);
+        let at = Pos::new(2, 3);
+        fx.push(Effect::HitFlash { at, player: true });
+        fx.push(Effect::Hurt);
+        fx.push(Effect::Trail {
+            from: Pos::new(0, 0),
+            to: at,
+        });
+        let still = Effect::HitFlash { at, player: false };
+        for now in [0, 1_000, 60_000] {
+            fx.tick(now);
+            assert_eq!(fx.active().collect::<Vec<_>>(), vec![(still, 0)]);
+            assert!(!fx.is_busy(), "nothing to redraw for");
+        }
+        fx.skip();
+        assert_eq!(fx.active().count(), 0);
+    }
+
+    #[test]
     fn a_clock_that_goes_back_does_not_panic() {
         let mut fx = Effects::default();
         fx.push(FLASH);
@@ -598,5 +652,22 @@ mod tests {
             at: me,
             player: true
         }));
+    }
+
+    #[test]
+    fn speed_stretches_and_squeezes_effects() {
+        let lasts = |speed| {
+            let mut fx = Effects::new(FrameRate::SSH);
+            fx.set_speed(speed);
+            fx.push(FLASH);
+            fx.tick(0);
+            (0..1_000).step_by(10).find(|t| {
+                fx.tick(*t);
+                !fx.is_busy()
+            })
+        };
+        assert_eq!(lasts(Speed::Normal), Some(100));
+        assert_eq!(lasts(Speed::Slow), Some(200));
+        assert_eq!(lasts(Speed::Fast), Some(50));
     }
 }

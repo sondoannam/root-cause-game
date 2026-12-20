@@ -1,0 +1,16 @@
+---
+source: crates/ui/src/play.rs
+expression: roles
+---
+player Rgb(255, 214, 102)
+wall Rgb(118, 132, 150)
+floor Rgb(58, 66, 78)
+stairs Rgb(120, 220, 160)
+bug Rgb(235, 110, 200)
+danger Rgb(255, 95, 95)
+item Rgb(110, 190, 255)
+fire Rgb(255, 176, 64)
+flood Rgb(130, 180, 255)
+status Rgb(210, 220, 230)
+dim Rgb(120, 130, 140)
+hurt_tint Some(Rgb(72, 14, 18))
