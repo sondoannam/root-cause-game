@@ -912,7 +912,9 @@ mod tests {
             }
             play
         };
-        let play = (0..20)
+        // Seeds from the first that won under rules v3, so the test stays
+        // quick; a rules change that moves it widens the search.
+        let play = (73..200)
             .map(walk)
             .find(|p| p.game().outcome() == Some(root_cause_core::Outcome::Won))
             .expect("some seed is a win for a player who knows the way");

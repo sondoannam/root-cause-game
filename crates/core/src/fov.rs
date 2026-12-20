@@ -6,7 +6,7 @@
 //! player, and the reverse (design pillar "death is your fault").
 
 use crate::geom::Pos;
-use crate::map::{Map, Tile};
+use crate::map::Map;
 
 /// How far the player sees, in cells (Euclidean, compared with integers).
 pub const FOV_RADIUS: i32 = 10;
@@ -194,7 +194,7 @@ struct Scan<'a> {
 impl Scan<'_> {
     fn is_wall(&self, depth: i32, col: i32) -> bool {
         let p = self.quadrant.transform(self.origin, depth, col);
-        self.map.tile(p) == Tile::Wall || (self.blocks)(p)
+        !self.map.tile(p).is_walkable() || (self.blocks)(p)
     }
 
     fn in_radius(&self, depth: i32, col: i32) -> bool {

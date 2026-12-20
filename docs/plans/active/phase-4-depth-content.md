@@ -153,8 +153,11 @@ earlier step moves them.
   every shaft, so no walk has to ride one) and Kernel space (hurts all but
   the player under sudo; never on the way to the stairs, nothing spawns in
   it). Legacy's hazard came with its generator. RULES_VERSION 2.
-- [ ] p4-layers, part 2b: the door hazards: API Gateway rate limits,
-  Services timeouts, Database locked rooms.
+- [x] p4-layers, part 2b: doors. API Gateway doorways are rate limited
+  (three turns of traffic, then shut five turns once clear); up to three
+  Services doors time out for good 150 turns after arrival, chosen so the
+  stairs and every room stay reachable without them. RULES_VERSION 3.
+- [ ] p4-layers, part 2c: Database locked rooms.
 
 ## Validation
 

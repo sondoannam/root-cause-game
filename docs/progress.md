@@ -3,6 +3,13 @@
 One entry per session, newest first, five lines at most: what changed, what was
 verified and how, what is next.
 
+## 2026-12-21: phase 4, doors
+
+- `core::door`: rate-limited doors on the API Gateway, timeout doors on
+  Services; shut doors block movement and sight; look, log and sidebar say
+  how long. Verified: door tests, 1,000 seeds per layer with timeout doors
+  shut, bot 72/300 and explore 7/300, 0 stuck. Next: Database locked rooms.
+
 ## 2026-12-21: phase 4, conveyors and Kernel space
 
 - Queue lanes carry riders a tile a turn (crossings at shafts); Kernel space

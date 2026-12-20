@@ -38,6 +38,10 @@ own map shape, and some rooms are vaults with loot behind a single door.
 The Message Queue's lanes are conveyors (`»` `«`) that carry whoever stands
 on them a tile each turn; cross where the shafts come in. Kernel space (`%`)
 hurts anything that isn't root, so run sudo first or lure bugs into it.
+The API Gateway's doors (`/`) are rate limited: after three turns of traffic
+they shut (`+`) for five once the doorway is clear. On Services a few doors
+time out 150 turns after you arrive (the sidebar counts down); they are
+never the only way on.
 Take the stairs on depth 8 to win (for now; the Root Cause itself comes later
 in phase 4). Every bug shows its next move on the map (`+` step,
 `!` hit, `*` blink, `~` leak) and, on screens 70 columns or wider, in a

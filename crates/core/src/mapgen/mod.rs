@@ -10,7 +10,8 @@ mod grid;
 mod lanes;
 mod vaults;
 
-use crate::geom::Pos;
+use crate::door::DoorKind;
+use crate::geom::{Dir, Pos};
 use crate::layer::Layer;
 use crate::map::{Map, Tile};
 use crate::rng::GameRng;
@@ -33,6 +34,8 @@ pub struct Level {
     pub stairs: Pos,
     /// Where vaults keep their loot: one tile inside each vault.
     pub vaults: Vec<Pos>,
+    /// Doors that answer back, in reading order.
+    pub doors: Vec<(Pos, DoorKind)>,
 }
 
 /// An axis-aligned rectangle of cells, `x..x+w` by `y..y+h`.
@@ -130,7 +133,71 @@ pub fn generate_layer(rng: &mut GameRng, layer: Layer) -> Level {
         Layer::RootCause => return arena::generate(),
     };
     vaults::place(rng, &mut level);
+    match layer {
+        Layer::ApiGateway => {
+            for p in doorways(&level) {
+                level.map.set(p, Tile::Door);
+                level.doors.push((p, DoorKind::RateLimit));
+            }
+        }
+        Layer::Services => timeouts(rng, &mut level),
+        _ => {}
+    }
     level
+}
+
+/// Most doors a Services depth gets that time out.
+const TIMEOUT_DOORS: usize = 3;
+
+/// Turns up to [`TIMEOUT_DOORS`] doorways into doors that time out, but only
+/// ones the level can lose: with all of them shut, the stairs and every
+/// room still connect to the start.
+fn timeouts(rng: &mut GameRng, level: &mut Level) {
+    let mut candidates = doorways(level);
+    let mut chosen: Vec<Pos> = Vec::new();
+    while chosen.len() < TIMEOUT_DOORS && !candidates.is_empty() {
+        let n = u32::try_from(candidates.len()).unwrap_or(1);
+        let p = candidates.swap_remove(rng.below(n) as usize);
+        let mut shut = level.map.clone();
+        for q in chosen.iter().chain([&p]) {
+            shut.set(*q, Tile::ShutDoor);
+        }
+        let dist = distances_from(&shut, level.start);
+        let reached = |q: Pos| dist[index(&shut, q)] != u32::MAX;
+        if reached(level.stairs) && level.rooms.iter().all(|r| reached(r.center())) {
+            chosen.push(p);
+        }
+    }
+    chosen.sort_by_key(|p| (p.y, p.x));
+    for p in chosen {
+        level.map.set(p, Tile::Door);
+        level.doors.push((p, DoorKind::Timeout));
+    }
+}
+
+/// One-tile gaps where a corridor meets a room: plain floor outside every
+/// room, next to one, with wall on both sides across the way through. In
+/// reading order.
+fn doorways(level: &Level) -> Vec<Pos> {
+    let map = &level.map;
+    let in_room = |p: Pos| level.rooms.iter().any(|r| r.contains(p));
+    let wall = |p: Pos| map.tile(p) == Tile::Wall;
+    let mut found = Vec::new();
+    for y in 1..map.height() - 1 {
+        for x in 1..map.width() - 1 {
+            let p = Pos::new(x, y);
+            if map.tile(p) != Tile::Floor || in_room(p) || p == level.start || p == level.stairs {
+                continue;
+            }
+            let [n, s, e, w] = [Dir::N, Dir::S, Dir::E, Dir::W].map(|d| p.step(d));
+            let gap = (wall(e) && wall(w) && (in_room(n) || in_room(s)))
+                || (wall(n) && wall(s) && (in_room(e) || in_room(w)));
+            if gap {
+                found.push(p);
+            }
+        }
+    }
+    found
 }
 
 /// Generates a Frontend level of `width` by `height` (at least 24 by 16).
@@ -198,6 +265,7 @@ fn finish(mut map: Map, mut rooms: Vec<Rect>) -> Level {
         start,
         stairs,
         vaults: Vec::new(),
+        doors: Vec::new(),
     }
 }
 
@@ -487,6 +555,38 @@ mod tests {
             .map(|p| (p, l.map.tile(p)))
             .collect();
         let has = |t: Tile| tiles.iter().any(|(_, x)| *x == t);
+        // Doors: rate-limited on the API Gateway, timing out on Services,
+        // nowhere else, and each listed one is a door tile.
+        for (p, kind) in &l.doors {
+            assert_eq!(l.map.tile(*p), Tile::Door, "{what}: door at {p:?}");
+            let want = match layer {
+                Layer::ApiGateway => DoorKind::RateLimit,
+                Layer::Services => DoorKind::Timeout,
+                _ => panic!("{what}: doors on {layer:?}"),
+            };
+            assert_eq!(*kind, want, "{what}");
+        }
+        let door_tiles = tiles.iter().filter(|(_, t)| *t == Tile::Door).count();
+        assert_eq!(door_tiles, l.doors.len(), "{what}: stray door tiles");
+        if layer == Layer::ApiGateway {
+            assert!(!l.doors.is_empty(), "{what}: no rate limits");
+        }
+        // With every timeout door shut, the stairs and rooms still connect.
+        let mut shut = l.map.clone();
+        for (p, _) in &l.doors {
+            if layer == Layer::Services {
+                shut.set(*p, Tile::ShutDoor);
+            }
+        }
+        let dist = distances_from(&shut, l.start);
+        assert_ne!(dist[index(&shut, l.stairs)], u32::MAX, "{what}: timed out");
+        for r in &l.rooms {
+            assert_ne!(
+                dist[index(&shut, r.center())],
+                u32::MAX,
+                "{what}: room shut off"
+            );
+        }
         let conveyors = has(Tile::ConveyorEast) || has(Tile::ConveyorWest);
         assert_eq!(conveyors, layer == Layer::MessageQueue, "{what}: conveyors");
         if layer != Layer::Kernel {
