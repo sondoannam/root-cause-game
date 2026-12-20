@@ -225,6 +225,24 @@ impl MessageLog {
                     format!("This depth's doors time out in {turns} turns."),
                     true,
                 ),
+                Event::Overflowed { at, .. } if seen(at) => self.push(
+                    "The Stack Overflow overflows onto everything next to it!".into(),
+                    at.chebyshev(game.player_pos()) <= 1,
+                ),
+                Event::Burst { at, .. } if seen(at) => self.push(
+                    "The Timeout goes off!".into(),
+                    at.chebyshev(game.player_pos()) <= 2,
+                ),
+                Event::Spun { .. } => self.push(
+                    "The Spinlock holds you for a turn. Your next step is free.".into(),
+                    true,
+                ),
+                Event::Collected { at, .. } if seen(at) => {
+                    self.push("The Garbage Collector eats something.".into(), false);
+                }
+                Event::Rotted { at } if seen(at) => {
+                    self.push("A wall rots into legacy floor.".into(), false);
+                }
                 Event::OutOfDepth { kind, .. } => self.push(
                     format!(
                         "Warning: a {} from deeper down is on this depth.",
@@ -253,6 +271,10 @@ impl MessageLog {
                     }
                 }
                 Event::Moved { .. }
+                | Event::Overflowed { .. }
+                | Event::Burst { .. }
+                | Event::Collected { .. }
+                | Event::Rotted { .. }
                 | Event::Conveyed { .. }
                 | Event::DoorShut { .. }
                 | Event::DoorOpened { .. }

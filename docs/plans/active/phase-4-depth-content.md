@@ -172,6 +172,10 @@ earlier step moves them.
   only phase 1 and 2 kinds that means depths 2 and 3; bestiary A and B add
   kinds down to depth 7. RULES_VERSION 5. Bot 18/100, explore 0/100:
   balance is p4-balance's job.
+- [x] p4-bestiary-a: Stack Overflow, Timeout, Merge Conflict, Priority
+  Inversion, Spinlock, Buffer Overflow, Garbage Collector, Bit Rot, each
+  with a rule test, glyph, stack frame and sidebar line. RULES_VERSION 6.
+  Bot 20/300, explore 0/300, 0 stuck.
 
 ## Validation
 

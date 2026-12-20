@@ -58,7 +58,41 @@ pub enum Kind {
     /// Chases the player. Killed, it lies defunct and rises again unless the
     /// player reaps it.
     ZombieProcess,
+    /// Chases and hits. Every blow it takes in melee stacks a frame; the
+    /// [`OVERFLOW_FRAMES`]th overflows and hits everything next to it.
+    StackOverflow,
+    /// Chases with a countdown over its head; at zero it hits everything
+    /// within two tiles, then starts again. Hitting it resets nothing.
+    Timeout,
+    /// Doesn't chase: it copies each step the player takes, the other way
+    /// round. Hits when next to the player.
+    MergeConflict,
+    /// Acts only on turns the player hits something else.
+    PriorityInversion,
+    /// Chases; next to the player it holds them in place until they hit
+    /// something or wait a turn.
+    Spinlock,
+    /// Chases; its blows carry on to the tile behind the target.
+    BufferOverflow,
+    /// Eats items on the floor, leaked blocks and defunct zombies; keeps
+    /// away from the player and fights only when cornered.
+    GarbageCollector,
+    /// Chases; walls next to where it walks rot into legacy floor.
+    BitRot,
 }
+
+/// Melee blows a Stack Overflow takes before it overflows.
+pub const OVERFLOW_FRAMES: u8 = 4;
+/// What an overflow deals to everything next to it.
+pub const OVERFLOW_DAMAGE: i32 = 4;
+/// Actions a Timeout counts down before it goes off.
+pub const TIMEOUT_FUSE: u8 = 6;
+/// What a Timeout deals to everything within two tiles when it goes off.
+pub const TIMEOUT_DAMAGE: i32 = 5;
+/// How far a Timeout's blast reaches.
+pub const TIMEOUT_REACH: i32 = 2;
+/// Chance, out of 3, that a wall next to a Bit Rot's new tile rots.
+pub const ROT_CHANCE: u32 = 1;
 
 /// When and how a kind spawns: the first depth it can appear on, what it
 /// costs the depth's threat budget, and how often it is picked among the
@@ -75,7 +109,7 @@ pub struct Spawn {
 
 impl Kind {
     /// Every kind that spawns, in a fixed order.
-    pub const SPAWNED: [Kind; 10] = [
+    pub const SPAWNED: [Kind; 18] = [
         Kind::InfiniteLoop,
         Kind::NullPointer,
         Kind::MemoryLeak,
@@ -86,6 +120,14 @@ impl Kind {
         Kind::Deadlock,
         Kind::ForkBomb,
         Kind::ZombieProcess,
+        Kind::StackOverflow,
+        Kind::Timeout,
+        Kind::MergeConflict,
+        Kind::PriorityInversion,
+        Kind::Spinlock,
+        Kind::BufferOverflow,
+        Kind::GarbageCollector,
+        Kind::BitRot,
     ];
 
     /// How it spawns; `None` for the player and leaked blocks.
@@ -99,6 +141,12 @@ impl Kind {
             Kind::RaceCondition | Kind::Deadlock => (4, 5, 1),
             Kind::ForkBomb => (4, 4, 1),
             Kind::ZombieProcess => (4, 3, 1),
+            Kind::StackOverflow | Kind::Timeout => (3, 3, 1),
+            Kind::MergeConflict => (4, 2, 1),
+            Kind::PriorityInversion => (4, 3, 1),
+            Kind::Spinlock | Kind::BufferOverflow => (5, 3, 1),
+            Kind::GarbageCollector => (6, 1, 1),
+            Kind::BitRot => (7, 2, 2),
         };
         Some(Spawn {
             first_depth,
@@ -198,6 +246,48 @@ impl Kind {
                 attack_max: 3,
                 speed: 100,
             },
+            Kind::StackOverflow => Stats {
+                max_hp: 16,
+                attack_min: 1,
+                attack_max: 2,
+                speed: 100,
+            },
+            Kind::Timeout => Stats {
+                max_hp: 6,
+                attack_min: 0,
+                attack_max: 0,
+                speed: 100,
+            },
+            Kind::MergeConflict => Stats {
+                max_hp: 7,
+                attack_min: 2,
+                attack_max: 3,
+                speed: 100,
+            },
+            Kind::PriorityInversion => Stats {
+                max_hp: 6,
+                attack_min: 3,
+                attack_max: 5,
+                speed: 100,
+            },
+            Kind::Spinlock | Kind::BufferOverflow => Stats {
+                max_hp: 6,
+                attack_min: if matches!(self, Kind::Spinlock) { 1 } else { 2 },
+                attack_max: if matches!(self, Kind::Spinlock) { 2 } else { 3 },
+                speed: 100,
+            },
+            Kind::GarbageCollector => Stats {
+                max_hp: 8,
+                attack_min: 2,
+                attack_max: 4,
+                speed: 100,
+            },
+            Kind::BitRot => Stats {
+                max_hp: 5,
+                attack_min: 1,
+                attack_max: 3,
+                speed: 100,
+            },
         }
     }
 
@@ -216,6 +306,14 @@ impl Kind {
             Kind::Deadlock => "Deadlock",
             Kind::ForkBomb => "Fork Bomb",
             Kind::ZombieProcess => "Zombie Process",
+            Kind::StackOverflow => "Stack Overflow",
+            Kind::Timeout => "Timeout",
+            Kind::MergeConflict => "Merge Conflict",
+            Kind::PriorityInversion => "Priority Inversion",
+            Kind::Spinlock => "Spinlock",
+            Kind::BufferOverflow => "Buffer Overflow",
+            Kind::GarbageCollector => "Garbage Collector",
+            Kind::BitRot => "Bit Rot",
         }
     }
 }
@@ -273,6 +371,25 @@ pub enum Ai {
         /// Where the copy goes, chosen and shown one action ahead.
         spot: Option<Pos>,
     },
+    /// Chases and hits when adjacent; what else it does is its kind's.
+    Chase,
+    /// A Stack Overflow: chases, with `frames` blows stacked so far.
+    Stack {
+        /// Melee blows taken since it last overflowed.
+        frames: u8,
+    },
+    /// A Timeout: chases, going off when `left` runs out.
+    Countdown {
+        /// Actions left before it goes off.
+        left: u8,
+    },
+    /// A Merge Conflict: copies the player's steps the other way round.
+    Mirror,
+    /// A Priority Inversion: acts only when the player hits something else.
+    Inversion,
+    /// A Garbage Collector: eats what lies around, keeps away from the
+    /// player.
+    Collect,
     /// Chases the player while alive; once killed, `defunct` counts the
     /// actions until it rises.
     Zombie {
@@ -325,6 +442,15 @@ pub enum IntentKind {
         /// Actions left before it gets up.
         actions_left: u8,
     },
+    /// A Timeout going off on this action: hits everything within two
+    /// tiles of `target`, its own tile.
+    Burst,
+    /// Waits for something; `target` is its own tile. A Merge Conflict
+    /// waits for the player to step, a Priority Inversion for the player to
+    /// hit something else.
+    Idle,
+    /// A Garbage Collector eating what lies on the tile.
+    Collect,
 }
 
 impl Ai {

@@ -3,6 +3,13 @@
 One entry per session, newest first, five lines at most: what changed, what was
 verified and how, what is next.
 
+## 2026-12-21: phase 4, bestiary A
+
+- Eight new bugs (Stack Overflow, Timeout, Merge Conflict, Priority
+  Inversion, Spinlock, Buffer Overflow, Garbage Collector, Bit Rot).
+  Verified: one rule test each, bestiary updated, bot 20/300 and explore
+  0/300 with 0 stuck. Next: bestiary B.
+
 ## 2026-12-21: phase 4, threat budget
 
 - Bugs spawn from a per-depth budget; one in four depths from 2 down tries

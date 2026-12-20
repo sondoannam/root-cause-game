@@ -9,7 +9,8 @@ use slotmap::{SlotMap, new_key_type};
 
 pub use crate::actor::{ACTION_COST, Ai, Intent, IntentKind, Kind, Stats};
 use crate::actor::{
-    BLINK_CHARGE, BLINK_RADIUS, FORK_FUSE, MAX_FORK_BOMBS, MAX_LEAK_BLOCKS, Spawn, ZOMBIE_RISE,
+    BLINK_CHARGE, BLINK_RADIUS, FORK_FUSE, MAX_FORK_BOMBS, MAX_LEAK_BLOCKS, OVERFLOW_DAMAGE,
+    OVERFLOW_FRAMES, ROT_CHANCE, Spawn, TIMEOUT_DAMAGE, TIMEOUT_FUSE, TIMEOUT_REACH, ZOMBIE_RISE,
 };
 use crate::dijkstra::DijkstraMap;
 use crate::door::{Door, DoorKind, RATE_COOLDOWN, RATE_LIMIT, TIMEOUT_TURNS, TIMEOUT_WARNING};
@@ -60,6 +61,22 @@ impl Entity {
             self.ai,
             Ai::Flaky { here: false } | Ai::Zombie { defunct: Some(_) }
         )
+    }
+
+    /// A Stack Overflow's stacked frames.
+    pub const fn frames(&self) -> Option<u8> {
+        match self.ai {
+            Ai::Stack { frames } => Some(frames),
+            _ => None,
+        }
+    }
+
+    /// Actions before a Timeout goes off.
+    pub const fn countdown(&self) -> Option<u8> {
+        match self.ai {
+            Ai::Countdown { left } => Some(left),
+            _ => None,
+        }
     }
 
     /// Whether it is a Zombie Process lying dead, waiting to rise.
@@ -261,6 +278,37 @@ pub enum Event {
         /// What it is.
         kind: Kind,
         /// Where it waits.
+        at: Pos,
+    },
+    /// A Stack Overflow overflowed onto everything next to it.
+    Overflowed {
+        /// Which one.
+        entity: EntityId,
+        /// Where it stood.
+        at: Pos,
+    },
+    /// A Timeout went off.
+    Burst {
+        /// Which one.
+        entity: EntityId,
+        /// Where it stood.
+        at: Pos,
+    },
+    /// A Spinlock held the player in place for a turn.
+    Spun {
+        /// The Spinlock.
+        entity: EntityId,
+    },
+    /// A Garbage Collector ate what lay on a tile.
+    Collected {
+        /// Which one.
+        entity: EntityId,
+        /// Where.
+        at: Pos,
+    },
+    /// A wall rotted into legacy floor.
+    Rotted {
+        /// Where.
         at: Pos,
     },
     /// A NullPointer jumped across the map.
@@ -566,6 +614,18 @@ pub struct Game {
     arrived: u32,
     /// Database transaction rooms on this depth.
     locks: Vec<Rect>,
+    /// The step the player took this turn, for Merge Conflicts to mirror.
+    mirrored: Option<Dir>,
+    /// Bugs that already did their once-a-turn thing this turn: a Merge
+    /// Conflict's copy of the player's step, a Timeout's tick. A bug that
+    /// gets two actions in one turn (haste, or a player wading) does it
+    /// once, so a step is copied once and a blast is always shown first.
+    once: Vec<EntityId>,
+    /// What the player hit this turn, for Priority Inversions.
+    struck: Option<EntityId>,
+    /// Whether a Spinlock lets the player go: after a wait or a blow, until
+    /// the next step.
+    unspun: bool,
 }
 
 impl Game {
@@ -599,6 +659,10 @@ impl Game {
             doors: BTreeMap::new(),
             arrived: 0,
             locks: Vec::new(),
+            mirrored: None,
+            once: Vec::new(),
+            struck: None,
+            unspun: true,
         };
         game.record(FrameKind::Boot);
         game.update_sight();
@@ -694,6 +758,12 @@ impl Game {
                 spot: None,
             },
             Kind::ZombieProcess => Ai::Zombie { defunct: None },
+            Kind::StackOverflow => Ai::Stack { frames: 0 },
+            Kind::Timeout => Ai::Countdown { left: TIMEOUT_FUSE },
+            Kind::MergeConflict => Ai::Mirror,
+            Kind::PriorityInversion => Ai::Inversion,
+            Kind::Spinlock | Kind::BufferOverflow | Kind::BitRot => Ai::Chase,
+            Kind::GarbageCollector => Ai::Collect,
             _ => return Vec::new(),
         };
         // An Infinite Loop starts on its loop; anything else in the middle,
@@ -983,7 +1053,142 @@ impl Game {
                 target,
                 kind: IntentKind::Step,
             }),
+            Ai::Countdown { left: 0 | 1 } if !self.once.contains(&id) => Some(Intent {
+                target: e.pos,
+                kind: IntentKind::Burst,
+            }),
+            // Ticked down to its last action this turn: it waits so the
+            // player sees the blast coming.
+            Ai::Countdown { left: 0 | 1 } => Some(Intent {
+                target: e.pos,
+                kind: IntentKind::Idle,
+            }),
+            Ai::Countdown { .. } if hits_player => Some(Intent {
+                target: e.pos,
+                kind: IntentKind::Idle,
+            }),
+            Ai::Chase | Ai::Stack { .. } if hits_player => Some(attack(player)),
+            Ai::Chase | Ai::Stack { .. } => self.chase_step(id).map(|target| Intent {
+                target,
+                kind: IntentKind::Step,
+            }),
+            // Blocked or not, its countdown keeps running.
+            Ai::Countdown { .. } => Some(self.chase_step(id).map_or(
+                Intent {
+                    target: e.pos,
+                    kind: IntentKind::Idle,
+                },
+                |target| Intent {
+                    target,
+                    kind: IntentKind::Step,
+                },
+            )),
+            Ai::Mirror if hits_player => Some(attack(player)),
+            Ai::Mirror => Some(match self.mirrored.filter(|_| !self.once.contains(&id)) {
+                Some(dir) => Intent {
+                    target: e.pos.step(dir.opposite()),
+                    kind: IntentKind::Step,
+                },
+                None => Intent {
+                    target: e.pos,
+                    kind: IntentKind::Idle,
+                },
+            }),
+            Ai::Inversion if self.struck.is_some_and(|s| s != id) => {
+                if hits_player {
+                    Some(attack(player))
+                } else {
+                    self.chase_step(id).map(|target| Intent {
+                        target,
+                        kind: IntentKind::Step,
+                    })
+                }
+            }
+            Ai::Inversion => Some(Intent {
+                target: e.pos,
+                kind: IntentKind::Idle,
+            }),
+            Ai::Collect => self.collect_intent(id),
         }
+    }
+
+    /// The Spinlock next to `at` that holds the player there, if any.
+    fn spinlock_next_to(&self, at: Pos) -> Option<EntityId> {
+        self.entities
+            .iter()
+            .find(|(_, e)| {
+                e.kind == Kind::Spinlock && !e.asleep && e.is_present() && e.pos.chebyshev(at) == 1
+            })
+            .map(|(id, _)| id)
+    }
+
+    /// Whatever a Garbage Collector would eat on `at`: an item, a leaked
+    /// block or a defunct zombie.
+    fn garbage_at(&self, at: Pos) -> bool {
+        self.items.contains_key(&at)
+            || self
+                .entities
+                .values()
+                .any(|e| e.pos == at && (e.kind == Kind::LeakedBlock || e.is_defunct()))
+    }
+
+    /// The Garbage Collector's plan: cornered by the player, it fights;
+    /// next to them, it backs away; otherwise it eats what is next to it or
+    /// walks to the nearest garbage, or waits.
+    fn collect_intent(&self, id: EntityId) -> Option<Intent> {
+        let from = self.entities[id].pos;
+        let player = self.player_pos();
+        if from.chebyshev(player) == 1 {
+            let away = Dir::ALL
+                .iter()
+                .map(|d| from.step(*d))
+                .filter(|p| self.is_free(*p) && p.chebyshev(player) > 1)
+                .min_by_key(|p| (p.y, p.x));
+            return Some(match away {
+                Some(target) => Intent {
+                    target,
+                    kind: IntentKind::Step,
+                },
+                None => Intent {
+                    target: player,
+                    kind: IntentKind::Attack,
+                },
+            });
+        }
+        let near = std::iter::once(from)
+            .chain(Dir::ALL.iter().map(|d| from.step(*d)))
+            .find(|p| self.garbage_at(*p));
+        if let Some(target) = near {
+            return Some(Intent {
+                target,
+                kind: IntentKind::Collect,
+            });
+        }
+        let garbage: Vec<(Pos, i32)> = self
+            .items
+            .keys()
+            .copied()
+            .chain(
+                self.entities
+                    .values()
+                    .filter(|e| e.kind == Kind::LeakedBlock || e.is_defunct())
+                    .map(|e| e.pos),
+            )
+            .map(|p| (p, 0))
+            .collect();
+        let field = DijkstraMap::compute(&self.map, &garbage, |p| {
+            self.map.tile(p).is_walkable() && self.entity_at(p).is_none_or(|o| o == id)
+        });
+        Some(match field.downhill(from, |p| self.is_free(p)) {
+            Some(d) => Intent {
+                target: from.step(d),
+                kind: IntentKind::Step,
+            },
+            None => Intent {
+                target: from,
+                kind: IntentKind::Idle,
+            },
+        })
     }
 
     /// The entity with `id`, if it still exists.
@@ -1019,6 +1224,9 @@ impl Game {
         if !self.is_over() {
             self.environment_turn(&mut events);
         }
+        self.mirrored = None;
+        self.once.clear();
+        self.struck = None;
         self.sudo_turns = self.sudo_turns.saturating_sub(1);
         self.log_turns = self.log_turns.saturating_sub(1);
         for e in self.entities.values_mut() {
@@ -1043,8 +1251,19 @@ impl Game {
                 let from = self.entities[player].pos;
                 let to = from.step(dir);
                 if let Some(target) = self.entity_at(to) {
+                    self.struck = Some(target);
+                    self.unspun = true;
                     self.attack(player, target, events);
+                } else if self.map.tile(to).is_walkable()
+                    && !self.unspun
+                    && let Some(lock) = self.spinlock_next_to(from)
+                {
+                    // Held in place: the turn passes, and the next step is free.
+                    self.unspun = true;
+                    events.push(Event::Spun { entity: lock });
                 } else if self.map.tile(to).is_walkable() {
+                    self.unspun = false;
+                    self.mirrored = Some(dir);
                     self.entities[player].pos = to;
                     if self.fields.is_flooded(to) {
                         // Wading costs a second turn's energy.
@@ -1064,7 +1283,7 @@ impl Game {
                     return false;
                 }
             }
-            Action::Wait => {}
+            Action::Wait => self.unspun = true,
             Action::Descend => {
                 if self.map.tile(self.entities[player].pos) != Tile::StairsDown {
                     events.push(Event::NoStairsHere);
@@ -1298,6 +1517,9 @@ impl Game {
             }
             _ => {
                 if let Some((id, _)) = hit {
+                    // A thrown hit counts as hitting something, for a
+                    // Priority Inversion.
+                    self.struck = Some(id);
                     self.deal_damage(player, id, 1, events);
                 }
                 let spot = std::iter::once(landing)
@@ -1504,6 +1726,18 @@ impl Game {
         let Some(intent) = self.intent(id) else {
             return;
         };
+        // A Timeout's countdown runs once a turn while it is awake.
+        if intent.kind != IntentKind::Sleep
+            && !self.once.contains(&id)
+            && let Ai::Countdown { left } = &mut self.entities[id].ai
+        {
+            *left = left.saturating_sub(1);
+            self.once.push(id);
+        }
+        // A Merge Conflict copies each step once.
+        if intent.kind == IntentKind::Step && matches!(self.entities[id].ai, Ai::Mirror) {
+            self.once.push(id);
+        }
         let target = intent.target;
         match intent.kind {
             IntentKind::Attack => {
@@ -1534,11 +1768,15 @@ impl Game {
                 if let Ai::Loop { cycle, at } = &mut e.ai {
                     *at = (*at + 1) % cycle.len();
                 }
+                let rots = e.kind == Kind::BitRot;
                 events.push(Event::Moved {
                     entity: id,
                     from,
                     to: target,
                 });
+                if rots {
+                    self.rot_around(target, events);
+                }
             }
             IntentKind::Blink => {
                 let free = self.is_free(target);
@@ -1560,7 +1798,10 @@ impl Game {
             IntentKind::Sleep
             | IntentKind::Frozen
             | IntentKind::Absent
-            | IntentKind::Deadlocked => {}
+            | IntentKind::Deadlocked
+            | IntentKind::Idle => {}
+            IntentKind::Burst => self.burst(id, events),
+            IntentKind::Collect => self.collect(id, target, events),
             IntentKind::Fork { actions_left } => self.fork(id, actions_left, events),
             IntentKind::Rise { actions_left } => self.rise(id, actions_left, events),
             IntentKind::Charge { actions_left } => {
@@ -1594,6 +1835,68 @@ impl Game {
     /// Where the NullPointer `id` blinks: next to the player if it sees them,
     /// else a free tile it sees within [`BLINK_RADIUS`]. `None` if no tile is
     /// free.
+    /// A Timeout goes off: everything within reach takes the blast, and the
+    /// countdown starts again.
+    fn burst(&mut self, id: EntityId, events: &mut Vec<Event>) {
+        let at = self.entities[id].pos;
+        events.push(Event::Burst { entity: id, at });
+        let hit: Vec<EntityId> = self
+            .entities
+            .iter()
+            .filter(|(other, e)| {
+                *other != id && e.is_present() && e.pos.chebyshev(at) <= TIMEOUT_REACH
+            })
+            .map(|(other, _)| other)
+            .collect();
+        for victim in hit {
+            if self.is_over() {
+                break;
+            }
+            if self.entities.contains_key(victim) {
+                self.deal_damage(id, victim, TIMEOUT_DAMAGE, events);
+            }
+        }
+        if let Some(Entity {
+            ai: Ai::Countdown { left },
+            ..
+        }) = self.entities.get_mut(id)
+        {
+            *left = TIMEOUT_FUSE;
+        }
+    }
+
+    /// A Garbage Collector eats what lies on `at`.
+    fn collect(&mut self, id: EntityId, at: Pos, events: &mut Vec<Event>) {
+        if self.items.remove(&at).is_none() {
+            let Some(eaten) = self
+                .entities
+                .iter()
+                .find(|(_, e)| e.pos == at && (e.kind == Kind::LeakedBlock || e.is_defunct()))
+                .map(|(other, _)| other)
+            else {
+                return;
+            };
+            self.entities.remove(eaten);
+        }
+        events.push(Event::Collected { entity: id, at });
+    }
+
+    /// Walls next to `at` may rot into legacy floor, never the map's edge.
+    fn rot_around(&mut self, at: Pos, events: &mut Vec<Event>) {
+        let (w, h) = (self.map.width(), self.map.height());
+        for dir in [Dir::N, Dir::E, Dir::S, Dir::W] {
+            let p = at.step(dir);
+            let inside = p.x > 0 && p.y > 0 && p.x < w - 1 && p.y < h - 1;
+            if inside
+                && self.map.tile(p) == Tile::Wall
+                && self.rng.stream(Stream::Ai).chance(ROT_CHANCE, 3)
+            {
+                self.map.set(p, Tile::Legacy);
+                events.push(Event::Rotted { at: p });
+            }
+        }
+    }
+
     /// Where a Fork Bomb at `at` would put its copy: the first free tile
     /// around it, clockwise from north.
     fn fork_spot(&self, at: Pos) -> Option<Pos> {
@@ -1855,8 +2158,85 @@ impl Game {
             damage *= 2;
         }
         let at = self.entities[target].pos;
+        let from = self.entities[attacker].pos;
+        let attacker_kind = self.entities[attacker].kind;
+        // Every melee blow on a Stack Overflow stacks a frame, the one that
+        // kills it too; read them before the blow can remove it.
+        let mut blows = vec![self.stack_frame(target)];
         self.deal_damage(attacker, target, damage, events);
+        // A Buffer Overflow's blow carries on to the tile behind.
+        if attacker_kind == Kind::BufferOverflow && !self.is_over() {
+            let behind = Pos::new(
+                at.x + (at.x - from.x).signum(),
+                at.y + (at.y - from.y).signum(),
+            );
+            if let Some(next) = self.entity_at(behind) {
+                blows.push(self.stack_frame(next));
+                self.deal_damage(attacker, next, damage, events);
+            }
+        }
+        for (id, pos, frames) in blows.into_iter().flatten() {
+            let frames = frames + 1;
+            let full = frames >= OVERFLOW_FRAMES;
+            if let Some(Entity {
+                ai: Ai::Stack { frames: now },
+                ..
+            }) = self.entities.get_mut(id)
+            {
+                *now = if full { 0 } else { frames };
+            }
+            if full && !self.is_over() {
+                self.overflow(id, pos, events);
+            }
+        }
         self.make_noise(at, NOISE_FIGHT, events);
+    }
+
+    /// A Stack Overflow's id, tile and frames, if `id` is one.
+    fn stack_frame(&self, id: EntityId) -> Option<(EntityId, Pos, u8)> {
+        match self.entities.get(id) {
+            Some(Entity {
+                ai: Ai::Stack { frames },
+                pos,
+                ..
+            }) => Some((id, *pos, *frames)),
+            _ => None,
+        }
+    }
+
+    /// A Stack Overflow at `at` overflows: everything next to it takes a
+    /// hit, even when the blow that overflowed it also killed it.
+    fn overflow(&mut self, id: EntityId, at: Pos, events: &mut Vec<Event>) {
+        events.push(Event::Overflowed { entity: id, at });
+        let hit: Vec<EntityId> = self
+            .entities
+            .iter()
+            .filter(|(other, e)| *other != id && e.is_present() && e.pos.chebyshev(at) == 1)
+            .map(|(other, _)| other)
+            .collect();
+        for victim in hit {
+            if self.is_over() {
+                break;
+            }
+            let Some(target_kind) = self.entities.get(victim).map(|e| e.kind) else {
+                continue;
+            };
+            events.push(Event::Attacked {
+                attacker: id,
+                attacker_kind: Kind::StackOverflow,
+                target: victim,
+                target_kind,
+                damage: OVERFLOW_DAMAGE,
+                at: self.entities[victim].pos,
+            });
+            self.harm(
+                victim,
+                OVERFLOW_DAMAGE,
+                Cause::Bug(Kind::StackOverflow),
+                false,
+                events,
+            );
+        }
     }
 
     /// `target` loses `damage` hit points, credited to `attacker`.
@@ -3284,6 +3664,324 @@ mod tests {
             game.apply(Action::Wait);
         }
         assert_eq!(game.map().tile(door), Tile::ShutDoor, "for good");
+    }
+
+    /// A hall with the player at (1, 1).
+    const ROOM: &str = "\
+##########
+#@.......#
+#........#
+#........#
+#........#
+##########";
+
+    fn in_room() -> Game {
+        let (map, start) = Map::parse(ROOM).unwrap();
+        Game::new(1, map, start)
+    }
+
+    /// Feature p4-bestiary-a: a Stack Overflow overflows on the last frame
+    /// and hits everything next to it, the player included.
+    #[test]
+    fn stack_overflow_overflows_on_the_last_frame() {
+        let mut game = in_room();
+        let so = add(
+            &mut game,
+            Kind::StackOverflow,
+            Pos::new(2, 1),
+            Ai::Stack { frames: 0 },
+        );
+        game.entities[so].hp = 100;
+        let mut overflowed = false;
+        for _ in 0..OVERFLOW_FRAMES {
+            let events = game.apply(Action::Move(Dir::E));
+            overflowed |= events.iter().any(|e| matches!(e, Event::Overflowed { .. }));
+        }
+        assert!(overflowed);
+        assert_eq!(game.entities[so].frames(), Some(0), "starts again");
+        assert!(game.player_hp().0 <= Kind::Player.stats().max_hp - OVERFLOW_DAMAGE);
+    }
+
+    /// Feature p4-bestiary-a: a Timeout counts down, shows its burst one
+    /// action ahead and hits everything within two tiles.
+    #[test]
+    fn timeout_goes_off_within_two_tiles() {
+        let mut game = in_room();
+        // Next to the player it holds still and ticks.
+        let t = add(
+            &mut game,
+            Kind::Timeout,
+            Pos::new(2, 2),
+            Ai::Countdown { left: 2 },
+        );
+        let bystander = add(&mut game, Kind::Heisenbug, Pos::new(4, 3), Ai::Heisen);
+        game.entities[bystander].asleep = true;
+        let full = game.player_hp().0;
+        game.apply(Action::Wait);
+        assert_eq!(game.intent(t).map(|i| i.kind), Some(IntentKind::Burst));
+        let events = game.apply(Action::Wait);
+        assert!(events.contains(&Event::Burst {
+            entity: t,
+            at: Pos::new(2, 2)
+        }));
+        assert_eq!(game.entities[t].countdown(), Some(TIMEOUT_FUSE));
+        assert_eq!(game.player_hp().0, full - TIMEOUT_DAMAGE);
+        assert!(
+            game.entities
+                .get(bystander)
+                .is_none_or(|b| b.hp < Kind::Heisenbug.stats().max_hp)
+        );
+    }
+
+    /// Feature p4-bestiary-a: a Merge Conflict copies each step the other
+    /// way round, and walls stop it.
+    #[test]
+    fn merge_conflict_mirrors_steps() {
+        let mut game = in_room();
+        let x = add(&mut game, Kind::MergeConflict, Pos::new(6, 3), Ai::Mirror);
+        game.apply(Action::Move(Dir::E));
+        assert_eq!(game.entities[x].pos, Pos::new(5, 3));
+        game.apply(Action::Move(Dir::S));
+        assert_eq!(game.entities[x].pos, Pos::new(5, 2));
+        game.apply(Action::Wait);
+        assert_eq!(game.entities[x].pos, Pos::new(5, 2), "no step, no copy");
+        game.apply(Action::Move(Dir::S));
+        game.apply(Action::Move(Dir::S));
+        assert_eq!(game.entities[x].pos, Pos::new(5, 1), "the wall stops it");
+    }
+
+    /// Feature p4-bestiary-a: a Priority Inversion acts only on turns the
+    /// player hits something else.
+    #[test]
+    fn priority_inversion_acts_when_you_hit_something_else() {
+        let mut game = in_room();
+        let p = add(
+            &mut game,
+            Kind::PriorityInversion,
+            Pos::new(5, 1),
+            Ai::Inversion,
+        );
+        let other = add(&mut game, Kind::Heisenbug, Pos::new(1, 2), Ai::Heisen);
+        game.entities[other].asleep = true;
+        game.entities[other].hp = 100;
+        game.apply(Action::Wait);
+        game.apply(Action::Wait);
+        assert_eq!(game.entities[p].pos, Pos::new(5, 1));
+        game.apply(Action::Move(Dir::S));
+        assert_ne!(
+            game.entities[p].pos,
+            Pos::new(5, 1),
+            "it moved while you hit"
+        );
+    }
+
+    /// Feature p4-bestiary-a: a Spinlock holds a walking player for a turn;
+    /// a wait or a blow lets them go.
+    #[test]
+    fn spinlock_holds_you_until_you_wait_or_hit() {
+        let mut game = in_room();
+        let l = add(&mut game, Kind::Spinlock, Pos::new(5, 3), Ai::Chase);
+        teleport_player(&mut game, Pos::new(4, 3));
+        // Just walked up to it.
+        game.unspun = false;
+        let events = game.apply(Action::Move(Dir::W));
+        assert!(events.contains(&Event::Spun { entity: l }));
+        assert_eq!(game.player_pos(), Pos::new(4, 3));
+        // After the spin the next step is free.
+        game.apply(Action::Move(Dir::W));
+        assert_eq!(game.player_pos(), Pos::new(3, 3));
+        // Asleep, it holds nobody.
+        game.entities[l].asleep = true;
+        game.entities[l].pos = Pos::new(5, 3);
+        teleport_player(&mut game, Pos::new(4, 3));
+        game.unspun = false;
+        game.apply(Action::Move(Dir::W));
+        assert_eq!(game.player_pos(), Pos::new(3, 3));
+    }
+
+    /// Feature p4-bestiary-a: a Buffer Overflow's blow carries on to the
+    /// tile behind its target.
+    #[test]
+    fn buffer_overflow_hits_the_tile_behind() {
+        let mut game = in_room();
+        let v = add(&mut game, Kind::BufferOverflow, Pos::new(3, 1), Ai::Chase);
+        let behind = add(&mut game, Kind::Heisenbug, Pos::new(1, 1), Ai::Heisen);
+        game.entities[behind].asleep = true;
+        teleport_player(&mut game, Pos::new(2, 1));
+        game.apply(Action::Wait);
+        assert!(game.player_hp().0 < Kind::Player.stats().max_hp);
+        assert!(game.entities[behind].hp < Kind::Heisenbug.stats().max_hp);
+        let _ = v;
+    }
+
+    /// A Timeout boxed in by a leaked block still ticks down and goes off.
+    #[test]
+    fn a_blocked_timeout_keeps_ticking() {
+        let (map, start) = Map::parse("#######\n#@....#\n#######").unwrap();
+        let mut game = Game::new(1, map, start);
+        let t = add(
+            &mut game,
+            Kind::Timeout,
+            Pos::new(5, 1),
+            Ai::Countdown { left: 3 },
+        );
+        block(&mut game, 4, 1);
+        let mut burst = false;
+        for _ in 0..4 {
+            let events = game.apply(Action::Wait);
+            burst |= events.iter().any(|e| matches!(e, Event::Burst { .. }));
+        }
+        assert!(burst, "{:?}", game.entities[t].countdown());
+    }
+
+    /// A Timeout given two actions in one turn (the player wading) ticks
+    /// once, so its blast is always shown a turn ahead.
+    #[test]
+    fn a_timeout_never_goes_off_unannounced() {
+        let mut game = in_room();
+        let t = add(
+            &mut game,
+            Kind::Timeout,
+            Pos::new(6, 3),
+            Ai::Countdown { left: 2 },
+        );
+        game.fields.add_flood(Pos::new(2, 1), 5);
+        let events = game.apply(Action::Move(Dir::E));
+        assert!(!events.iter().any(|e| matches!(e, Event::Burst { .. })));
+        assert_eq!(game.entities[t].countdown(), Some(1));
+        assert_eq!(game.intent(t).map(|i| i.kind), Some(IntentKind::Burst));
+    }
+
+    /// A Merge Conflict copies a step once, however many actions it gets.
+    #[test]
+    fn a_merge_conflict_copies_each_step_once() {
+        let mut game = in_room();
+        let x = add(&mut game, Kind::MergeConflict, Pos::new(7, 3), Ai::Mirror);
+        game.entities[x].haste = 5;
+        game.apply(Action::Move(Dir::E));
+        assert_eq!(game.entities[x].pos, Pos::new(6, 3), "hasted");
+        game.fields.add_flood(Pos::new(3, 1), 5);
+        game.apply(Action::Move(Dir::E));
+        assert_eq!(game.entities[x].pos, Pos::new(5, 3), "wading");
+    }
+
+    /// A thrown hit counts as hitting something else.
+    #[test]
+    fn a_thrown_hit_sets_off_a_priority_inversion() {
+        let mut game = in_room();
+        let p = add(
+            &mut game,
+            Kind::PriorityInversion,
+            Pos::new(5, 3),
+            Ai::Inversion,
+        );
+        let other = add(&mut game, Kind::Heisenbug, Pos::new(5, 1), Ai::Heisen);
+        game.entities[other].asleep = true;
+        game.entities[other].hp = 100;
+        let slot = give(&mut game, ItemKind::Coffee);
+        game.apply(Action::Throw {
+            slot,
+            at: Pos::new(5, 1),
+        });
+        assert!(game.entities[other].hp < 100);
+        assert_ne!(game.entities[p].pos, Pos::new(5, 3), "it moved");
+    }
+
+    /// The blow that kills a Stack Overflow on its last frame still
+    /// overflows.
+    #[test]
+    fn a_stack_overflow_overflows_as_it_dies() {
+        let mut game = in_room();
+        let so = add(
+            &mut game,
+            Kind::StackOverflow,
+            Pos::new(2, 1),
+            Ai::Stack {
+                frames: OVERFLOW_FRAMES - 1,
+            },
+        );
+        game.entities[so].hp = 1;
+        let events = game.apply(Action::Move(Dir::E));
+        assert!(game.entities.get(so).is_none());
+        assert!(events.iter().any(|e| matches!(e, Event::Overflowed { .. })));
+        assert_eq!(
+            game.player_hp().0,
+            Kind::Player.stats().max_hp - OVERFLOW_DAMAGE
+        );
+    }
+
+    /// A Buffer Overflow's carried-on blow stacks a frame on a Stack
+    /// Overflow behind its target.
+    #[test]
+    fn a_carried_blow_stacks_a_frame() {
+        let mut game = in_room();
+        add(&mut game, Kind::BufferOverflow, Pos::new(3, 1), Ai::Chase);
+        let so = add(
+            &mut game,
+            Kind::StackOverflow,
+            Pos::new(1, 1),
+            Ai::Stack { frames: 0 },
+        );
+        game.entities[so].asleep = true;
+        game.entities[so].hp = 100;
+        teleport_player(&mut game, Pos::new(2, 1));
+        game.apply(Action::Wait);
+        assert_eq!(game.entities[so].frames(), Some(1));
+    }
+
+    /// Feature p4-bestiary-a: a Garbage Collector eats items and leaked
+    /// blocks, and backs away from the player instead of fighting.
+    #[test]
+    fn garbage_collector_eats_and_keeps_away() {
+        let mut game = in_room();
+        let g = add(
+            &mut game,
+            Kind::GarbageCollector,
+            Pos::new(6, 3),
+            Ai::Collect,
+        );
+        game.items.insert(Pos::new(8, 3), ItemKind::Coffee);
+        game.apply(Action::Wait);
+        game.apply(Action::Wait);
+        let events = game.apply(Action::Wait);
+        assert!(game.items.is_empty(), "{events:?}");
+        let next_to = game.entities[g].pos.step(Dir::W);
+        teleport_player(&mut game, next_to);
+        let before = game.entities[g].pos;
+        game.apply(Action::Wait);
+        assert!(game.entities[g].pos.chebyshev(game.player_pos()) > 1);
+        assert_ne!(game.entities[g].pos, before);
+        assert_eq!(game.player_hp().0, Kind::Player.stats().max_hp);
+    }
+
+    /// Feature p4-bestiary-a: walls next to where a Bit Rot walks rot into
+    /// legacy floor, never the map's edge.
+    #[test]
+    fn bit_rot_rots_walls_into_legacy_floor() {
+        let mut rotted = false;
+        for seed in 0..20 {
+            let (map, start) = Map::parse(
+                "\
+###########
+#@........#
+#.#######.#
+#.........#
+###########",
+            )
+            .unwrap();
+            let mut game = Game::new(seed, map, start);
+            add(&mut game, Kind::BitRot, Pos::new(8, 3), Ai::Chase);
+            for _ in 0..6 {
+                for e in game.apply(Action::Wait) {
+                    if let Event::Rotted { at } = e {
+                        rotted = true;
+                        assert_eq!(game.map().tile(at), Tile::Legacy);
+                        assert!(at.x > 0 && at.y > 0 && at.x < 10 && at.y < 4);
+                    }
+                }
+            }
+        }
+        assert!(rotted);
     }
 
     /// Feature p4-layers: Kernel space hurts anything without root, and
