@@ -232,17 +232,20 @@ pub enum Event {
         /// Hit points taken.
         damage: i32,
     },
-    /// A door shut: a rate limit was hit, or the depth timed out.
+    /// A door shut: a rate limit was hit, the depth timed out, or a
+    /// transaction began.
     DoorShut {
         /// Where.
         at: Pos,
         /// Which kind of door.
         kind: DoorKind,
     },
-    /// A rate-limited door opened again.
+    /// A rate-limited door opened again, or a transaction committed.
     DoorOpened {
         /// Where.
         at: Pos,
+        /// Which kind of door.
+        kind: DoorKind,
     },
     /// This depth's timeout doors shut in `turns` turns.
     TimeoutSoon {
@@ -505,6 +508,8 @@ pub struct Game {
     doors: BTreeMap<Pos, Door>,
     /// The turn the player arrived on this depth.
     arrived: u32,
+    /// Database transaction rooms on this depth.
+    locks: Vec<Rect>,
 }
 
 impl Game {
@@ -537,6 +542,7 @@ impl Game {
             kindling: Vec::new(),
             doors: BTreeMap::new(),
             arrived: 0,
+            locks: Vec::new(),
         };
         game.record(FrameKind::Boot);
         game.update_sight();
@@ -1355,6 +1361,7 @@ impl Game {
             .map(|&(p, kind)| (p, Door::new(kind)))
             .collect();
         self.arrived = self.turn + 1;
+        self.locks.clone_from(&level.locks);
         self.entities[player].pos = level.start;
         self.depth += 1;
         self.items.clear();
@@ -1438,7 +1445,7 @@ impl Game {
                 });
             }
             IntentKind::Blink => {
-                let free = self.entity_at(target).is_none();
+                let free = self.is_free(target);
                 let e = &mut self.entities[id];
                 e.ai = Ai::Blink {
                     charge: 0,
@@ -1889,6 +1896,11 @@ impl Game {
             });
             self.harm(id, FIRE_DAMAGE, Cause::Fire, false, events);
         }
+        if !self.is_over() {
+            // After the fire, so a transaction whose last bug just burned
+            // commits this turn.
+            self.answer_locks(events);
+        }
         self.fields
             .tick(&self.map, self.rng.stream(Stream::Environment));
         for (p, turns) in std::mem::take(&mut self.kindling) {
@@ -1940,6 +1952,7 @@ impl Game {
     /// Rate-limited doors count the turns someone stands in them and shut
     /// for a while once the doorway is clear; timeout doors shut for good
     /// once the depth's time is up. Nobody is ever shut in a doorway.
+    /// Transaction locks are answered after the fire, in `answer_locks`.
     fn answer_doors(&mut self, events: &mut Vec<Event>) {
         // Turns on this depth, counting the one ending now.
         let elapsed = (self.turn + 1).saturating_sub(self.arrived);
@@ -1963,7 +1976,10 @@ impl Game {
                     door.shut_for -= 1;
                     if door.shut_for == 0 {
                         self.map.set(p, Tile::Door);
-                        events.push(Event::DoorOpened { at: p });
+                        events.push(Event::DoorOpened {
+                            at: p,
+                            kind: DoorKind::RateLimit,
+                        });
                     }
                 }
                 DoorKind::RateLimit if occupied => {
@@ -1984,6 +2000,55 @@ impl Game {
                     events.push(Event::DoorShut {
                         at: p,
                         kind: DoorKind::Timeout,
+                    });
+                }
+                _ => {}
+            }
+        }
+    }
+
+    /// Locks a transaction room's doors while the player is inside with
+    /// bugs, and opens them once none is left. Nobody is shut in a doorway.
+    fn answer_locks(&mut self, events: &mut Vec<Event>) {
+        // A transaction holds while the player is in its room with bugs.
+        let me = self.player_pos();
+        let player = self.player;
+        let holding: Vec<Rect> = self
+            .locks
+            .iter()
+            .copied()
+            .filter(|r| r.contains(me))
+            .filter(|r| {
+                self.entities.iter().any(|(id, e)| {
+                    id != player
+                        && e.is_present()
+                        && e.kind != Kind::LeakedBlock
+                        && r.contains(e.pos)
+                })
+            })
+            .collect();
+        let at: Vec<Pos> = self.doors.keys().copied().collect();
+        for p in at {
+            let held = holding.iter().any(|r| r.grown().contains(p));
+            let occupied = self.entity_at(p).is_some();
+            let Some(door) = self.doors.get_mut(&p) else {
+                continue;
+            };
+            match door.kind {
+                DoorKind::Lock if held && !door.is_shut() && !occupied => {
+                    door.shut_for = u8::MAX;
+                    self.map.set(p, Tile::ShutDoor);
+                    events.push(Event::DoorShut {
+                        at: p,
+                        kind: DoorKind::Lock,
+                    });
+                }
+                DoorKind::Lock if !held && door.is_shut() => {
+                    door.shut_for = 0;
+                    self.map.set(p, Tile::Door);
+                    events.push(Event::DoorOpened {
+                        at: p,
+                        kind: DoorKind::Lock,
                     });
                 }
                 _ => {}
@@ -2929,6 +2994,89 @@ mod tests {
         }
         assert_eq!(game.map().tile(door), Tile::Door);
         assert_eq!(game.door(door).unwrap().requests_left(), RATE_LIMIT);
+    }
+
+    /// Feature p4-layers: a Database transaction locks its doors while the
+    /// player is inside with a bug, and commits once the bug is gone.
+    #[test]
+    fn transactions_lock_until_the_bugs_are_gone() {
+        let (map, start) = Map::parse(
+            "\
+#########
+#@./....#
+###.#####
+#########",
+        )
+        .unwrap();
+        let mut game = Game::new(1, map, start);
+        let door = Pos::new(3, 1);
+        game.doors.insert(door, Door::new(DoorKind::Lock));
+        game.locks.push(Rect {
+            x: 4,
+            y: 1,
+            w: 4,
+            h: 1,
+        });
+        let bug = add(&mut game, Kind::InfiniteLoop, Pos::new(7, 1), Ai::Heisen);
+        game.entities[bug].asleep = true;
+        game.apply(Action::Move(Dir::E));
+        game.apply(Action::Move(Dir::E));
+        assert_eq!(
+            game.map().tile(door),
+            Tile::Door,
+            "open while in the doorway"
+        );
+        let events = game.apply(Action::Move(Dir::E));
+        assert!(events.contains(&Event::DoorShut {
+            at: door,
+            kind: DoorKind::Lock
+        }));
+        assert_eq!(game.map().tile(door), Tile::ShutDoor);
+        game.entities.remove(bug);
+        let events = game.apply(Action::Wait);
+        assert!(events.contains(&Event::DoorOpened {
+            at: door,
+            kind: DoorKind::Lock
+        }));
+        assert_eq!(game.map().tile(door), Tile::Door);
+    }
+
+    /// A transaction whose last bug burns commits on the same turn.
+    #[test]
+    fn transactions_commit_when_the_last_bug_burns() {
+        let (map, start) = Map::parse(
+            "\
+#########
+#@./....#
+###.#####
+#########",
+        )
+        .unwrap();
+        let mut game = Game::new(1, map, start);
+        let door = Pos::new(3, 1);
+        game.doors.insert(door, Door::new(DoorKind::Lock));
+        game.locks.push(Rect {
+            x: 4,
+            y: 1,
+            w: 4,
+            h: 1,
+        });
+        let at = Pos::new(7, 1);
+        let bug = add(&mut game, Kind::InfiniteLoop, at, Ai::Heisen);
+        game.entities[bug].asleep = true;
+        for _ in 0..3 {
+            game.apply(Action::Move(Dir::E));
+        }
+        assert_eq!(game.map().tile(door), Tile::ShutDoor);
+        game.entities[bug].hp = 1;
+        game.fields.ignite(at, FIRE_MAX_TURNS);
+        let events = game.apply(Action::Wait);
+        assert!(!game.entities.contains_key(bug), "burned");
+        assert!(events.contains(&Event::DoorOpened {
+            at: door,
+            kind: DoorKind::Lock
+        }));
+        assert_eq!(game.map().tile(door), Tile::Door);
     }
 
     /// Feature p4-layers: timeout doors shut for good once the depth's time

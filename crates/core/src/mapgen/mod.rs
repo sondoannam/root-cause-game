@@ -36,6 +36,8 @@ pub struct Level {
     pub vaults: Vec<Pos>,
     /// Doors that answer back, in reading order.
     pub doors: Vec<(Pos, DoorKind)>,
+    /// Rooms whose doors lock while the player fights inside.
+    pub locks: Vec<Rect>,
 }
 
 /// An axis-aligned rectangle of cells, `x..x+w` by `y..y+h`.
@@ -52,6 +54,24 @@ pub struct Rect {
 }
 
 impl Rect {
+    /// The rectangle one cell bigger all round.
+    pub const fn grown(self) -> Self {
+        Self {
+            x: self.x - 1,
+            y: self.y - 1,
+            w: self.w + 2,
+            h: self.h + 2,
+        }
+    }
+
+    /// Whether the two share a cell.
+    pub const fn overlaps(self, other: Self) -> bool {
+        self.x < other.x + other.w
+            && other.x < self.x + self.w
+            && self.y < other.y + other.h
+            && other.y < self.y + self.h
+    }
+
     /// The cell nearest the middle.
     pub const fn center(self) -> Pos {
         Pos::new(self.x + self.w / 2, self.y + self.h / 2)
@@ -141,6 +161,7 @@ pub fn generate_layer(rng: &mut GameRng, layer: Layer) -> Level {
             }
         }
         Layer::Services => timeouts(rng, &mut level),
+        Layer::Database => caves::lock_rooms(rng, &mut level),
         _ => {}
     }
     level
@@ -266,6 +287,7 @@ fn finish(mut map: Map, mut rooms: Vec<Rect>) -> Level {
         stairs,
         vaults: Vec::new(),
         doors: Vec::new(),
+        locks: Vec::new(),
     }
 }
 
@@ -562,14 +584,45 @@ mod tests {
             let want = match layer {
                 Layer::ApiGateway => DoorKind::RateLimit,
                 Layer::Services => DoorKind::Timeout,
+                Layer::Database => DoorKind::Lock,
                 _ => panic!("{what}: doors on {layer:?}"),
             };
+            if *kind == DoorKind::Lock {
+                // On the outline of a locked room.
+                assert!(
+                    l.locks
+                        .iter()
+                        .any(|r| r.grown().contains(*p) && !r.contains(*p)),
+                    "{what}: stray lock at {p:?}"
+                );
+            }
             assert_eq!(*kind, want, "{what}");
         }
         let door_tiles = tiles.iter().filter(|(_, t)| *t == Tile::Door).count();
         assert_eq!(door_tiles, l.doors.len(), "{what}: stray door tiles");
         if layer == Layer::ApiGateway {
             assert!(!l.doors.is_empty(), "{what}: no rate limits");
+        }
+        assert_eq!(
+            layer == Layer::Database,
+            !l.locks.is_empty() || layer == Layer::Database
+        );
+        for r in &l.locks {
+            assert!(
+                !r.contains(l.start) && !r.contains(l.stairs),
+                "{what}: lock on the way"
+            );
+            // Nothing gets in or out but through a door.
+            let ring = r.grown();
+            for y in ring.y..ring.y + ring.h {
+                for x in ring.x..ring.x + ring.w {
+                    let p = Pos::new(x, y);
+                    if !r.contains(p) {
+                        let t = l.map.tile(p);
+                        assert!(t == Tile::Wall || t == Tile::Door, "{what}: gap at {p:?}");
+                    }
+                }
+            }
         }
         // With every timeout door shut, the stairs and rooms still connect.
         let mut shut = l.map.clone();
@@ -630,6 +683,14 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn most_databases_have_a_transaction() {
+        let with = (0..200)
+            .filter(|s| !layer_level(*s, Layer::Database).locks.is_empty())
+            .count();
+        assert!(with >= 100, "{with} of 200");
     }
 
     #[test]

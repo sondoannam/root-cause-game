@@ -1,5 +1,5 @@
-//! Doors that answer back: the API Gateway's rate-limited doors and the
-//! Services layer's doors that time out.
+//! Doors that answer back: the API Gateway's rate-limited doors, the
+//! Services layer's doors that time out and the Database's locked rooms.
 
 /// What kind of door, which decides when it shuts.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -10,6 +10,9 @@ pub enum DoorKind {
     /// Shuts for good [`TIMEOUT_TURNS`] turns after the player arrives on
     /// the depth, once the doorway is clear.
     Timeout,
+    /// A Database transaction: shuts while the player is in its room with
+    /// bugs, and opens once none is left.
+    Lock,
 }
 
 /// One door's state.

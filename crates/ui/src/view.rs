@@ -1160,6 +1160,12 @@ fn describe_door(game: &Game, door: Option<Door>, shut: bool) -> String {
             None => "a door (/)".into(),
         },
         (Some(DoorKind::Timeout), true) => "a door that timed out, 504 (+)".into(),
+        (Some(DoorKind::Lock), false) => {
+            "a transaction door (/), which locks while you fight inside".into()
+        }
+        (Some(DoorKind::Lock), true) => {
+            "a locked transaction door (+), open once every bug inside is gone".into()
+        }
         (None, true) => "a shut door (+)".into(),
         (None, false) => "a door (/)".into(),
     }
