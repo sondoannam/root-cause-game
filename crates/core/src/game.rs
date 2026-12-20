@@ -7,11 +7,12 @@ use std::collections::BTreeMap;
 
 use slotmap::{SlotMap, new_key_type};
 
-pub use crate::actor::{ACTION_COST, Ai, Intent, IntentKind, Kind, Stats};
+pub use crate::actor::{ACTION_COST, Ai, BossState, Intent, IntentKind, Kind, Stats};
 use crate::actor::{
-    BALANCE_REACH, BLINK_CHARGE, BLINK_RADIUS, FORK_FUSE, HERD_SIZE, MAX_FORK_BOMBS,
-    MAX_LEAK_BLOCKS, OVERFLOW_DAMAGE, OVERFLOW_FRAMES, PANIC_DAMAGE, PANIC_FUSE, ROT_CHANCE, Spawn,
-    TIMEOUT_DAMAGE, TIMEOUT_FUSE, TIMEOUT_REACH, ZOMBIE_RISE,
+    BALANCE_REACH, BLINK_CHARGE, BLINK_RADIUS, BOSS_FIXES, BOSS_OPEN_TURNS, FORK_FUSE, HERD_SIZE,
+    MAX_FORK_BOMBS, MAX_LEAK_BLOCKS, OVERFLOW_DAMAGE, OVERFLOW_FRAMES, PANIC_DAMAGE, PANIC_FUSE,
+    ROT_CHANCE, SUMMON_REACH, SYMPTOM_DEPTHS, SYMPTOMS, Spawn, TIMEOUT_DAMAGE, TIMEOUT_FUSE,
+    TIMEOUT_REACH, ZOMBIE_RISE,
 };
 use crate::dijkstra::DijkstraMap;
 use crate::door::{Door, DoorKind, RATE_COOLDOWN, RATE_LIMIT, TIMEOUT_TURNS, TIMEOUT_WARNING};
@@ -411,7 +412,27 @@ pub enum Event {
         /// Whose skill.
         role: Role,
     },
-    /// The player took the last stairs; the run is won.
+    /// The Root Cause called up a symptom.
+    Summoned {
+        /// The symptom.
+        entity: EntityId,
+        /// What it is.
+        kind: Kind,
+        /// Where.
+        at: Pos,
+    },
+    /// The Root Cause's symptoms are gone: it is open to a fix.
+    Exposed {
+        /// Turns it stays open.
+        turns: u8,
+    },
+    /// The player fixed the Root Cause a step.
+    Fixed {
+        /// Fixes still needed; 0 wins the run.
+        left: i32,
+    },
+    /// The player took the last stairs, or fixed the Root Cause; the run is
+    /// won.
     Won,
     /// The player picked something up.
     PickedUp {
@@ -719,7 +740,8 @@ fn fresh_ai(kind: Kind, rng: &mut GameRng) -> Option<Ai> {
         | Kind::LeakedBlock
         | Kind::InfiniteLoop
         | Kind::RaceCondition
-        | Kind::Deadlock => return None,
+        | Kind::Deadlock
+        | Kind::RootCause => return None,
     })
 }
 
@@ -1026,6 +1048,11 @@ impl Game {
     /// Puts bugs in the rooms of `level`, never in the first room, where the
     /// player starts. Deeper levels get more, and Memory Leaks from depth 2.
     fn spawn_bugs(&mut self, level: &Level) {
+        // At the bottom of the stack the Root Cause calls up its own bugs.
+        if self.layer() == Layer::RootCause {
+            self.spawn_boss(level);
+            return;
+        }
         let rooms: Vec<Rect> = level.rooms.iter().skip(1).copied().collect();
         if rooms.is_empty() {
             return;
@@ -1532,7 +1559,199 @@ impl Game {
                     ),
             ),
             Ai::Poison => self.poison_intent(id),
+            Ai::Boss { state } => Some(match state {
+                BossState::Summoning(spots) => Intent {
+                    target: spots.first().copied().unwrap_or(e.pos),
+                    kind: IntentKind::Summon,
+                },
+                BossState::Exposed(left) => Intent {
+                    target: e.pos,
+                    kind: IntentKind::Exposed {
+                        actions_left: *left,
+                    },
+                },
+                BossState::Shielded(_) if hits_player => attack(player),
+                BossState::Shielded(_) | BossState::Planning => Intent {
+                    target: e.pos,
+                    kind: IntentKind::Idle,
+                },
+            }),
         }
+    }
+
+    /// Where the Root Cause's next symptoms appear, while it shows them.
+    pub fn summon_spots(&self) -> Vec<Pos> {
+        self.entities
+            .values()
+            .find_map(|e| match &e.ai {
+                Ai::Boss {
+                    state: BossState::Summoning(spots),
+                } => Some(spots.clone()),
+                _ => None,
+            })
+            .unwrap_or_default()
+    }
+
+    /// The Root Cause and where it is in its cycle, on the last depth.
+    pub fn boss(&self) -> Option<(EntityId, &BossState)> {
+        self.entities.iter().find_map(|(id, e)| match &e.ai {
+            Ai::Boss { state } => Some((id, state)),
+            _ => None,
+        })
+    }
+
+    /// The Root Cause's action: pick where its symptoms go, call them up,
+    /// wait behind them, then stand exposed for a while.
+    fn boss_acts(&mut self, id: EntityId, intent: Intent, events: &mut Vec<Event>) {
+        let Ai::Boss { state } = &self.entities[id].ai else {
+            return;
+        };
+        let next = match state.clone() {
+            BossState::Planning => BossState::Summoning(self.pick_summon_spots(id)),
+            BossState::Summoning(spots) => {
+                let symptoms = self.summon(id, &spots, events);
+                if symptoms.is_empty() {
+                    BossState::Planning
+                } else {
+                    BossState::Shielded(symptoms)
+                }
+            }
+            BossState::Shielded(symptoms) => {
+                let alive: Vec<EntityId> = symptoms
+                    .into_iter()
+                    .filter(|s| self.entities.get(*s).is_some_and(Entity::is_present))
+                    .collect();
+                if alive.is_empty() {
+                    events.push(Event::Exposed {
+                        turns: BOSS_OPEN_TURNS,
+                    });
+                    BossState::Exposed(BOSS_OPEN_TURNS)
+                } else {
+                    if intent.kind == IntentKind::Attack
+                        && let Some(victim) = self.entity_at(intent.target)
+                    {
+                        self.attack(id, victim, events);
+                    }
+                    BossState::Shielded(alive)
+                }
+            }
+            BossState::Exposed(left) if left > 1 => BossState::Exposed(left - 1),
+            BossState::Exposed(_) => BossState::Planning,
+        };
+        if let Some(e) = self.entities.get_mut(id) {
+            e.ai = Ai::Boss { state: next };
+        }
+    }
+
+    /// Up to [`SYMPTOMS`] free tiles a short way from the Root Cause.
+    fn pick_summon_spots(&mut self, id: EntityId) -> Vec<Pos> {
+        let from = self.entities[id].pos;
+        let me = self.player_pos();
+        let mut free: Vec<Pos> = (from.y - SUMMON_REACH..=from.y + SUMMON_REACH)
+            .flat_map(|y| {
+                (from.x - SUMMON_REACH..=from.x + SUMMON_REACH).map(move |x| Pos::new(x, y))
+            })
+            .filter(|p| p.chebyshev(from) >= 2 && *p != me && self.is_free(*p))
+            .collect();
+        let mut spots = Vec::new();
+        while spots.len() < SYMPTOMS && !free.is_empty() {
+            let n = u32::try_from(free.len()).unwrap_or(1);
+            let i = self.rng.stream(Stream::Ai).below(n) as usize;
+            spots.push(free.swap_remove(i));
+        }
+        spots
+    }
+
+    /// Calls up a symptom on each of `spots` that is still free: a bug from
+    /// the layers above, awake, a turn behind. The more fixes the Root Cause
+    /// has taken, the deeper the layers they come from.
+    fn summon(&mut self, boss: EntityId, spots: &[Pos], events: &mut Vec<Event>) -> Vec<EntityId> {
+        let fixes = usize::try_from(BOSS_FIXES - self.entities[boss].hp).unwrap_or(0);
+        let deepest = SYMPTOM_DEPTHS[fixes.min(SYMPTOM_DEPTHS.len() - 1)];
+        let mut symptoms = Vec::new();
+        for &at in spots {
+            if !self.is_free(at) {
+                continue;
+            }
+            let kind = pick_kind(self.rng.stream(Stream::Ai), |k, s| {
+                s.first_depth <= deepest
+                    && regresses(k)
+                    // A Merge Conflict would mirror the player round the
+                    // Root Cause, where neither can reach the other.
+                    && !matches!(
+                        k,
+                        Kind::LegacyCode | Kind::Daemon | Kind::Regression | Kind::MergeConflict
+                    )
+            });
+            let Some(kind) = kind else { continue };
+            let Some(ai) = fresh_ai(kind, self.rng.stream(Stream::Ai)) else {
+                continue;
+            };
+            let mut bug = Entity::new(kind, at, ai);
+            bug.energy = -ACTION_COST;
+            let id = self.entities.insert(bug);
+            self.plan_leak(id);
+            events.push(Event::Summoned {
+                entity: id,
+                kind,
+                at,
+            });
+            symptoms.push(id);
+        }
+        symptoms
+    }
+
+    /// A blow on the exposed Root Cause fixes it a step; the last fix wins
+    /// the run. Returns whether the blow was a fix.
+    fn fix(&mut self, boss: EntityId, events: &mut Vec<Event>) -> bool {
+        let Some(Entity {
+            ai: Ai::Boss {
+                state: state @ BossState::Exposed(_),
+            },
+            hp,
+            ..
+        }) = self.entities.get_mut(boss)
+        else {
+            return false;
+        };
+        *hp -= 1;
+        *state = BossState::Planning;
+        let left = *hp;
+        events.push(Event::Fixed { left });
+        if left <= 0 {
+            let at = self.entities[boss].pos;
+            events.push(Event::Died {
+                entity: boss,
+                kind: Kind::RootCause,
+                killer: Cause::Bug(Kind::Player),
+                at,
+            });
+            self.record(FrameKind::Killed {
+                kind: Kind::RootCause,
+            });
+            self.entities.remove(boss);
+            self.outcome = Some(Outcome::Won);
+            events.push(Event::Won);
+        }
+        true
+    }
+
+    /// Puts the Root Cause where the last depth's stairs would be; there
+    /// are no stairs down from the bottom of the stack.
+    fn spawn_boss(&mut self, level: &Level) {
+        self.map.set(level.stairs, Tile::Floor);
+        // A clean build before the last fight: the player arrives whole.
+        let max = self.player_max_hp();
+        self.entities[self.player].hp = max;
+        let mut boss = Entity::new(
+            Kind::RootCause,
+            level.stairs,
+            Ai::Boss {
+                state: BossState::Planning,
+            },
+        );
+        boss.energy = -ACTION_COST;
+        self.entities.insert(boss);
     }
 
     /// The step that brings `id` closest, on foot, to one of `goals`, onto a
@@ -1976,7 +2195,8 @@ impl Game {
         let bug = self.entity_at(at);
         match item {
             ItemKind::Refactor => {
-                if let Some(id) = bug.filter(|id| self.entities[*id].kind.is_unkillable()) {
+                // Legacy Code only: the Root Cause can't be refactored away.
+                if let Some(id) = bug.filter(|id| self.entities[*id].kind == Kind::LegacyCode) {
                     self.entities.remove(id);
                 } else if matches!(self.map.tile(at), Tile::Legacy | Tile::Tangle) {
                     self.map.set(at, Tile::Floor);
@@ -2320,7 +2540,20 @@ impl Game {
         self.log_turns
     }
 
+    /// Takes the stairs down until `depth` (at most the last), as if the
+    /// player had walked to each staircase. For tests and tools; a run never
+    /// calls it.
+    pub fn skip_to(&mut self, depth: u32) -> Vec<Event> {
+        let mut events = Vec::new();
+        while self.depth < depth.min(MAX_DEPTH) && !self.is_over() {
+            self.descend(&mut events);
+        }
+        events
+    }
+
     fn descend(&mut self, events: &mut Vec<Event>) {
+        // The last depth has no stairs, only the Root Cause; this is for
+        // hand-made maps.
         if self.depth >= MAX_DEPTH {
             self.outcome = Some(Outcome::Won);
             events.push(Event::Won);
@@ -2398,6 +2631,10 @@ impl Game {
         let Some(intent) = self.intent(id) else {
             return;
         };
+        if matches!(self.entities[id].ai, Ai::Boss { .. }) {
+            self.boss_acts(id, intent, events);
+            return;
+        }
         // A Timeout's countdown runs once a turn while it is awake.
         if intent.kind != IntentKind::Sleep
             && !self.once.contains(&id)
@@ -2505,6 +2742,8 @@ impl Game {
                 }
             }
             IntentKind::Poison => self.poison(id, target, events),
+            // Only the Root Cause has these, and it acts on its own.
+            IntentKind::Summon | IntentKind::Exposed { .. } => {}
             IntentKind::Collect => self.collect(id, target, events),
             IntentKind::Fork { actions_left } => self.fork(id, actions_left, events),
             IntentKind::Rise { actions_left } => self.rise(id, actions_left, events),
@@ -2985,6 +3224,10 @@ impl Game {
         let at = self.entities[target].pos;
         let from = self.entities[attacker].pos;
         let attacker_kind = self.entities[attacker].kind;
+        if attacker == self.player && self.fix(target, events) {
+            self.make_noise(at, NOISE_FIGHT, events);
+            return;
+        }
         // Every melee blow on a Stack Overflow stacks a frame, the one that
         // kills it too; read them before the blow can remove it.
         let mut blows = vec![(self.stack_frame(target), 1)];
@@ -3761,7 +4004,8 @@ mod tests {
     #[test]
     fn bugs_spawn_from_the_threat_budget() {
         let mut out_of_depth = 0;
-        for depth in 1..=MAX_DEPTH {
+        // The last depth holds the Root Cause alone; it has its own tests.
+        for depth in 1..MAX_DEPTH {
             for seed in 0..60 {
                 let (game, events) = at_depth(seed, depth);
                 let mut spent = 0;
@@ -4154,28 +4398,173 @@ mod tests {
         assert_eq!(game.player_pos(), Pos::new(1, 1));
     }
 
+    /// Takes `game` down the stairs to the last depth.
+    fn to_the_bottom(game: &mut Game) {
+        let events = game.skip_to(MAX_DEPTH);
+        assert!(events.contains(&Event::Descended { depth: MAX_DEPTH }));
+        assert_eq!(game.depth(), MAX_DEPTH);
+    }
+
+    /// Lets the Root Cause act until it is in a state that `want` accepts,
+    /// with the player waiting where it is.
+    fn wait_for_boss(game: &mut Game, want: impl Fn(&BossState) -> bool) -> Vec<Event> {
+        let mut seen = Vec::new();
+        for _ in 0..20 {
+            if game.boss().is_some_and(|(_, s)| want(s)) {
+                return seen;
+            }
+            seen.extend(game.apply(Action::Wait));
+        }
+        panic!("the Root Cause never got there: {:?}", game.boss());
+    }
+
+    /// Takes out every symptom the Root Cause called up.
+    fn clear_symptoms(game: &mut Game) {
+        let Some((_, BossState::Shielded(symptoms))) = game.boss() else {
+            panic!("not shielded: {:?}", game.boss());
+        };
+        for id in symptoms.clone() {
+            game.entities.remove(id);
+        }
+    }
+
+    /// Puts the player next to the Root Cause, on a free tile.
+    fn beside_boss(game: &mut Game) -> Dir {
+        let (id, _) = game.boss().expect("a boss");
+        let at = game.entities[id].pos;
+        let dir = Dir::ALL
+            .into_iter()
+            .find(|d| game.is_free(at.step(d.opposite())))
+            .expect("room beside the boss");
+        teleport_player(game, at.step(dir.opposite()));
+        dir
+    }
+
     #[test]
-    fn the_last_stairs_win_the_run() {
+    fn the_bottom_of_the_stack_holds_the_root_cause_and_no_stairs() {
         let mut game = Game::new_run(11);
-        for depth in 1..=MAX_DEPTH {
-            assert_eq!(game.depth(), depth);
-            let stairs = find(game.map(), Tile::StairsDown);
-            teleport_player(&mut game, stairs);
-            let events = game.apply(Action::Descend);
-            if depth < MAX_DEPTH {
-                assert!(events.contains(&Event::Descended { depth: depth + 1 }));
-            } else {
-                assert_eq!(events, vec![Event::Won]);
+        to_the_bottom(&mut game);
+        let (w, h) = (game.map().width(), game.map().height());
+        assert!(
+            (0..h)
+                .flat_map(|y| (0..w).map(move |x| Pos::new(x, y)))
+                .all(|p| game.map().tile(p) != Tile::StairsDown)
+        );
+        let bugs: Vec<Kind> = game
+            .entities()
+            .filter(|(id, _)| *id != game.player)
+            .map(|(_, e)| e.kind)
+            .collect();
+        assert_eq!(bugs, vec![Kind::RootCause]);
+        assert_eq!(
+            game.boss().map(|(_, s)| s.clone()),
+            Some(BossState::Planning)
+        );
+        assert_eq!(game.apply(Action::Descend), vec![Event::NoStairsHere]);
+    }
+
+    #[test]
+    fn the_root_cause_shows_where_its_symptoms_will_appear_then_calls_them_up() {
+        let mut game = Game::new_run(11);
+        to_the_bottom(&mut game);
+        wait_for_boss(&mut game, |s| matches!(s, BossState::Summoning(_)));
+        let spots = game.summon_spots();
+        assert_eq!(spots.len(), SYMPTOMS);
+        let (id, _) = game.boss().expect("a boss");
+        assert_eq!(game.intent(id).map(|i| i.kind), Some(IntentKind::Summon));
+        let events = wait_for_boss(&mut game, |s| matches!(s, BossState::Shielded(_)));
+        let summoned: Vec<Pos> = events
+            .iter()
+            .filter_map(|e| match e {
+                Event::Summoned { at, .. } => Some(*at),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(summoned, spots);
+        for at in summoned {
+            let bug = game.entity_at(at).expect("a symptom");
+            assert!(!game.entities[bug].kind.is_unkillable());
+            assert!(game.entities[bug].kind != Kind::RootCause);
+        }
+    }
+
+    #[test]
+    fn no_item_takes_the_root_cause_away() {
+        let mut game = Game::new_run(11);
+        to_the_bottom(&mut game);
+        let dir = beside_boss(&mut game);
+        for item in [ItemKind::Refactor, ItemKind::Kill9] {
+            game.inventory.push(item);
+            let slot = game.inventory.len() - 1;
+            game.apply(Action::Use {
+                slot,
+                dir: Some(dir),
+            });
+            assert!(game.boss().is_some(), "{item:?}");
+        }
+    }
+
+    #[test]
+    fn the_root_cause_shrugs_off_blows_until_its_symptoms_are_gone() {
+        let mut game = Game::new_run(11);
+        to_the_bottom(&mut game);
+        wait_for_boss(&mut game, |s| matches!(s, BossState::Shielded(_)));
+        let (id, _) = game.boss().expect("a boss");
+        let dir = beside_boss(&mut game);
+        game.apply(Action::Move(dir));
+        assert_eq!(game.entities[id].hp, BOSS_FIXES);
+        clear_symptoms(&mut game);
+        let events = wait_for_boss(&mut game, |s| matches!(s, BossState::Exposed(_)));
+        assert!(events.contains(&Event::Exposed {
+            turns: BOSS_OPEN_TURNS
+        }));
+        assert!(matches!(
+            game.intent(id).map(|i| i.kind),
+            Some(IntentKind::Exposed { .. })
+        ));
+    }
+
+    #[test]
+    fn an_exposed_root_cause_closes_again_if_left_alone() {
+        let mut game = Game::new_run(11);
+        to_the_bottom(&mut game);
+        wait_for_boss(&mut game, |s| matches!(s, BossState::Shielded(_)));
+        clear_symptoms(&mut game);
+        wait_for_boss(&mut game, |s| matches!(s, BossState::Exposed(_)));
+        wait_for_boss(&mut game, |s| matches!(s, BossState::Summoning(_)));
+        let (id, _) = game.boss().expect("a boss");
+        assert_eq!(game.entities[id].hp, BOSS_FIXES);
+    }
+
+    #[test]
+    fn fixing_the_exposed_root_cause_three_times_wins_the_run() {
+        let mut game = Game::new_run(11);
+        to_the_bottom(&mut game);
+        for left in (0..BOSS_FIXES).rev() {
+            wait_for_boss(&mut game, |s| matches!(s, BossState::Shielded(_)));
+            clear_symptoms(&mut game);
+            wait_for_boss(&mut game, |s| matches!(s, BossState::Exposed(_)));
+            game.entities[game.player].hp = 99;
+            let dir = beside_boss(&mut game);
+            let events = game.apply(Action::Move(dir));
+            assert!(events.contains(&Event::Fixed { left }), "{events:?}");
+            if left > 0 {
+                assert_eq!(game.outcome(), None);
+                // Closed again: it already picked where the next symptoms go.
+                assert!(matches!(
+                    game.boss(),
+                    Some((_, BossState::Planning | BossState::Summoning(_)))
+                ));
+                assert_eq!(game.entities[game.boss().unwrap().0].hp, left);
             }
         }
         assert_eq!(game.outcome(), Some(Outcome::Won));
+        assert!(game.boss().is_none());
+        assert!(game.history().iter().any(|f| f.what
+            == FrameKind::Killed {
+                kind: Kind::RootCause
+            }));
         assert_eq!(game.apply(Action::Wait), vec![]);
-        let descents = game
-            .history()
-            .iter()
-            .filter(|f| f.what == FrameKind::Descended)
-            .count();
-        assert_eq!(descents, MAX_DEPTH as usize - 1);
     }
 
     #[test]

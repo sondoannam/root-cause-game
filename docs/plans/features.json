@@ -347,7 +347,7 @@
         "A scripted win in a test",
         "Win screen snapshot"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "p4-balance",

@@ -6,7 +6,7 @@
 
 /// Version of the rules, bumped whenever the same seed and commands would
 /// produce a different game. Replays record it.
-pub const RULES_VERSION: u32 = 9;
+pub const RULES_VERSION: u32 = 10;
 
 pub mod actor;
 pub mod dijkstra;
@@ -26,8 +26,8 @@ pub mod travel;
 pub use door::{Door, DoorKind};
 pub use field::Fields;
 pub use game::{
-    Action, Cause, Entity, EntityId, Event, Frame, FrameKind, Game, Intent, IntentKind, Kind,
-    MAX_DEPTH, Outcome, Refusal,
+    Action, BossState, Cause, Entity, EntityId, Event, Frame, FrameKind, Game, Intent, IntentKind,
+    Kind, MAX_DEPTH, Outcome, Refusal,
 };
 pub use geom::{Dir, Pos};
 pub use items::{ItemKind, PackageKind, Slot};
@@ -41,6 +41,6 @@ mod tests {
 
     #[test]
     fn rules_version_counts_rule_changes() {
-        assert_eq!(RULES_VERSION, 9, "roles (phase 4)");
+        assert_eq!(RULES_VERSION, 10, "the Root Cause (phase 4)");
     }
 }

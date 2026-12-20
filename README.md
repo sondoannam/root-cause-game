@@ -58,8 +58,12 @@ keyboard hits harder, a hoodie softens blows, headphones hush your steps.
 Single-use items help out of a corner: a breakpoint freezes the bugs in
 sight, kill -9 ends one next to you, a firewall (`≡`) blocks a gap for ten
 turns, and a refactor is the only thing that removes Legacy Code.
-Take the stairs on depth 8 to win (for now; the Root Cause itself comes later
-in phase 4). Every bug shows its next move on the map (`+` step,
+Depth 8 has no stairs, only the Root Cause (`Ω`). You arrive at full HP.
+Nothing hurts it while its symptoms live: it marks two tiles (`◊`), calls up
+a bug from the layers above on each, and hits you if you stand next to it.
+Clear them and it is exposed for six turns; a hit then fixes it a step, and
+three fixes win the run. Each round's symptoms come from deeper layers.
+Every bug shows its next move on the map (`+` step,
 `!` hit, `*` blink, `~` leak) and, on screens 70 columns or wider, in a
 sidebar. Some rooms have legacy floor (`:`), which burns: production fire
 (`^`) spreads across it and hurts whatever stands in it, a data flood (`≈`) is

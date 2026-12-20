@@ -3,6 +3,13 @@
 One entry per session, newest first, five lines at most: what changed, what was
 verified and how, what is next.
 
+## 2026-12-21: phase 4, boss
+
+- The Root Cause on depth 8 (no stairs): symptoms, a six-turn exposed window,
+  three fixes win; the win screen shows the stack you unwound. Verified: boss
+  rule tests, a scripted win, win screen snapshot; bot 34/1000 (Backend 135,
+  SRE 75, Data 40), 0 stuck. Next: balance.
+
 ## 2026-12-21: phase 4, roles
 
 - Four roles with a kit and a skill on a 30-turn cooldown; a role picker

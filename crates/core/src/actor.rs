@@ -99,6 +99,35 @@ pub enum Kind {
     CachePoisoning,
     /// Slow, and can't be killed: walk around it.
     LegacyCode,
+    /// The boss at the bottom of the stack. It never moves and nothing
+    /// hurts it while its symptoms live; clear them and it is exposed for a
+    /// few turns, and a hit then fixes it a step. Three fixes win the run.
+    RootCause,
+}
+
+/// Fixes it takes to beat the Root Cause.
+pub const BOSS_FIXES: i32 = 3;
+/// Turns the Root Cause stays exposed once its symptoms are gone.
+pub const BOSS_OPEN_TURNS: u8 = 6;
+/// How far from the Root Cause its symptoms appear.
+pub const SUMMON_REACH: i32 = 4;
+/// Symptoms the Root Cause calls up at a time.
+pub const SYMPTOMS: usize = 2;
+/// The deepest layer the Root Cause's symptoms come from, by fixes made so
+/// far: they climb the stack as it gets closer to fixed.
+pub const SYMPTOM_DEPTHS: [u32; BOSS_FIXES as usize] = [3, 5, 7];
+
+/// Where the Root Cause is in its cycle.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum BossState {
+    /// About to pick where its symptoms appear.
+    Planning,
+    /// Its symptoms appear on these tiles on its next action.
+    Summoning(Vec<Pos>),
+    /// Shielded while these symptoms live.
+    Shielded(Vec<EntityId>),
+    /// Open to a fix for this many more actions.
+    Exposed(u8),
 }
 
 /// Melee blows a Stack Overflow takes before it overflows.
@@ -169,7 +198,7 @@ impl Kind {
     /// How it spawns; `None` for the player and leaked blocks.
     pub const fn spawn(self) -> Option<Spawn> {
         let (first_depth, cost, weight) = match self {
-            Kind::Player | Kind::LeakedBlock => return None,
+            Kind::Player | Kind::LeakedBlock | Kind::RootCause => return None,
             Kind::InfiniteLoop | Kind::NullPointer => (1, 2, 2),
             Kind::MemoryLeak => (2, 3, 1),
             Kind::Heisenbug | Kind::OffByOne => (3, 3, 1),
@@ -379,6 +408,12 @@ impl Kind {
                 attack_max: 3,
                 speed: 50,
             },
+            Kind::RootCause => Stats {
+                max_hp: BOSS_FIXES,
+                attack_min: 3,
+                attack_max: 5,
+                speed: 100,
+            },
         }
     }
 
@@ -413,12 +448,13 @@ impl Kind {
             Kind::SpaghettiCode => "Spaghetti Code",
             Kind::CachePoisoning => "Cache Poisoning",
             Kind::LegacyCode => "Legacy Code",
+            Kind::RootCause => "Root Cause",
         }
     }
 
     /// Whether nothing can kill it.
     pub const fn is_unkillable(self) -> bool {
-        matches!(self, Kind::LegacyCode)
+        matches!(self, Kind::LegacyCode | Kind::RootCause)
     }
 }
 
@@ -506,6 +542,11 @@ pub enum Ai {
     Lurk,
     /// A Cache Poisoning: poisons known items on the floor, else chases.
     Poison,
+    /// The Root Cause.
+    Boss {
+        /// Where it is in its cycle.
+        state: BossState,
+    },
     /// Chases the player while alive; once killed, `defunct` counts the
     /// actions until it rises.
     Zombie {
@@ -575,6 +616,14 @@ pub enum IntentKind {
     },
     /// A Cache Poisoning poisoning the item on the tile.
     Poison,
+    /// The Root Cause calling up its symptoms; `target` is the first of
+    /// the tiles, [`crate::Game::summon_spots`] has them all.
+    Summon,
+    /// The Root Cause, open to a fix; `target` is its own tile.
+    Exposed {
+        /// Actions left before it calls up symptoms again.
+        actions_left: u8,
+    },
 }
 
 impl Ai {

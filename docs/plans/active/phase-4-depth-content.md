@@ -203,6 +203,18 @@ earlier step moves them.
   role-less for tests. The bot plays each role (`--role all`). RULES_VERSION
   9. Bot over 1000 seeds: Frontend 44, Backend 91, SRE 80, Data 38;
   exploring 1, 4, 3, 1; 0 stuck.
+- [x] p4-boss: the Root Cause stands where depth 8's stairs would be, and
+  there are none. The player arrives at full HP. Its cycle: pick two tiles
+  2 to 4 away (shown as `◊`), call up a symptom on each a turn later, wait
+  behind them (hitting anyone next to it), then stay exposed for six turns
+  once they are gone. A hit while exposed is a fix; three win. Symptoms
+  come from layers 1 to 3, then 5, then 7; never Legacy Code, Daemon,
+  Regression, or Merge Conflict (it mirrors the player round the boss and
+  neither can reach the other). Win screen lists the run's frames.
+  `Game::skip_to` takes the stairs down for tests. RULES_VERSION 10. Bot
+  over 1000 seeds: none 34, Frontend 34, Backend 135, SRE 75, Data 40;
+  exploring 2, 6, 7, 0; 0 stuck. Of the runs that reach the boss, the
+  plain bot wins about a third (34 of 119).
 
 ## Validation
 
