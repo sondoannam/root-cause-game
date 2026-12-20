@@ -10,6 +10,7 @@ use root_cause_core::{
 };
 
 use crate::fx::{Effect, Effects, FrameRate, Tone};
+use crate::light::Light;
 use crate::log::MessageLog;
 use crate::palette::Palette;
 use crate::play::{MenuPurpose, Mode, Play, slot_letter};
@@ -199,6 +200,7 @@ impl<'a> GameView<'a> {
             self.game.player_pos(),
         );
         let p = self.palette;
+        let light = Light::of(self.game, p.mode);
         for sy in 0..area.height {
             for sx in 0..area.width {
                 let world = Pos::new(origin.x + i32::from(sx), origin.y + i32::from(sy));
@@ -209,7 +211,8 @@ impl<'a> GameView<'a> {
                 if !seen && !self.game.explored().is_visible(world) {
                     continue;
                 }
-                let (glyph, color) = match map.tile(world) {
+                let tile = map.tile(world);
+                let (glyph, color) = match tile {
                     Tile::Wall => ("#", p.wall),
                     Tile::Floor => (".", p.floor),
                     Tile::StairsDown => (">", p.stairs),
@@ -219,7 +222,18 @@ impl<'a> GameView<'a> {
                 let cell = &mut buf[(area.x + sx, area.y + sy)];
                 cell.set_symbol(glyph);
                 if seen {
-                    cell.set_fg(color);
+                    // The stairs stay at full color, so the way out always
+                    // reads; the rest is lit.
+                    if tile == Tile::StairsDown {
+                        cell.set_fg(color);
+                    } else {
+                        cell.set_fg(light.shade(color, world));
+                    }
+                    if tile.is_walkable()
+                        && let Some(glow) = light.floor(world)
+                    {
+                        cell.set_bg(glow);
+                    }
                 } else {
                     // Dim as well as recolored: in 16 colors the memory and
                     // floor colors can be the same.
@@ -1220,6 +1234,84 @@ mod tests {
                     }
                 }
             }
+        }
+    }
+
+    mod light {
+        use super::*;
+        use crate::light::to_rgb;
+
+        /// How bright each map cell's glyph is, 0 to 9, or a space where
+        /// nothing is drawn: a picture of the light.
+        fn brightness(game: &Game, mode: ColorMode) -> String {
+            let t = {
+                let mut terminal = Terminal::new(TestBackend::new(60, 18)).unwrap();
+                terminal
+                    .draw(|f| f.render_widget(GameView::new(game, Palette::new(mode)), f.area()))
+                    .unwrap();
+                terminal
+            };
+            let buf = t.backend().buffer();
+            (0..15)
+                .map(|y| {
+                    (0..60)
+                        .map(|x| {
+                            let c = &buf[(x, y)];
+                            match to_rgb(c.fg) {
+                                _ if c.symbol() == " " => ' ',
+                                Some([r, g, b]) => {
+                                    let sum = u32::from(r) + u32::from(g) + u32::from(b);
+                                    char::from_digit((sum * 10 / 766).min(9), 10).unwrap_or('?')
+                                }
+                                None => '-',
+                            }
+                        })
+                        .collect::<String>()
+                })
+                .collect::<Vec<_>>()
+                .join("\n")
+        }
+
+        #[test]
+        fn the_players_light_fades_towards_the_edge_of_sight() {
+            let game = Game::sandbox(42).unwrap();
+            assert_snapshot!("light_truecolor", brightness(&game, ColorMode::TrueColor));
+        }
+
+        #[test]
+        fn light_changes_colors_never_glyphs_and_skips_16_colors() {
+            let game = Game::sandbox(42).unwrap();
+            let draw_in = |mode| {
+                let mut terminal = Terminal::new(TestBackend::new(60, 18)).unwrap();
+                terminal
+                    .draw(|f| f.render_widget(GameView::new(&game, Palette::new(mode)), f.area()))
+                    .unwrap();
+                terminal.backend().buffer().clone()
+            };
+            let (lit, plain) = (draw_in(ColorMode::TrueColor), draw_in(ColorMode::Ansi16));
+            for (a, b) in lit.content().iter().zip(plain.content()) {
+                assert_eq!(a.symbol(), b.symbol());
+            }
+            // In 16 colors every floor in sight keeps the palette's color.
+            let p = Palette::new(ColorMode::Ansi16);
+            let floors: Vec<_> = plain
+                .content()
+                .iter()
+                .filter(|c| c.symbol() == "." && !c.modifier.contains(Modifier::DIM))
+                .collect();
+            assert!(!floors.is_empty());
+            assert!(floors.iter().all(|c| c.fg == p.floor));
+            // In 256 colors the light still shows, as xterm colors.
+            let lit_256 = draw_in(ColorMode::Ansi256);
+            let mut shades: Vec<_> = lit_256
+                .content()
+                .iter()
+                .filter(|c| c.symbol() == "#")
+                .map(|c| format!("{:?}", c.fg))
+                .collect();
+            shades.sort();
+            shades.dedup();
+            assert!(shades.len() > 1, "walls fade with distance: {shades:?}");
         }
     }
 }

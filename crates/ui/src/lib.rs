@@ -8,6 +8,7 @@
 
 mod fx;
 mod input;
+mod light;
 mod log;
 mod palette;
 mod play;

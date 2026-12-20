@@ -72,7 +72,8 @@ help, accessibility options.
   hit flash, timer redraws on all three surfaces, bench `--check` in CI.
 - [x] Juice: flights, trails, bursts, fire flicker, @ blink, hurt tint or
   edge pulse; a throw's results wait until it lands.
-- [ ] Lighting.
+- [x] Lighting: banded player light, fire glow, depth tint; 16 colors as
+  before.
 - [ ] Auto-explore and travel.
 - [ ] Inspect and mouse.
 - [ ] Keybinds and help.
