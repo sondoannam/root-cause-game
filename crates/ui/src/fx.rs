@@ -248,8 +248,14 @@ impl Effects {
     }
 
     /// Starts `effect` `delay` frames after the next tick.
+    /// The same effect asked for twice before the next tick (two bugs
+    /// hitting the player in one turn) plays once.
     pub fn push_after(&mut self, effect: Effect, delay: u64) {
-        if self.motion == Motion::Full {
+        let queued = self
+            .running
+            .iter()
+            .any(|r| r.started.is_none() && r.effect == effect && r.delay == delay);
+        if self.motion == Motion::Full && !queued {
             self.running.push(Running {
                 effect,
                 started: None,
@@ -447,6 +453,20 @@ mod tests {
         fx.cut_short();
         assert_eq!(fx.times_cut(), 1);
         assert!(!fx.is_busy());
+    }
+
+    #[test]
+    fn the_same_effect_twice_in_one_action_plays_once() {
+        let mut fx = Effects::default();
+        fx.push(Effect::Hurt);
+        fx.push(Effect::Hurt);
+        fx.push(FLASH);
+        fx.push(FLASH);
+        assert_eq!(fx.active().count(), 2);
+        // Once it has started, a new one is a new blow.
+        fx.tick(0);
+        fx.push(Effect::Hurt);
+        assert_eq!(fx.active().count(), 3);
     }
 
     #[test]
