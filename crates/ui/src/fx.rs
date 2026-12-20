@@ -367,8 +367,20 @@ impl Effects {
             Event::Shattered { package, at } => Some((ItemKind::Package(package), at)),
             _ => None,
         });
+        // Thrown from where the player stood before a conveyor carried them.
+        let thrown_from = events
+            .iter()
+            .find_map(|e| match *e {
+                Event::Conveyed { entity, from, .. } if entity == player => Some(from),
+                _ => None,
+            })
+            .unwrap_or(me);
         let delay = flight.map_or(0, |(item, to)| {
-            let effect = Effect::Flight { from: me, to, item };
+            let effect = Effect::Flight {
+                from: thrown_from,
+                to,
+                item,
+            };
             self.push(effect);
             effect.frames()
         });
@@ -389,7 +401,7 @@ impl Effects {
                         self.push_after(Effect::Hurt, delay);
                     }
                 }
-                Event::Burned { entity, .. } if entity == player => {
+                Event::Burned { entity, .. } | Event::Denied { entity, .. } if entity == player => {
                     self.push_after(Effect::Hurt, delay);
                 }
                 Event::Died { entity, at, .. } if entity != player && seen(at) => {

@@ -211,6 +211,26 @@ pub enum Event {
         /// Hit points taken.
         damage: i32,
     },
+    /// A Message Queue conveyor carried someone a tile.
+    Conveyed {
+        /// Who was carried.
+        entity: EntityId,
+        /// Where from.
+        from: Pos,
+        /// Where to.
+        to: Pos,
+    },
+    /// Kernel space hurt someone standing in it without root.
+    Denied {
+        /// Who was hurt.
+        entity: EntityId,
+        /// Where it stood.
+        at: Pos,
+        /// What it is.
+        kind: Kind,
+        /// Hit points taken.
+        damage: i32,
+    },
     /// A NullPointer jumped across the map.
     Blinked {
         /// Who blinked.
@@ -298,6 +318,10 @@ pub const NOISE_RM_RF: i32 = 8;
 /// Chance, out of 2, that a bug starts its depth asleep.
 const SLEEP_CHANCE: u32 = 1;
 
+/// Hit points Kernel space takes each turn from whoever stands in it
+/// without root.
+pub const PRIVILEGED_DAMAGE: i32 = 1;
+
 /// The deepest level. Taking its stairs wins the run.
 pub const MAX_DEPTH: u32 = 8;
 /// Frames kept in the run's history; older ones are dropped.
@@ -322,6 +346,8 @@ pub enum Cause {
     Bug(Kind),
     /// Production fire.
     Fire,
+    /// Kernel space, without root.
+    Privileged,
 }
 
 impl Cause {
@@ -330,6 +356,7 @@ impl Cause {
         match self {
             Cause::Bug(kind) => kind.name(),
             Cause::Fire => "production fire",
+            Cause::Privileged => "permission denied",
         }
     }
 }
@@ -1800,9 +1827,16 @@ impl Game {
         }
     }
 
-    /// The end of a turn for the environment: fire burns whoever stands in
-    /// it, the fields spread and fade, then this turn's fire catches.
+    /// The end of a turn for the environment: conveyors carry whoever stands
+    /// on them, Kernel space hurts whoever lacks root, fire burns whoever
+    /// stands in it, the fields spread and fade, then this turn's fire
+    /// catches.
     fn environment_turn(&mut self, events: &mut Vec<Event>) {
+        self.convey(events);
+        self.deny(events);
+        if self.is_over() {
+            return;
+        }
         let burning: Vec<EntityId> = self
             .entities
             .iter()
@@ -1828,6 +1862,74 @@ impl Game {
             .tick(&self.map, self.rng.stream(Stream::Environment));
         for (p, turns) in std::mem::take(&mut self.kindling) {
             self.fields.ignite(p, turns);
+        }
+    }
+
+    /// Moves everyone on a conveyor one tile along it, if that tile is free.
+    /// The one in front moves first, so a queue moves together. Leaked
+    /// blocks stay put, and so does an Infinite Loop, which never leaves its
+    /// loop. A Memory Leak or Fork Bomb that rides picks its next tile again
+    /// from where it lands, so what it shows stays next to it.
+    fn convey(&mut self, events: &mut Vec<Event>) {
+        let mut riders: Vec<(i32, EntityId, Pos, Dir)> = self
+            .entities
+            .iter()
+            .filter(|(_, e)| e.is_present() && !matches!(e.ai, Ai::Block { .. } | Ai::Loop { .. }))
+            .filter_map(|(id, e)| {
+                let dir = self.map.tile(e.pos).conveys()?;
+                let ahead = e.pos.x * dir.delta().0;
+                Some((-ahead, id, e.pos, dir))
+            })
+            .collect();
+        riders.sort_by_key(|r| (r.0, r.2.y, r.2.x));
+        for (_, id, from, dir) in riders {
+            let to = from.step(dir);
+            if self.map.tile(to).is_walkable() && self.entity_at(to).is_none() {
+                self.entities[id].pos = to;
+                events.push(Event::Conveyed {
+                    entity: id,
+                    from,
+                    to,
+                });
+                match self.entities[id].ai {
+                    Ai::Leak { next: Some(_) } => self.plan_leak(id),
+                    Ai::Fork {
+                        fuse,
+                        spot: Some(_),
+                    } => {
+                        let spot = self.fork_spot(to);
+                        self.entities[id].ai = Ai::Fork { fuse, spot };
+                    }
+                    _ => {}
+                }
+            }
+        }
+    }
+
+    /// Hurts everyone in Kernel space but the player with sudo running.
+    fn deny(&mut self, events: &mut Vec<Event>) {
+        let hurt: Vec<EntityId> = self
+            .entities
+            .iter()
+            .filter(|(_, e)| e.is_present() && e.kind != Kind::LeakedBlock)
+            .filter(|(_, e)| self.map.tile(e.pos) == Tile::Privileged)
+            .filter(|(id, _)| *id != self.player || self.sudo_turns == 0)
+            .map(|(id, _)| id)
+            .collect();
+        for id in hurt {
+            if self.is_over() {
+                break;
+            }
+            let Some((kind, at)) = self.entities.get(id).map(|e| (e.kind, e.pos)) else {
+                continue;
+            };
+            events.push(Event::Denied {
+                entity: id,
+                at,
+                kind,
+                damage: PRIVILEGED_DAMAGE,
+            });
+            self.harm(id, PRIVILEGED_DAMAGE, Cause::Privileged, false, events);
         }
     }
 
@@ -2623,6 +2725,111 @@ mod tests {
         game.apply(Action::Descend);
         assert_eq!(game.depth(), 2);
         assert!(game.is_identified(PackageKind::CronJob));
+    }
+
+    /// Feature p4-layers: Message Queue conveyors carry whoever stands on
+    /// them, front first, and stop at a wall.
+    #[test]
+    fn conveyors_carry_the_queue_along() {
+        let (map, start) = Map::parse(
+            "\
+#######
+#@»»»»#
+#.....#
+#######",
+        )
+        .unwrap();
+        let mut game = Game::new(1, map, start);
+        let bug = add(&mut game, Kind::InfiniteLoop, Pos::new(3, 1), Ai::Heisen);
+        game.entities[bug].asleep = true;
+        game.apply(Action::Move(Dir::E));
+        // The player stepped on at x 2; both rode one tile east, bug first.
+        assert_eq!(game.player_pos(), Pos::new(3, 1));
+        assert_eq!(game.entities[bug].pos, Pos::new(4, 1));
+        game.apply(Action::Wait);
+        game.apply(Action::Wait);
+        assert_eq!(game.entities[bug].pos, Pos::new(5, 1), "stops at the wall");
+        assert_eq!(game.player_pos(), Pos::new(4, 1), "stops behind the bug");
+    }
+
+    /// An Infinite Loop never leaves its loop; a Memory Leak that rides
+    /// picks its next tile again next to where it lands.
+    #[test]
+    fn conveyors_leave_loops_alone_and_leaks_replan() {
+        let (map, start) = Map::parse(
+            "\
+##########
+#@.......#
+#.»»»»»».#
+#........#
+##########",
+        )
+        .unwrap();
+        let mut game = Game::new(1, map, start);
+        let cycle = vec![
+            Pos::new(3, 2),
+            Pos::new(3, 3),
+            Pos::new(2, 3),
+            Pos::new(2, 2),
+        ];
+        let lp = add(
+            &mut game,
+            Kind::InfiniteLoop,
+            Pos::new(3, 2),
+            Ai::Loop { cycle, at: 0 },
+        );
+        game.entities[lp].asleep = true;
+        let leak = add(
+            &mut game,
+            Kind::MemoryLeak,
+            Pos::new(5, 2),
+            Ai::Leak { next: None },
+        );
+        game.entities[leak].asleep = true;
+        game.plan_leak(leak);
+        game.apply(Action::Wait);
+        assert_eq!(game.entities[lp].pos, Pos::new(3, 2));
+        let leak_at = game.entities[leak].pos;
+        assert_eq!(leak_at, Pos::new(6, 2));
+        if let Ai::Leak { next: Some(next) } = game.entities[leak].ai {
+            assert_eq!(next.chebyshev(leak_at), 1, "shows a tile next to it");
+        }
+    }
+
+    /// Feature p4-layers: Kernel space hurts anything without root, and
+    /// sudo is root.
+    #[test]
+    fn kernel_space_hurts_all_but_root() {
+        let (map, start) = Map::parse(
+            "\
+######
+#@%%.#
+#....#
+######",
+        )
+        .unwrap();
+        let mut game = Game::new(1, map, start);
+        let full = game.player_hp().0;
+        game.apply(Action::Move(Dir::E));
+        assert_eq!(game.player_hp().0, full - PRIVILEGED_DAMAGE);
+        game.sudo_turns = 5;
+        game.apply(Action::Wait);
+        assert_eq!(game.player_hp().0, full - PRIVILEGED_DAMAGE, "root is safe");
+        let bug = add(&mut game, Kind::InfiniteLoop, Pos::new(3, 1), Ai::Heisen);
+        game.entities[bug].asleep = true;
+        game.entities[bug].hp = 1;
+        let events = game.apply(Action::Wait);
+        assert!(events.iter().any(|e| matches!(
+            e,
+            Event::Died {
+                killer: Cause::Privileged,
+                ..
+            }
+        )));
+        game.sudo_turns = 0;
+        game.entities[game.player].hp = 1;
+        game.apply(Action::Wait);
+        assert_eq!(game.killer(), Some(Cause::Privileged));
     }
 
     #[test]

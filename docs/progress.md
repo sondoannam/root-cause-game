@@ -3,6 +3,13 @@
 One entry per session, newest first, five lines at most: what changed, what was
 verified and how, what is next.
 
+## 2026-12-21: phase 4, conveyors and Kernel space
+
+- Queue lanes carry riders a tile a turn (crossings at shafts); Kernel space
+  hurts all but root; walks keep off both; the bot skips absent bugs.
+- Verified: hazard checks on 1,000 seeds per layer; bot 246/1000, explore
+  30/1000, 1 stuck. Next: the door hazards.
+
 ## 2026-12-21: phase 4, eight layers (part 1)
 
 - Eight depths, one per layer, each with its own generator; vaults (skipped

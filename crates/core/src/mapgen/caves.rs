@@ -3,6 +3,7 @@
 //! chambers cut into them, which are the level's rooms.
 
 use super::{Level, Rect, carve, corridor, finish};
+use crate::dijkstra::{DijkstraMap, UNREACHED};
 use crate::geom::Pos;
 use crate::map::{Map, Tile};
 use crate::rng::GameRng;
@@ -17,6 +18,10 @@ const TUNNEL_SHARE: usize = 30;
 const ERODE_CHANCE: u32 = 1;
 /// Chance, out of 4, that plain floor on the Legacy layer is legacy floor.
 const LEGACY_SHARE: u32 = 3;
+/// Kernel chambers turned into Kernel space, at most, keeping at least
+/// [`KEEP_ROOMS`] ordinary rooms for bugs and items.
+const PRIVILEGED_ROOMS: usize = 2;
+const KEEP_ROOMS: usize = 5;
 
 /// The Database: smoothed random caverns with tables cut into them.
 pub(super) fn cavern(rng: &mut GameRng, width: i32, height: i32) -> Level {
@@ -66,7 +71,50 @@ pub(super) fn tunnels(rng: &mut GameRng, width: i32, height: i32) -> Level {
     let rooms = chambers(rng, &mut map);
     // The walk is one piece; tie it to the chambers.
     corridor(rng, &mut map, rooms[0].center(), start);
-    finish(map, rooms)
+    let mut level = finish(map, rooms);
+    privilege(rng, &mut level);
+    level
+}
+
+/// Turns up to two chambers into Kernel space, which hurts anything without
+/// root. Never the start's or the stairs' chamber, and never one the way to
+/// the stairs has to cross. Those chambers stop being rooms, so nothing
+/// spawns in them. Where a chamber overlaps another, the overlap stays
+/// ordinary floor.
+fn privilege(rng: &mut GameRng, level: &mut Level) {
+    let wanted = PRIVILEGED_ROOMS.min(level.rooms.len().saturating_sub(KEEP_ROOMS));
+    for _ in 0..wanted {
+        let picks: Vec<usize> = (1..level.rooms.len())
+            .filter(|&i| !level.rooms[i].contains(level.stairs))
+            .collect();
+        if picks.is_empty() {
+            return;
+        }
+        let i = picks[rng.below(u32::try_from(picks.len()).unwrap_or(1)) as usize];
+        let room = level.rooms[i];
+        let mut map = level.map.clone();
+        for y in room.y..room.y + room.h {
+            for x in room.x..room.x + room.w {
+                let p = Pos::new(x, y);
+                let shared = level
+                    .rooms
+                    .iter()
+                    .enumerate()
+                    .any(|(j, r)| j != i && r.contains(p));
+                if map.tile(p) == Tile::Floor && !shared {
+                    map.set(p, Tile::Privileged);
+                }
+            }
+        }
+        let way = DijkstraMap::compute(&map, &[(level.stairs, 0)], |p| {
+            map.tile(p).is_walkable() && map.tile(p) != Tile::Privileged
+        });
+        if way.get(level.start) == UNREACHED {
+            continue;
+        }
+        level.map = map;
+        level.rooms.remove(i);
+    }
 }
 
 /// Cuts six to eight rectangular chambers and joins each to the one before.

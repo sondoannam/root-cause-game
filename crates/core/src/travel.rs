@@ -51,25 +51,30 @@ impl Game {
     }
 
     /// The first step towards `target`, a tile the player has seen and could
-    /// stand on. `None` when it is not one, when already there, or when the
-    /// way is blocked.
+    /// stand on. `None` when it is not one (a conveyor isn't), when already
+    /// there, or when the way is blocked.
     pub fn step_to(&self, target: Pos) -> Option<Dir> {
-        if !self.travelable(target) {
+        // Nobody can stop on a conveyor: it would carry them off the target
+        // and the walk would chase it forever.
+        if !self.travelable(target) || self.map().tile(target).conveys().is_some() {
             return None;
         }
         self.step_towards(&[(target, 0)])
     }
 
-    /// Whether the player knows `p` as floor they could walk on and it is
-    /// not burning.
+    /// Whether the player knows `p` as floor they could walk on and it
+    /// doesn't hurt: not burning, and not Kernel space unless sudo runs.
     fn travelable(&self, p: Pos) -> bool {
         self.explored().is_visible(p)
             && self.map().tile(p).is_walkable()
             && !self.fields().is_burning(p)
+            && (self.map().tile(p) != Tile::Privileged || self.sudo_turns() > 0)
     }
 
     /// The first step on a shortest walk to any of `goals` that goes round
-    /// whoever stands in the way: walking never attacks.
+    /// whoever stands in the way: walking never attacks. It keeps off
+    /// conveyors where it can, since a walk along one against the flow
+    /// never gets anywhere, and crosses one only when it must.
     fn step_towards(&self, goals: &[(Pos, i32)]) -> Option<Dir> {
         if goals.is_empty() {
             return None;
@@ -81,8 +86,10 @@ impl Game {
             .filter(|p| *p != me)
             .collect();
         let open = |p: Pos| self.travelable(p) && !occupied.contains(&p);
-        let field = DijkstraMap::compute(self.map(), goals, open);
-        field.downhill(me, open)
+        let dry = |p: Pos| open(p) && self.map().tile(p).conveys().is_none();
+        DijkstraMap::compute(self.map(), goals, dry)
+            .downhill(me, dry)
+            .or_else(|| DijkstraMap::compute(self.map(), goals, open).downhill(me, open))
     }
 }
 
@@ -110,6 +117,22 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn a_walk_never_ends_on_a_conveyor() {
+        let (map, start) = crate::map::Map::parse(
+            "\
+#######
+#.....#
+#@»»».#
+#.....#
+#######",
+        )
+        .unwrap();
+        let game = Game::new(1, map, start);
+        assert_eq!(game.step_to(crate::geom::Pos::new(3, 2)), None);
+        assert!(game.step_to(crate::geom::Pos::new(5, 2)).is_some());
     }
 
     #[test]

@@ -1,6 +1,6 @@
 //! The message log: what happened, in words, with repeats folded together.
 
-use root_cause_core::{Event, Game, ItemKind, Kind, Refusal};
+use root_cause_core::{Cause, Event, Game, ItemKind, Kind, Refusal};
 
 /// How many lines the log keeps.
 pub const LOG_CAPACITY: usize = 100;
@@ -95,7 +95,11 @@ impl MessageLog {
                         continue;
                     }
                     if kind == Kind::Player {
-                        self.push(format!("You crash. The {} got you.", killer.name()), true);
+                        let text = match killer {
+                            Cause::Privileged => "You crash: permission denied.".into(),
+                            _ => format!("You crash. The {} got you.", killer.name()),
+                        };
+                        self.push(text, true);
                     } else {
                         self.push(format!("The {} is terminated.", kind.name()), false);
                     }
@@ -199,7 +203,28 @@ impl MessageLog {
                     self.push(format!("You descend to the {layer}, depth {depth}."), false);
                 }
                 Event::NoStairsHere => self.push("There are no stairs here.".into(), false),
+                Event::Conveyed { entity, .. } if entity == player => {
+                    self.push("The queue carries you along.".into(), false);
+                }
+                Event::Denied {
+                    entity,
+                    at,
+                    kind,
+                    damage,
+                } => {
+                    // By where it stood: a bug Kernel space kills is gone by
+                    // the time the log reads the events.
+                    if entity == player {
+                        self.push(
+                            format!("Permission denied: Kernel space takes {damage} from you."),
+                            true,
+                        );
+                    } else if seen(at) {
+                        self.push(format!("Kernel space denies the {}.", kind.name()), false);
+                    }
+                }
                 Event::Moved { .. }
+                | Event::Conveyed { .. }
                 | Event::Bumped { .. }
                 | Event::Leaked { .. }
                 | Event::Freed { .. }
