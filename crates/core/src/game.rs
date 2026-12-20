@@ -12,6 +12,7 @@ use crate::actor::{
     BLINK_CHARGE, BLINK_RADIUS, FORK_FUSE, MAX_FORK_BOMBS, MAX_LEAK_BLOCKS, ZOMBIE_RISE,
 };
 use crate::dijkstra::DijkstraMap;
+use crate::door::{Door, DoorKind, RATE_COOLDOWN, RATE_LIMIT, TIMEOUT_TURNS, TIMEOUT_WARNING};
 use crate::field::{FIRE_DAMAGE, FIRE_MAX_TURNS, FIRE_MIN_TURNS, FLOOD_TURNS, FOG_MAX, Fields};
 use crate::fov::{self, Visibility};
 use crate::geom::{Dir, Pos};
@@ -230,6 +231,23 @@ pub enum Event {
         kind: Kind,
         /// Hit points taken.
         damage: i32,
+    },
+    /// A door shut: a rate limit was hit, or the depth timed out.
+    DoorShut {
+        /// Where.
+        at: Pos,
+        /// Which kind of door.
+        kind: DoorKind,
+    },
+    /// A rate-limited door opened again.
+    DoorOpened {
+        /// Where.
+        at: Pos,
+    },
+    /// This depth's timeout doors shut in `turns` turns.
+    TimeoutSoon {
+        /// Turns left.
+        turns: u32,
     },
     /// A NullPointer jumped across the map.
     Blinked {
@@ -483,6 +501,10 @@ pub struct Game {
     /// Fire started this turn; it catches at the end of the turn, so it
     /// burns nobody before they can step out.
     kindling: Vec<(Pos, u8)>,
+    /// Doors that answer back on this depth.
+    doors: BTreeMap<Pos, Door>,
+    /// The turn the player arrived on this depth.
+    arrived: u32,
 }
 
 impl Game {
@@ -513,6 +535,8 @@ impl Game {
             identified: [false; PackageKind::COUNT],
             fields: Fields::new(w, h),
             kindling: Vec::new(),
+            doors: BTreeMap::new(),
+            arrived: 0,
         };
         game.record(FrameKind::Boot);
         game.update_sight();
@@ -1325,6 +1349,12 @@ impl Game {
         self.map = level.map.clone();
         self.fields = Fields::new(self.map.width(), self.map.height());
         self.kindling.clear();
+        self.doors = level
+            .doors
+            .iter()
+            .map(|&(p, kind)| (p, Door::new(kind)))
+            .collect();
+        self.arrived = self.turn + 1;
         self.entities[player].pos = level.start;
         self.depth += 1;
         self.items.clear();
@@ -1837,6 +1867,7 @@ impl Game {
         if self.is_over() {
             return;
         }
+        self.answer_doors(events);
         let burning: Vec<EntityId> = self
             .entities
             .iter()
@@ -1904,6 +1935,73 @@ impl Game {
                 }
             }
         }
+    }
+
+    /// Rate-limited doors count the turns someone stands in them and shut
+    /// for a while once the doorway is clear; timeout doors shut for good
+    /// once the depth's time is up. Nobody is ever shut in a doorway.
+    fn answer_doors(&mut self, events: &mut Vec<Event>) {
+        // Turns on this depth, counting the one ending now.
+        let elapsed = (self.turn + 1).saturating_sub(self.arrived);
+        let timing_out = self
+            .doors
+            .values()
+            .any(|d| d.kind == DoorKind::Timeout && !d.is_shut());
+        if timing_out && TIMEOUT_TURNS.checked_sub(elapsed) == Some(TIMEOUT_WARNING) {
+            events.push(Event::TimeoutSoon {
+                turns: TIMEOUT_WARNING,
+            });
+        }
+        let at: Vec<Pos> = self.doors.keys().copied().collect();
+        for p in at {
+            let occupied = self.entity_at(p).is_some();
+            let Some(door) = self.doors.get_mut(&p) else {
+                continue;
+            };
+            match door.kind {
+                DoorKind::RateLimit if door.is_shut() => {
+                    door.shut_for -= 1;
+                    if door.shut_for == 0 {
+                        self.map.set(p, Tile::Door);
+                        events.push(Event::DoorOpened { at: p });
+                    }
+                }
+                DoorKind::RateLimit if occupied => {
+                    door.requests = door.requests.saturating_add(1);
+                }
+                DoorKind::RateLimit if door.requests >= RATE_LIMIT => {
+                    door.requests = 0;
+                    door.shut_for = RATE_COOLDOWN;
+                    self.map.set(p, Tile::ShutDoor);
+                    events.push(Event::DoorShut {
+                        at: p,
+                        kind: DoorKind::RateLimit,
+                    });
+                }
+                DoorKind::Timeout if !door.is_shut() && !occupied && elapsed >= TIMEOUT_TURNS => {
+                    door.shut_for = u8::MAX;
+                    self.map.set(p, Tile::ShutDoor);
+                    events.push(Event::DoorShut {
+                        at: p,
+                        kind: DoorKind::Timeout,
+                    });
+                }
+                _ => {}
+            }
+        }
+    }
+
+    /// The door at `at` that answers back, if there is one.
+    pub fn door(&self, at: Pos) -> Option<Door> {
+        self.doors.get(&at).copied()
+    }
+
+    /// Turns until this depth's timeout doors shut, while any is open.
+    pub fn timeout_in(&self) -> Option<u32> {
+        self.doors
+            .values()
+            .any(|d| d.kind == DoorKind::Timeout && !d.is_shut())
+            .then(|| TIMEOUT_TURNS.saturating_sub(self.turn.saturating_sub(self.arrived)))
     }
 
     /// Hurts everyone in Kernel space but the player with sudo running.
@@ -2794,6 +2892,70 @@ mod tests {
         if let Ai::Leak { next: Some(next) } = game.entities[leak].ai {
             assert_eq!(next.chebyshev(leak_at), 1, "shows a tile next to it");
         }
+    }
+
+    fn with_door(text: &str, at: Pos, kind: DoorKind) -> Game {
+        let (map, start) = Map::parse(text).unwrap();
+        let mut game = Game::new(1, map, start);
+        game.doors.insert(at, Door::new(kind));
+        game
+    }
+
+    /// Feature p4-layers: a rate-limited door lets three turns of traffic
+    /// through, shuts once the doorway is clear, and opens again.
+    #[test]
+    fn rate_limited_doors_shut_for_a_while() {
+        let door = Pos::new(3, 1);
+        // Three turns in the doorway, then out: it shuts behind.
+        let mut game = with_door("#######\n#@./..#\n#######", door, DoorKind::RateLimit);
+        game.apply(Action::Move(Dir::E));
+        game.apply(Action::Move(Dir::E));
+        game.apply(Action::Wait);
+        game.apply(Action::Wait);
+        assert_eq!(game.map().tile(door), Tile::Door, "never shuts on you");
+        let events = game.apply(Action::Move(Dir::E));
+        assert!(events.contains(&Event::DoorShut {
+            at: door,
+            kind: DoorKind::RateLimit
+        }));
+        assert_eq!(game.map().tile(door), Tile::ShutDoor);
+        assert_eq!(
+            game.apply(Action::Move(Dir::W)).len(),
+            1,
+            "bumps the shut door"
+        );
+        for _ in 0..RATE_COOLDOWN {
+            game.apply(Action::Wait);
+        }
+        assert_eq!(game.map().tile(door), Tile::Door);
+        assert_eq!(game.door(door).unwrap().requests_left(), RATE_LIMIT);
+    }
+
+    /// Feature p4-layers: timeout doors shut for good once the depth's time
+    /// is up, with a warning first.
+    #[test]
+    fn timeout_doors_shut_for_good() {
+        let door = Pos::new(3, 1);
+        let mut game = with_door("#######\n#@./..#\n#######", door, DoorKind::Timeout);
+        assert_eq!(game.timeout_in(), Some(TIMEOUT_TURNS));
+        let mut warned = false;
+        for _ in 0..TIMEOUT_TURNS {
+            let events = game.apply(Action::Wait);
+            warned |= events.contains(&Event::TimeoutSoon {
+                turns: TIMEOUT_WARNING,
+            });
+        }
+        assert!(warned);
+        assert_eq!(game.map().tile(door), Tile::ShutDoor);
+        assert_eq!(game.timeout_in(), None);
+        assert!(
+            !game.visible().is_visible(Pos::new(4, 1)),
+            "a shut door blocks sight"
+        );
+        for _ in 0..20 {
+            game.apply(Action::Wait);
+        }
+        assert_eq!(game.map().tile(door), Tile::ShutDoor, "for good");
     }
 
     /// Feature p4-layers: Kernel space hurts anything without root, and

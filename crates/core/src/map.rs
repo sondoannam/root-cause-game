@@ -20,12 +20,16 @@ pub enum Tile {
     ConveyorWest,
     /// Walkable; Kernel space, which hurts anything that isn't root.
     Privileged,
+    /// Walkable; an open door (see [`crate::door`]).
+    Door,
+    /// A shut door: blocks movement and sight like a wall.
+    ShutDoor,
 }
 
 impl Tile {
     /// Whether an actor can stand here.
     pub const fn is_walkable(self) -> bool {
-        !matches!(self, Tile::Wall)
+        !matches!(self, Tile::Wall | Tile::ShutDoor)
     }
 
     /// Where a conveyor carries whoever stands on it.
@@ -47,6 +51,8 @@ impl Tile {
             Tile::ConveyorEast => '»',
             Tile::ConveyorWest => '«',
             Tile::Privileged => '%',
+            Tile::Door => '/',
+            Tile::ShutDoor => '+',
         }
     }
 }
@@ -121,6 +127,8 @@ impl Map {
                     '»' => Tile::ConveyorEast,
                     '«' => Tile::ConveyorWest,
                     '%' => Tile::Privileged,
+                    '/' => Tile::Door,
+                    '+' => Tile::ShutDoor,
                     '@' => {
                         starts.push(at);
                         Tile::Floor

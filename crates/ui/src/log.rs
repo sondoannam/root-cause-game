@@ -1,6 +1,6 @@
 //! The message log: what happened, in words, with repeats folded together.
 
-use root_cause_core::{Cause, Event, Game, ItemKind, Kind, Refusal};
+use root_cause_core::{Cause, DoorKind, Event, Game, ItemKind, Kind, Refusal};
 
 /// How many lines the log keeps.
 pub const LOG_CAPACITY: usize = 100;
@@ -203,6 +203,20 @@ impl MessageLog {
                     self.push(format!("You descend to the {layer}, depth {depth}."), false);
                 }
                 Event::NoStairsHere => self.push("There are no stairs here.".into(), false),
+                Event::DoorShut { at, kind } if seen(at) => self.push(
+                    match kind {
+                        DoorKind::RateLimit => "429 Too Many Requests: a door slams shut.".into(),
+                        DoorKind::Timeout => "504 Gateway Timeout: a door shuts for good.".into(),
+                    },
+                    false,
+                ),
+                Event::DoorOpened { at } if seen(at) => {
+                    self.push("A rate-limited door opens again.".into(), false);
+                }
+                Event::TimeoutSoon { turns } => self.push(
+                    format!("This depth's doors time out in {turns} turns."),
+                    true,
+                ),
                 Event::Conveyed { entity, .. } if entity == player => {
                     self.push("The queue carries you along.".into(), false);
                 }
@@ -225,6 +239,8 @@ impl MessageLog {
                 }
                 Event::Moved { .. }
                 | Event::Conveyed { .. }
+                | Event::DoorShut { .. }
+                | Event::DoorOpened { .. }
                 | Event::Bumped { .. }
                 | Event::Leaked { .. }
                 | Event::Freed { .. }

@@ -6,7 +6,8 @@ use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Paragraph, Widget, Wrap};
 use root_cause_core::{
-    Cause, Dir, FrameKind, Game, Intent, IntentKind, ItemKind, Kind, MAX_DEPTH, Outcome, Pos, Tile,
+    Cause, Dir, Door, DoorKind, FrameKind, Game, Intent, IntentKind, ItemKind, Kind, MAX_DEPTH,
+    Outcome, Pos, Tile,
 };
 
 use crate::fx::{Effect, Effects, FrameRate, Tone};
@@ -231,7 +232,8 @@ impl<'a> GameView<'a> {
                     Tile::Floor => p.floor,
                     Tile::StairsDown => p.stairs,
                     Tile::Legacy => p.legacy,
-                    Tile::Privileged => p.danger,
+                    Tile::Privileged | Tile::ShutDoor => p.danger,
+                    Tile::Door => p.item,
                 };
                 let mut glyph = [0; 4];
                 let glyph: &str = tile.glyph().encode_utf8(&mut glyph);
@@ -639,17 +641,27 @@ impl<'a> GameView<'a> {
             .collect();
         bugs.sort_by_key(|(_, e)| e.pos.chebyshev(player));
         let layer = self.game.layer();
-        let mut lines = vec![
-            Line::styled(
-                format!("{} {}/{MAX_DEPTH}", layer.name(), layer.depth()),
-                Style::new().fg(p.player).add_modifier(Modifier::BOLD),
-            ),
+        let mut lines = vec![Line::styled(
+            format!("{} {}/{MAX_DEPTH}", layer.name(), layer.depth()),
+            Style::new().fg(p.player).add_modifier(Modifier::BOLD),
+        )];
+        if let Some(turns) = self.game.timeout_in() {
+            lines.push(Line::styled(
+                format!("Timeout in {turns}"),
+                Style::new().fg(if turns <= root_cause_core::door::TIMEOUT_WARNING {
+                    p.danger
+                } else {
+                    p.dim
+                }),
+            ));
+        }
+        lines.extend([
             Line::default(),
             Line::styled(
                 "In sight",
                 Style::new().fg(p.status).add_modifier(Modifier::BOLD),
             ),
-        ];
+        ]);
         if bugs.is_empty() {
             lines.push(Line::styled("no bugs", Style::new().fg(p.dim)));
         }
@@ -1132,6 +1144,27 @@ pub fn tile_at(game: &Game, area: Rect, col: u16, row: u16) -> Option<Pos> {
     game.map().contains(at).then_some(at)
 }
 
+/// A door that answers back, as a phrase.
+fn describe_door(game: &Game, door: Option<Door>, shut: bool) -> String {
+    match (door.map(|d| d.kind), shut) {
+        (Some(DoorKind::RateLimit), false) => {
+            let left = door.map_or(0, |d| d.requests_left());
+            format!("a rate-limited door (/), {left} more turns of traffic before it shuts")
+        }
+        (Some(DoorKind::RateLimit), true) => {
+            let turns = door.map_or(0, |d| d.shut_for);
+            format!("a door answering 429 Too Many Requests (+), open again in {turns}")
+        }
+        (Some(DoorKind::Timeout), false) => match game.timeout_in() {
+            Some(turns) => format!("a door (/) that times out in {turns} turns"),
+            None => "a door (/)".into(),
+        },
+        (Some(DoorKind::Timeout), true) => "a door that timed out, 504 (+)".into(),
+        (None, true) => "a shut door (+)".into(),
+        (None, false) => "a door (/)".into(),
+    }
+}
+
 /// What the player knows of tile `at`, in a sentence: who stands there and
 /// what they plan, what lies there, what burns or floods it, what it is.
 pub fn describe_tile(game: &Game, at: Pos) -> String {
@@ -1139,7 +1172,13 @@ pub fn describe_tile(game: &Game, at: Pos) -> String {
     if !map.contains(at) || !game.explored().is_visible(at) {
         return "You haven't seen that.".into();
     }
+    let door = game.door(at);
+    let door_text;
     let ground = match map.tile(at) {
+        Tile::Door | Tile::ShutDoor => {
+            door_text = describe_door(game, door, map.tile(at) == Tile::ShutDoor);
+            door_text.as_str()
+        }
         Tile::Wall => "a wall",
         Tile::Floor => "floor",
         Tile::StairsDown => "the stairs down (>)",
