@@ -3,6 +3,14 @@
 One entry per session, newest first, five lines at most: what changed, what was
 verified and how, what is next.
 
+## 2026-12-20: phase 3 merged
+
+- PRs #24 to #29 merged in order after #23; plan Result filled in. Review
+  fixes on the way: one effect per tile per action, help and options drawn
+  over the end screen, unreadable settings files left alone, atomic saves.
+- Verified on main: bot 78/100 (explore 39/100, 0 stuck), bench `--check`.
+  Next: owner playtest, then phase 4.
+
 ## 2026-12-20: phase 3, accessibility
 
 - `o` options: motion (reduced holds hit marks still and drops the rest),

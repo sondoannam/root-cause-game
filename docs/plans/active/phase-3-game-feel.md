@@ -4,7 +4,8 @@ Date: 2026-12-19
 
 ## Status
 
-Approved by the owner on 2026-12-20 (all seven features). In progress.
+Built (all seven features, PRs #23 to #29). Waiting on the owner playtest
+in Validation.
 
 ## Outcome
 
@@ -97,4 +98,10 @@ help, accessibility options.
 
 ## Result
 
-Pending.
+All seven features built and verified by their tests (PRs #23 to #29), on
+the terminal, over SSH and in the browser. Render budget holds on main: a hit
+flash is 60 bytes and 0.05 ms, the local hurt tint 4.4 KB, the SSH pulse 650
+bytes, one move 1.5 KB. The whole-map bot still wins 78 of 100 runs (no rules
+changed); the exploring bot wins 39, with 0 stuck. Open: the owner playtest
+(same seed with effects on and off, time from death to a new run), and the
+Windows Terminal render cost, still unmeasured.
