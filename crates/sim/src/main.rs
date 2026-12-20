@@ -62,7 +62,9 @@ fn at_the_root(game: &Game) -> Option<Action> {
         return step_to(game, |e| e.kind == Kind::RootCause).map(Action::Move);
     }
     // Fight its symptoms where they come to us, never next to it.
-    if let Some(dir) = step_avoiding(game, fightable, |p| p.chebyshev(boss) <= 1) {
+    // Fetch a symptom that stands by its side from a tile out of its reach.
+    let bug_at = |p: Pos| game.entities().any(|(_, e)| e.pos == p && fightable(e));
+    if let Some(dir) = step_avoiding(game, fightable, |p| p.chebyshev(boss) <= 1 && !bug_at(p)) {
         return Some(Action::Move(dir));
     }
     // A symptom that stays by its side has to be fetched all the same, once
@@ -266,7 +268,8 @@ fn step_avoiding(
             let Some(i) = index(q).filter(|_| map.contains(q)) else {
                 continue;
             };
-            if seen[i] || !map.tile(q).is_walkable() || avoid(q) {
+            // Legacy Code can't be beaten, so no way leads through it.
+            if seen[i] || !map.tile(q).is_walkable() || avoid(q) || legacy_at(game, q) {
                 continue;
             }
             seen[i] = true;
@@ -316,6 +319,9 @@ fn step_to_stairs(game: &Game, avoid_hazards: bool) -> Option<Dir> {
             if seen[i]
                 || !map.tile(q).is_walkable()
                 || upstream
+                // Slow as it is, Legacy Code steps in front of a way that
+                // passes right by it: keep a tile clear of it.
+                || Dir::ALL.iter().any(|d| legacy_at(game, q.step(*d)))
                 || legacy_at(game, q)
                 || (avoid_hazards && hazard)
             {
@@ -497,6 +503,28 @@ fn summarize(options: &Options, role: Option<Role>) {
         (total_depth * 10 / n) % 10,
         total_turns / n,
     );
+    // Where runs end, and how long a win takes.
+    let mut by_depth = [0usize; root_cause_core::MAX_DEPTH as usize];
+    for r in reports.iter().filter(|r| matches!(r.end, End::Died(_))) {
+        if let Some(slot) = by_depth.get_mut(r.depth.saturating_sub(1) as usize) {
+            *slot += 1;
+        }
+    }
+    let line: Vec<String> = by_depth
+        .iter()
+        .enumerate()
+        .map(|(i, d)| format!("{}:{d}", i + 1))
+        .collect();
+    println!("  deaths by depth: {}", line.join(" "));
+    let mut win_turns: Vec<u32> = reports
+        .iter()
+        .filter(|r| r.end == End::Won)
+        .map(|r| r.turns)
+        .collect();
+    win_turns.sort_unstable();
+    if let Some(&median) = win_turns.get(win_turns.len() / 2) {
+        println!("  turns per win: median {median}");
+    }
     let mut causes: std::collections::BTreeMap<Cause, usize> = std::collections::BTreeMap::new();
     for r in &reports {
         if let End::Died(cause) = r.end {

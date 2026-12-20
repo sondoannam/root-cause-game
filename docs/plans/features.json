@@ -359,7 +359,7 @@
         "Deaths spread across depths",
         "Numbers recorded in the plan's Result"
       ],
-      "passes": false
+      "passes": true
     }
   ]
 }

@@ -133,7 +133,7 @@ pub enum BossState {
 /// Melee blows a Stack Overflow takes before it overflows.
 pub const OVERFLOW_FRAMES: u8 = 4;
 /// What an overflow deals to everything next to it.
-pub const OVERFLOW_DAMAGE: i32 = 4;
+pub const OVERFLOW_DAMAGE: i32 = 3;
 /// Actions a Timeout counts down before it goes off.
 pub const TIMEOUT_FUSE: u8 = 6;
 /// What a Timeout deals to everything within two tiles when it goes off.
@@ -319,7 +319,7 @@ impl Kind {
                 speed: 100,
             },
             Kind::StackOverflow => Stats {
-                max_hp: 16,
+                max_hp: 12,
                 attack_min: 1,
                 attack_max: 2,
                 speed: 100,

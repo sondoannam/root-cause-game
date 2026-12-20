@@ -6,7 +6,7 @@ expression: picker_screen(&play).backend()
 "                                                                                "
 " 1 Frontend   starts with a log file and a rubber duck                          "
 "      skill Hot Reload: swap places with a bug in sight                         "
-" 2 Backend    starts with 25 HP and a mechanical keyboard                       "
+" 2 Backend    starts with 23 HP and a mechanical keyboard                       "
 "      skill Retry: your next blow lands twice                                   "
 " 3 SRE        starts with a fire extinguisher and a runbook                     "
 "      skill Rollback: back to where you stood 3 turns ago, with the HP you had  "

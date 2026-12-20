@@ -3,6 +3,13 @@
 One entry per session, newest first, five lines at most: what changed, what was
 verified and how, what is next.
 
+## 2026-12-21: phase 4, balance
+
+- Bot reports deaths by depth and turns per win. A new depth heals 3 HP,
+  Stack Overflow softened, Backend +3 HP. Verified: 1,000 seeds per role,
+  plain and exploring, 0 stuck; exploring wins 3.1 to 7.7% by role. Numbers
+  in the plan's Result. Next: owner playtest, phase 4 PRs.
+
 ## 2026-12-21: phase 4, boss
 
 - The Root Cause on depth 8 (no stairs): symptoms, a six-turn exposed window,
