@@ -6,7 +6,12 @@
 //! 2. a worst-case frame where every cell changes glyph, foreground and
 //!    background (diff + ANSI encoding of all 3200 cells);
 //! 3. a typical turn: the player moves one cell;
-//! 4. a screen shake: the whole game screen shifts one column and back.
+//! 4. a screen shake: the whole game screen shifts one column and back;
+//! 5. an effect frame: a hit flash appears and goes.
+//!
+//! With `--check` it runs fewer iterations and fails if any median is over
+//! the 4 ms frame budget, or an effect frame is over the SSH byte budget
+//! (decision 0007). CI runs it that way.
 //!
 //! What it cannot measure is the terminal emulator parsing the bytes; the byte
 //! counts are printed so that cost (and SSH bandwidth) can be estimated.
@@ -22,7 +27,7 @@ use ratatui::style::Color;
 use ratatui::widgets::Widget;
 use ratatui::{Terminal, TerminalOptions, Viewport};
 use root_cause_core::{Action, Dir, Game};
-use root_cause_ui::{ColorMode, GameView, Palette};
+use root_cause_ui::{ColorMode, Effect, GameView, Palette, Play, SSH_FRAME_BUDGET};
 
 const W: u16 = 80;
 const H: u16 = 40;
@@ -68,7 +73,12 @@ fn median(mut samples: Vec<Duration>) -> (Duration, Duration) {
     )
 }
 
-fn report(name: &str, samples: Vec<Duration>, bytes: Option<usize>) {
+/// Most CPU one frame may take (decision 0007). With `--check`, a median
+/// over it fails the run; CI runs that as a regression signal.
+const FRAME_CPU_BUDGET: Duration = Duration::from_millis(4);
+
+/// Prints a result and returns whether its median is within the frame budget.
+fn report(name: &str, samples: Vec<Duration>, bytes: Option<usize>) -> bool {
     let (median, p99) = median(samples);
     let bytes = bytes.map_or(String::new(), |b| format!(", {b} bytes per frame"));
     println!(
@@ -76,6 +86,7 @@ fn report(name: &str, samples: Vec<Duration>, bytes: Option<usize>) {
         us(median),
         us(p99)
     );
+    median <= FRAME_CPU_BUDGET
 }
 
 fn us(d: Duration) -> f64 {
@@ -98,7 +109,9 @@ fn noise(buf: &mut Buffer, phase: u8) {
 }
 
 fn main() {
-    let iterations = 2000;
+    let check = std::env::args().any(|a| a == "--check");
+    let iterations = if check { 300 } else { 2000 };
+    let mut within = true;
     let palette = Palette::new(ColorMode::TrueColor);
 
     // 1. Widget only.
@@ -112,7 +125,7 @@ fn main() {
         samples.push(t.elapsed());
         black_box(&buf);
     }
-    report("game screen widget into a buffer", samples, None);
+    within &= report("game screen widget into a buffer", samples, None);
 
     // 2. Worst case: every cell changes.
     let (mut term, out) = terminal();
@@ -126,7 +139,7 @@ fn main() {
         samples.push(t.elapsed());
         bytes = out.take();
     }
-    report(
+    within &= report(
         "full redraw, every cell changes (truecolor)",
         samples,
         Some(bytes),
@@ -158,7 +171,7 @@ fn main() {
         samples.push(t.elapsed());
         bytes = out.take();
     }
-    report("one move: widget + diff + ANSI", samples, Some(bytes));
+    within &= report("one move: widget + diff + ANSI", samples, Some(bytes));
 
     // 4. Screen shake: draw the game one column to the right, then back.
     let (mut term, out) = terminal();
@@ -183,9 +196,42 @@ fn main() {
         samples.push(t.elapsed());
         bytes = out.take();
     }
-    report(
+    within &= report(
         "screen shake: game screen shifted a column",
         samples,
         Some(bytes),
     );
+
+    // 5. An effect frame: a hit flash on the player comes and goes.
+    let (mut term, out) = terminal();
+    let mut play = Play::new(42);
+    let at = play.game().player_pos();
+    term.draw(|f| f.render_widget(GameView::of(&play, palette), f.area()))
+        .unwrap();
+    let mut samples = Vec::with_capacity(iterations);
+    let mut bytes = 0;
+    for i in 0..iterations {
+        if i % 2 == 0 {
+            play.effects_mut()
+                .push(Effect::HitFlash { at, player: true });
+        } else {
+            play.effects_mut().skip();
+        }
+        out.take();
+        let t = Instant::now();
+        term.draw(|f| f.render_widget(GameView::of(&play, palette), f.area()))
+            .unwrap();
+        samples.push(t.elapsed());
+        bytes = bytes.max(out.take());
+    }
+    within &= report("effect frame: a hit flash", samples, Some(bytes));
+    let over_ssh = bytes > SSH_FRAME_BUDGET;
+    if over_ssh {
+        println!("a hit flash frame is over the SSH budget of {SSH_FRAME_BUDGET} bytes");
+    }
+
+    if check && (!within || over_ssh) {
+        println!("over the frame budget (decision 0007)");
+        std::process::exit(1);
+    }
 }

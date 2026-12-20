@@ -6,12 +6,14 @@
 //! here touches a real terminal, so the same code runs over crossterm, an SSH
 //! channel, or Ratzilla in a browser.
 
+mod fx;
 mod input;
 mod log;
 mod palette;
 mod play;
 mod view;
 
+pub use fx::{Effect, Effects, FrameRate, Motion, SSH_FRAME_BUDGET};
 pub use input::{Command, Key, command_for};
 pub use log::{LOG_CAPACITY, Message, MessageLog};
 pub use palette::{ColorMode, Palette};

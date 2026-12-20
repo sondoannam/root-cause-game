@@ -1,21 +1,25 @@
 //! One game per SSH connection.
 //!
-//! Every connection gets its own [`Connection`] handler, so there is no shared
-//! game state and no locking. The game is turn-based: the screen is redrawn
-//! only after input or a resize, and the bytes Ratatui produces are queued on
-//! the session in order, so the last frame always precedes the close.
+//! Every connection gets its own [`Connection`] handler, so no game state is
+//! shared between players. The screen is redrawn after input or a resize,
+//! and on a timer while an effect plays. Every frame's bytes go through one
+//! queue to one writer task, in the order they were drawn, so the last frame
+//! always precedes the close.
 
 use std::io::{self, Write};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use ratatui::crossterm::cursor::{Hide, Show};
 use ratatui::crossterm::execute;
 use ratatui::crossterm::terminal::{EnterAlternateScreen, LeaveAlternateScreen};
 use ratatui::layout::{Rect, Size};
 use ratatui::{Terminal, TerminalOptions, Viewport};
-use root_cause_ui::{ColorMode, Flow, GameView, Palette, Play};
+use root_cause_ui::{ColorMode, Flow, FrameRate, GameView, Palette, Play, SSH_FRAME_BUDGET};
 use russh::server::{Auth, Handler, Msg, Server, Session};
 use russh::{Channel, ChannelId, Pty};
+use tokio::sync::mpsc;
 
 use crate::backend::RemoteBackend;
 use crate::input::Decoder;
@@ -83,14 +87,118 @@ fn clamp_dimension(requested: u32, max: u16) -> u16 {
     u16::try_from(requested).map_or(max, |v| v.min(max))
 }
 
-/// The state of one connection.
-pub struct Connection {
+/// What the writer task sends on the channel, in the order it was queued.
+#[derive(Debug)]
+enum Out {
+    /// Terminal bytes.
+    Data(Vec<u8>),
+    /// Exit status 0, end of file, close.
+    Close,
+}
+
+/// The game and its screen. Shared between the handler, which draws after
+/// input, and the animator, which draws effect frames on a timer; whoever
+/// holds the lock draws and queues the bytes, so frames leave in the order
+/// they were diffed.
+struct Screen {
     play: Play,
     palette: Palette,
     outbox: Outbox,
-    input: Decoder,
     terminal: Option<SshTerminal>,
+    /// The channel writer, once the shell has started.
+    out: Option<mpsc::UnboundedSender<Out>>,
+    /// Whether an animator task is running.
+    animating: bool,
+    /// Bytes queued for the writer and not sent yet.
+    queued: Arc<AtomicUsize>,
+    /// Most bytes that may wait for a client: past this it is not reading,
+    /// and the connection is closed rather than grow without end.
+    backlog_limit: usize,
+    /// The effect clock's zero.
+    start: Instant,
+}
+
+impl Screen {
+    fn now_ms(&self) -> u64 {
+        u64::try_from(self.start.elapsed().as_millis()).unwrap_or(u64::MAX)
+    }
+
+    /// Draws the current frame and queues its bytes; returns how many.
+    /// Does nothing before the shell starts.
+    fn draw(&mut self) -> io::Result<usize> {
+        let (Some(terminal), Some(out)) = (&mut self.terminal, &self.out) else {
+            return Ok(0);
+        };
+        let now = u64::try_from(self.start.elapsed().as_millis()).unwrap_or(u64::MAX);
+        self.play.tick(now);
+        let (play, palette) = (&self.play, self.palette);
+        terminal.draw(|f| {
+            let view = GameView::of(play, palette);
+            f.render_widget(view, f.area());
+        })?;
+        let bytes = self.outbox.take();
+        let len = bytes.len();
+        if self.queued.load(Ordering::Relaxed) + len > self.backlog_limit {
+            // The client has stopped reading. Dropping a frame would leave
+            // its screen out of step with ours, so stop drawing for it and
+            // let the writer send what is queued, then close.
+            self.out = None;
+            self.terminal = None;
+            return Ok(len);
+        }
+        if !bytes.is_empty() {
+            self.queued.fetch_add(len, Ordering::Relaxed);
+            // The writer only stops when the connection is going away.
+            let _ = out.send(Out::Data(bytes));
+        }
+        Ok(len)
+    }
+}
+
+/// Locks `screen`, carrying on if a panic poisoned it.
+fn lock(screen: &Mutex<Screen>) -> std::sync::MutexGuard<'_, Screen> {
+    screen.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// Redraws `screen` once per SSH frame while effects play, then stops.
+/// An effect frame over [`SSH_FRAME_BUDGET`] cuts the effects short, and
+/// the next frame shows the map without them.
+async fn animate(screen: Arc<Mutex<Screen>>) {
+    loop {
+        let interval = lock(&screen).play.effects().rate().interval_ms();
+        tokio::time::sleep(Duration::from_millis(interval)).await;
+        let mut s = lock(&screen);
+        let now = s.now_ms();
+        s.play.tick(now);
+        if !s.play.effects().is_busy() {
+            // One last frame without the effect, then rest. Deciding under
+            // the lock means a key press that starts a new effect after this
+            // sees `animating` false and starts a new animator.
+            let _ = s.draw();
+            s.animating = false;
+            return;
+        }
+        match s.draw() {
+            Ok(bytes) if bytes > SSH_FRAME_BUDGET => s.play.effects_mut().cut_short(),
+            Ok(_) => {}
+            Err(_) => {
+                s.animating = false;
+                return;
+            }
+        }
+    }
+}
+
+/// Most bytes queued for one client (see `Screen::backlog_limit`): about
+/// thirty full truecolor redraws of a large screen.
+const BACKLOG_LIMIT: usize = 4 * 1024 * 1024;
+
+/// The state of one connection.
+pub struct Connection {
+    screen: Arc<Mutex<Screen>>,
+    input: Decoder,
     channel: Option<ChannelId>,
+    shell: bool,
 }
 
 impl std::fmt::Debug for Connection {
@@ -103,61 +211,93 @@ impl std::fmt::Debug for Connection {
 
 impl Connection {
     fn new(seed: u64) -> Self {
+        let mut play = Play::new(seed);
+        play.effects_mut().set_rate(FrameRate::SSH);
         Self {
-            play: Play::new(seed),
-            palette: Palette::new(ColorMode::Ansi256),
-            outbox: Outbox::default(),
+            screen: Arc::new(Mutex::new(Screen {
+                play,
+                palette: Palette::new(ColorMode::Ansi256),
+                outbox: Outbox::default(),
+                terminal: None,
+                out: None,
+                animating: false,
+                queued: Arc::default(),
+                backlog_limit: BACKLOG_LIMIT,
+                start: Instant::now(),
+            })),
             input: Decoder::default(),
-            terminal: None,
             channel: None,
+            shell: false,
         }
     }
 
-    /// Sends whatever Ratatui has written so far.
-    fn flush(&self, channel: ChannelId, session: &mut Session) -> Result<(), russh::Error> {
-        let bytes = self.outbox.take();
-        if !bytes.is_empty() {
-            session.data(channel, bytes)?;
+    /// Draws now, and keeps drawing on a timer while effects play.
+    fn draw(&self) -> Result<(), russh::Error> {
+        let mut s = lock(&self.screen);
+        s.draw()?;
+        if s.play.effects().is_busy() && !s.animating && s.out.is_some() {
+            s.animating = true;
+            tokio::spawn(animate(Arc::clone(&self.screen)));
         }
         Ok(())
     }
 
-    fn draw(&mut self, channel: ChannelId, session: &mut Session) -> Result<(), russh::Error> {
-        if let Some(terminal) = &mut self.terminal {
-            let (play, palette) = (&self.play, self.palette);
-            terminal.draw(|f| {
-                let view = GameView::of(play, palette);
-                f.render_widget(view, f.area());
-            })?;
-        }
-        self.flush(channel, session)
-    }
-
-    fn resize(&mut self, cols: u32, rows: u32) -> Result<(), russh::Error> {
+    fn resize(&self, cols: u32, rows: u32) -> Result<(), russh::Error> {
         let (cols, rows) = (
             clamp_dimension(cols, MAX_COLS),
             clamp_dimension(rows, MAX_ROWS),
         );
-        if let Some(terminal) = &mut self.terminal {
+        if let Some(terminal) = &mut lock(&self.screen).terminal {
             terminal.backend_mut().set_size(Size::new(cols, rows));
             terminal.resize(Rect::new(0, 0, cols, rows))?;
         }
         Ok(())
     }
 
-    fn quit(&mut self, channel: ChannelId, session: &mut Session) -> Result<(), russh::Error> {
-        if let Some(terminal) = &mut self.terminal {
+    /// Starts the task that sends everything queued for `channel`, in order.
+    fn start_writer(&self, channel: ChannelId, session: &Session) {
+        let handle = session.handle();
+        let (tx, mut rx) = mpsc::unbounded_channel();
+        let queued = {
+            let mut s = lock(&self.screen);
+            s.out = Some(tx);
+            Arc::clone(&s.queued)
+        };
+        tokio::spawn(async move {
+            while let Some(out) = rx.recv().await {
+                match out {
+                    Out::Data(bytes) => {
+                        let len = bytes.len();
+                        if handle.data(channel, bytes).await.is_err() {
+                            return;
+                        }
+                        queued.fetch_sub(len, Ordering::Relaxed);
+                    }
+                    Out::Close => break,
+                }
+            }
+            // Asked to close, or the screen gave up on a client that stopped
+            // reading and dropped its end of the queue.
+            let _ = handle.exit_status_request(channel, 0).await;
+            let _ = handle.eof(channel).await;
+            let _ = handle.close(channel).await;
+        });
+    }
+
+    fn quit(&self) -> Result<(), russh::Error> {
+        let mut s = lock(&self.screen);
+        if let Some(mut terminal) = s.terminal.take() {
             execute!(
                 terminal.backend_mut().writer_mut(),
                 Show,
                 LeaveAlternateScreen
             )?;
         }
-        self.flush(channel, session)?;
-        session.exit_status_request(channel, 0)?;
-        session.eof(channel)?;
-        session.close(channel)?;
-        self.terminal = None;
+        let bytes = s.outbox.take();
+        if let Some(out) = s.out.take() {
+            let _ = out.send(Out::Data(bytes));
+            let _ = out.send(Out::Close);
+        }
         Ok(())
     }
 }
@@ -191,10 +331,11 @@ impl Handler for Connection {
         let options = TerminalOptions {
             viewport: Viewport::Fixed(Rect::default()),
         };
-        self.terminal = Some(Terminal::with_options(
-            RemoteBackend::new(self.outbox.clone(), Size::default()),
-            options,
-        )?);
+        {
+            let mut screen = lock(&self.screen);
+            let backend = RemoteBackend::new(screen.outbox.clone(), Size::default());
+            screen.terminal = Some(Terminal::with_options(backend, options)?);
+        }
         self.channel = Some(channel.id());
         reply.accept().await;
         Ok(())
@@ -211,7 +352,7 @@ impl Handler for Connection {
         _modes: &[(Pty, u32)],
         session: &mut Session,
     ) -> Result<(), Self::Error> {
-        self.palette = Palette::new(ColorMode::detect(None, Some(term)));
+        lock(&self.screen).palette = Palette::new(ColorMode::detect(None, Some(term)));
         self.resize(cols, rows)?;
         session.channel_success(channel)?;
         Ok(())
@@ -225,7 +366,7 @@ impl Handler for Connection {
         session: &mut Session,
     ) -> Result<(), Self::Error> {
         if name == "COLORTERM" {
-            self.palette = Palette::new(ColorMode::detect(Some(value), None));
+            lock(&self.screen).palette = Palette::new(ColorMode::detect(Some(value), None));
         }
         session.channel_success(channel)?;
         Ok(())
@@ -236,7 +377,14 @@ impl Handler for Connection {
         channel: ChannelId,
         session: &mut Session,
     ) -> Result<(), Self::Error> {
-        if let Some(terminal) = &mut self.terminal {
+        // One shell per connection: a second writer could send frames out
+        // of order with the first.
+        if self.shell {
+            session.channel_failure(channel)?;
+            return Ok(());
+        }
+        self.shell = true;
+        if let Some(terminal) = &mut lock(&self.screen).terminal {
             execute!(
                 terminal.backend_mut().writer_mut(),
                 EnterAlternateScreen,
@@ -244,40 +392,131 @@ impl Handler for Connection {
             )?;
         }
         session.channel_success(channel)?;
-        self.draw(channel, session)
+        self.start_writer(channel, session);
+        self.draw()
     }
 
     async fn window_change_request(
         &mut self,
-        channel: ChannelId,
+        _channel: ChannelId,
         cols: u32,
         rows: u32,
         _pix_width: u32,
         _pix_height: u32,
-        session: &mut Session,
+        _session: &mut Session,
     ) -> Result<(), Self::Error> {
         self.resize(cols, rows)?;
-        self.draw(channel, session)
+        self.draw()
     }
 
     async fn data(
         &mut self,
-        channel: ChannelId,
+        _channel: ChannelId,
         data: &[u8],
-        session: &mut Session,
+        _session: &mut Session,
     ) -> Result<(), Self::Error> {
         for key in self.input.feed(data) {
-            if self.play.key(key, rand::random) == Flow::Quit {
-                return self.quit(channel, session);
+            if lock(&self.screen).play.key(key, rand::random) == Flow::Quit {
+                return self.quit();
             }
         }
-        self.draw(channel, session)
+        self.draw()
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    use root_cause_ui::Effect;
+
+    /// A connection whose shell has started at `cols` x `rows`, and what it
+    /// sends.
+    fn started(cols: u32, rows: u32) -> (Connection, mpsc::UnboundedReceiver<Out>) {
+        let conn = Connection::new(42);
+        let (tx, rx) = mpsc::unbounded_channel();
+        {
+            let mut s = lock(&conn.screen);
+            let backend = RemoteBackend::new(s.outbox.clone(), Size::default());
+            let options = TerminalOptions {
+                viewport: Viewport::Fixed(Rect::default()),
+            };
+            s.terminal = Some(Terminal::with_options(backend, options).unwrap());
+            s.out = Some(tx);
+            s.palette = Palette::new(ColorMode::TrueColor);
+        }
+        conn.resize(cols, rows).unwrap();
+        (conn, rx)
+    }
+
+    fn bytes(rx: &mut mpsc::UnboundedReceiver<Out>) -> usize {
+        let mut total = 0;
+        while let Ok(out) = rx.try_recv() {
+            if let Out::Data(b) = out {
+                total += b.len();
+            }
+        }
+        total
+    }
+
+    fn flash_the_player(conn: &Connection) {
+        let mut s = lock(&conn.screen);
+        let at = s.play.game().player_pos();
+        s.play
+            .effects_mut()
+            .push(Effect::HitFlash { at, player: true });
+    }
+
+    #[test]
+    fn a_hit_flash_costs_a_few_bytes() {
+        let (conn, mut rx) = started(200, 60);
+        lock(&conn.screen).draw().unwrap();
+        assert!(bytes(&mut rx) > 0, "the first frame");
+        flash_the_player(&conn);
+        lock(&conn.screen).draw().unwrap();
+        let flash = bytes(&mut rx);
+        assert!(flash > 0 && flash < 100, "{flash} bytes");
+    }
+
+    #[tokio::test]
+    async fn effects_are_drawn_on_a_timer_until_they_end() {
+        let (conn, mut rx) = started(80, 24);
+        conn.draw().unwrap();
+        bytes(&mut rx);
+        flash_the_player(&conn);
+        conn.draw().unwrap();
+        assert!(bytes(&mut rx) > 0, "the flash shows at once");
+        assert!(lock(&conn.screen).animating);
+        // Two frames at 20 fps, then one frame without the flash.
+        tokio::time::sleep(Duration::from_millis(400)).await;
+        let s = lock(&conn.screen);
+        assert!(!s.animating, "the animator stopped");
+        assert!(!s.play.effects().is_busy());
+        drop(s);
+        assert!(bytes(&mut rx) > 0, "the flash was taken off");
+    }
+
+    #[test]
+    fn a_client_that_stops_reading_is_closed_not_buffered_forever() {
+        let (conn, mut rx) = started(80, 24);
+        lock(&conn.screen).backlog_limit = 4_000;
+        lock(&conn.screen).draw().unwrap();
+        assert!(bytes(&mut rx) < 4_000, "the first frame fits");
+        // Nothing was sent, so the next full repaint would pass the limit.
+        conn.resize(100, 30).unwrap();
+        lock(&conn.screen).draw().unwrap();
+        let s = lock(&conn.screen);
+        assert!(s.out.is_none() && s.terminal.is_none(), "it gave up");
+        drop(s);
+        assert!(rx.try_recv().is_err(), "the oversized frame was not queued");
+        assert!(rx.is_closed(), "the writer sees the end and closes");
+    }
+
+    #[test]
+    fn nothing_is_drawn_before_the_shell_starts() {
+        let conn = Connection::new(1);
+        assert_eq!(lock(&conn.screen).draw().unwrap(), 0);
+    }
 
     #[test]
     fn client_sizes_are_bounded() {

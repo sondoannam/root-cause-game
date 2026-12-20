@@ -2,6 +2,7 @@
 
 use root_cause_core::{Action, Game, ItemKind, Kind, Pos};
 
+use crate::fx::Effects;
 use crate::input::{Command, Key, command_for};
 use crate::log::MessageLog;
 
@@ -66,6 +67,7 @@ pub struct Play {
     game: Game,
     log: MessageLog,
     mode: Mode,
+    effects: Effects,
 }
 
 impl Play {
@@ -80,7 +82,32 @@ impl Play {
             game: Game::new_run(seed),
             log,
             mode: Mode::Play,
+            effects: Effects::default(),
         }
+    }
+
+    /// Starts a new run from `seed`, keeping the effect settings.
+    fn restart(&mut self, seed: u64) {
+        let mut effects = std::mem::take(&mut self.effects);
+        effects.skip();
+        *self = Self::new(seed);
+        self.effects = effects;
+    }
+
+    /// The effects in flight.
+    pub const fn effects(&self) -> &Effects {
+        &self.effects
+    }
+
+    /// The effects in flight, to change their settings.
+    pub const fn effects_mut(&mut self) -> &mut Effects {
+        &mut self.effects
+    }
+
+    /// Moves the effect clock to `now_ms`. Front ends call this before each
+    /// draw.
+    pub fn tick(&mut self, now_ms: u64) {
+        self.effects.tick(now_ms);
     }
 
     /// The current run.
@@ -101,6 +128,8 @@ impl Play {
     /// Handles one key press. In menus, letters pick a slot and Esc backs
     /// out; everywhere else the keymap in [`command_for`] applies.
     pub fn key(&mut self, key: Key, fresh_seed: impl FnOnce() -> u64) -> Flow {
+        // Input never waits for an animation (decision 0007).
+        self.effects.skip();
         match self.mode {
             Mode::Play => match command_for(key) {
                 Some(command) => self.handle(command, fresh_seed),
@@ -186,6 +215,7 @@ impl Play {
     fn act(&mut self, action: Action) {
         let events = self.game.apply(action);
         self.log.record(&self.game, &events);
+        self.effects.record(&self.game, &events);
     }
 
     /// The item being aimed, while choosing a direction.
@@ -202,7 +232,7 @@ impl Play {
         match command {
             Command::Quit => Flow::Quit,
             Command::Act(_) if self.game.is_over() => {
-                *self = Self::new(fresh_seed());
+                self.restart(fresh_seed());
                 Flow::Continue
             }
             Command::Act(action) => {
@@ -210,7 +240,7 @@ impl Play {
                 Flow::Continue
             }
             Command::OpenUse | Command::OpenDrop | Command::OpenThrow if self.game.is_over() => {
-                *self = Self::new(fresh_seed());
+                self.restart(fresh_seed());
                 Flow::Continue
             }
             Command::OpenUse | Command::OpenDrop | Command::OpenThrow
@@ -613,5 +643,107 @@ mod tests {
         assert!(text.contains("asleep (z)"), "{text}");
         assert!(text.contains('z'));
         insta::assert_snapshot!("sleeping_bug", terminal.backend());
+    }
+
+    /// Plays seeds from 0, walking at the nearest bug in sight (or waiting
+    /// for one), until a blow lands. Returns the session right after it.
+    fn first_blow() -> Play {
+        for seed in 0..50 {
+            let mut play = Play::new(seed);
+            for _ in 0..400 {
+                let game = play.game();
+                if game.is_over() {
+                    break;
+                }
+                let me = game.player_pos();
+                let bug = game
+                    .entities()
+                    .filter(|(id, e)| *id != game.player() && game.visible().is_visible(e.pos))
+                    .map(|(_, e)| e.pos)
+                    .min_by_key(|p| p.chebyshev(me));
+                let action = bug
+                    .and_then(|b| step_towards(game, me, b))
+                    .map_or(Action::Wait, Action::Move);
+                play.handle(Command::Act(action), || unreachable!());
+                if play.effects().is_busy() {
+                    return play;
+                }
+            }
+        }
+        panic!("no blow landed in 50 seeds");
+    }
+
+    fn cells(play: &Play, with_effects: bool) -> Vec<ratatui::buffer::Cell> {
+        let palette = crate::Palette::new(crate::ColorMode::TrueColor);
+        let mut terminal =
+            ratatui::Terminal::new(ratatui::backend::TestBackend::new(80, 24)).unwrap();
+        terminal
+            .draw(|f| {
+                let view = if with_effects {
+                    crate::GameView::of(play, palette)
+                } else {
+                    crate::GameView::new(play.game(), palette).with_log(play.log())
+                };
+                f.render_widget(view, f.area());
+            })
+            .unwrap();
+        terminal.backend().buffer().content().to_vec()
+    }
+
+    #[test]
+    fn a_blow_flashes_the_tile_hit_until_the_next_key() {
+        use crate::fx::Effect;
+        use ratatui::style::Modifier;
+        let mut play = first_blow();
+        let flashes: Vec<_> = play.effects().active().collect();
+        assert!(
+            flashes
+                .iter()
+                .all(|(e, frame)| matches!(e, Effect::HitFlash { .. }) && *frame == 0)
+        );
+        // The flash only restyles cells: same glyphs, some cells reversed.
+        let (plain, lit) = (cells(&play, false), cells(&play, true));
+        let changed: Vec<_> = plain
+            .iter()
+            .zip(&lit)
+            .filter(|(a, b)| a != b)
+            .map(|(_, b)| b)
+            .collect();
+        assert!(
+            !changed.is_empty() && changed.len() <= flashes.len(),
+            "{flashes:?} {changed:?}"
+        );
+        for (a, b) in plain.iter().zip(&lit) {
+            assert_eq!(a.symbol(), b.symbol());
+        }
+        assert!(
+            changed
+                .iter()
+                .all(|c| c.modifier.contains(Modifier::REVERSED))
+        );
+        // Any key, even one that does nothing, skips it.
+        play.key(Key::Char('Z'), || unreachable!());
+        assert!(!play.effects().is_busy());
+        assert_eq!(cells(&play, true), cells(&play, false));
+    }
+
+    #[test]
+    fn a_flash_plays_out_on_the_clock() {
+        let mut play = first_blow();
+        play.tick(10_000);
+        assert!(play.effects().is_busy());
+        play.tick(10_100);
+        assert!(!play.effects().is_busy(), "two frames at 30 fps");
+    }
+
+    #[test]
+    fn effect_settings_survive_a_new_run() {
+        use crate::fx::{FrameRate, Motion};
+        let mut play = Play::new(1);
+        play.effects_mut().set_rate(FrameRate::SSH);
+        play.effects_mut().set_motion(Motion::Still);
+        play.restart(2);
+        assert_eq!(play.effects().rate(), FrameRate::SSH);
+        assert_eq!(play.effects().motion(), Motion::Still);
     }
 }

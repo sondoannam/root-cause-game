@@ -2,13 +2,14 @@
 
 use ratatui::buffer::Buffer;
 use ratatui::layout::{Alignment, Rect};
-use ratatui::style::{Modifier, Style};
+use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Paragraph, Widget, Wrap};
 use root_cause_core::{
     Cause, Dir, FrameKind, Game, Intent, IntentKind, ItemKind, Kind, Outcome, Pos, Tile,
 };
 
+use crate::fx::{Effect, Effects};
 use crate::log::MessageLog;
 use crate::palette::Palette;
 use crate::play::{MenuPurpose, Mode, Play, slot_letter};
@@ -29,6 +30,7 @@ pub const SIDEBAR_MIN_WIDTH: u16 = 70;
 pub struct GameView<'a> {
     game: &'a Game,
     log: Option<&'a MessageLog>,
+    effects: Option<&'a Effects>,
     mode: Mode,
     palette: Palette,
     quit_hint: bool,
@@ -40,6 +42,7 @@ impl<'a> GameView<'a> {
         Self {
             game,
             log: None,
+            effects: None,
             mode: Mode::Play,
             palette,
             quit_hint: true,
@@ -50,6 +53,7 @@ impl<'a> GameView<'a> {
     pub fn of(play: &'a Play, palette: Palette) -> Self {
         Self {
             log: Some(play.log()),
+            effects: Some(play.effects()),
             mode: play.mode(),
             ..Self::new(play.game(), palette)
         }
@@ -305,6 +309,7 @@ impl<'a> GameView<'a> {
             };
             buf[cell].set_symbol(glyph).set_style(style);
         }
+        self.render_effects(&to_screen, buf);
         if let Mode::Target { cursor, .. } = self.mode {
             // The flight path, then the cursor itself, inverted.
             for cell in player.line_to(cursor) {
@@ -545,6 +550,30 @@ fn trace(game: &Game) -> Vec<(String, String)> {
 }
 
 impl GameView<'_> {
+    /// Draws the effects in flight over the map. Each changes only the
+    /// style of cells already drawn, so it costs a few bytes a frame.
+    fn render_effects(&self, to_screen: &impl Fn(Pos) -> Option<(u16, u16)>, buf: &mut Buffer) {
+        let Some(effects) = self.effects else { return };
+        let p = self.palette;
+        for (effect, _frame) in effects.active() {
+            match effect {
+                Effect::HitFlash { at, .. } => {
+                    let Some(cell) = to_screen(at) else { continue };
+                    // A solid block in the danger color with the glyph cut
+                    // out of it, whoever was hit. Reversed rather than a
+                    // background color, so it reads in 16 colors too, and
+                    // unlike the threatened @ (player color on danger).
+                    buf[cell].set_style(
+                        Style::new()
+                            .fg(p.danger)
+                            .bg(Color::Reset)
+                            .add_modifier(Modifier::BOLD | Modifier::REVERSED),
+                    );
+                }
+            }
+        }
+    }
+
     /// Fire, flood and fog over the map. Items and creatures draw on top and
     /// keep the background, so a bug standing in fire still shows it.
     fn render_fields(&self, area: Rect, buf: &mut Buffer, origin: Pos) {

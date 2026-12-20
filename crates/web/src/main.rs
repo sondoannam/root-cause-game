@@ -37,6 +37,15 @@ mod browser {
         })
     }
 
+    /// Milliseconds since the page loaded, for effects: a clock that never
+    /// goes back, unlike the date.
+    fn now_ms() -> u64 {
+        web_sys::window()
+            .and_then(|w| w.performance())
+            .map_or(0.0, |p| p.now())
+            .max(0.0) as u64
+    }
+
     fn js_error(context: &str) -> impl Fn(wasm_bindgen::JsValue) -> io::Error + '_ {
         move |e| io::Error::other(format!("{context}: {e:?}"))
     }
@@ -53,8 +62,10 @@ mod browser {
         let on_key = Closure::<dyn FnMut(KeyboardEvent)>::new({
             let play = Rc::clone(&play);
             move |event: KeyboardEvent| {
-                let Some(key) = decode(&event) else { return };
                 let mut play = play.borrow_mut();
+                // Any key press skips effects, even one that means nothing.
+                play.effects_mut().skip();
+                let Some(key) = decode(&event) else { return };
                 // A browser tab has nothing to quit to: q is ignored, and Esc
                 // only closes menus.
                 let quits =
@@ -75,8 +86,12 @@ mod browser {
 
         let terminal = Terminal::new(DomBackend::new()?)?;
         let palette = Palette::new(ColorMode::TrueColor);
+        // Ratzilla calls this on every animation frame the browser offers;
+        // effects advance in whole frames of 30 per second (decision 0007),
+        // and frames where nothing changed write nothing to the page.
         terminal.draw_web(move |f| {
-            let play = play.borrow();
+            let mut play = play.borrow_mut();
+            play.tick(now_ms());
             let view = GameView::of(&play, palette).without_quit_hint();
             f.render_widget(view, f.area());
         });

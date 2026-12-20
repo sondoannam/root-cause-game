@@ -4,7 +4,7 @@ Date: 2026-12-19
 
 ## Status
 
-Proposed. Waiting for the owner to approve the feature list.
+Approved by the owner on 2026-12-20 (all seven features). In progress.
 
 ## Outcome
 
@@ -67,8 +67,9 @@ help, accessibility options.
 
 ## Progress
 
-- [ ] Owner approves the feature list.
-- [ ] Animation layer.
+- [x] Owner approves the feature list (2026-12-20).
+- [x] Animation layer: `ui::fx` (effect queue, frame rates, still motion),
+  hit flash, timer redraws on all three surfaces, bench `--check` in CI.
 - [ ] Juice.
 - [ ] Lighting.
 - [ ] Auto-explore and travel.
