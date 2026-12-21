@@ -405,7 +405,7 @@
         "Every tile kind has a glyph",
         "Nothing hides a bug or an item"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "p45-lighting",

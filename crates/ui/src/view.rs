@@ -17,7 +17,7 @@ use crate::log::MessageLog;
 use crate::options::{Look, Options, Setting};
 use crate::palette::Palette;
 use crate::play::{MenuPurpose, Mode, Play, slot_letter};
-use crate::{style, walls};
+use crate::{floors, style, walls};
 
 /// Smallest area the game screen draws into. Smaller areas get a message.
 pub const MIN_WIDTH: u16 = 40;
@@ -229,6 +229,24 @@ impl<'a> GameView<'a> {
         }
     }
 
+    /// What a bare floor at `at` looks like: its texture in the crafted
+    /// look, a dot in the plain one.
+    fn floor_glyph(&self, at: Pos) -> char {
+        if self.palette.crafted {
+            let style = style::layer_style(self.game.layer());
+            floors::floor(&style, self.game.seed(), self.game.depth(), at)
+        } else {
+            '.'
+        }
+    }
+
+    /// Whether the cell at `at` shows nothing but bare floor.
+    fn shows_bare_floor(&self, buf: &Buffer, cell: (u16, u16), at: Pos) -> bool {
+        let mut glyph = [0; 4];
+        self.game.map().tile(at) == Tile::Floor
+            && buf[cell].symbol() == self.floor_glyph(at).encode_utf8(&mut glyph)
+    }
+
     fn render_map(&self, area: Rect, buf: &mut Buffer) {
         let map = self.game.map();
         let origin = viewport_origin(
@@ -267,14 +285,17 @@ impl<'a> GameView<'a> {
                     Tile::Privileged | Tile::ShutDoor => p.danger,
                     Tile::Door | Tile::Firewall => p.item,
                 };
-                let glyph = if p.crafted && tile == Tile::Wall {
-                    // Solid rock behind a wall face stays blank.
-                    if !walls::is_face(&known, world) {
-                        continue;
+                let glyph = match tile {
+                    _ if !p.crafted => tile.glyph(),
+                    Tile::Wall => {
+                        // Solid rock behind a wall face stays blank.
+                        if !walls::is_face(&known, world) {
+                            continue;
+                        }
+                        walls::glyph(walls::mask(&known, world), style.lines)
                     }
-                    walls::glyph(walls::mask(&known, world), style.lines)
-                } else {
-                    tile.glyph()
+                    Tile::Floor => self.floor_glyph(world),
+                    _ => floors::glyph(tile),
                 };
                 let mut glyph_buf = [0; 4];
                 let glyph: &str = glyph.encode_utf8(&mut glyph_buf);
@@ -452,7 +473,7 @@ impl<'a> GameView<'a> {
                 if cell == cursor {
                     let c = &mut buf[screen];
                     c.set_style(c.style().add_modifier(Modifier::REVERSED));
-                } else if buf[screen].symbol() == "." {
+                } else if self.shows_bare_floor(buf, screen, cell) {
                     buf[screen]
                         .set_symbol("*")
                         .set_style(Style::new().fg(p.item));
@@ -985,7 +1006,8 @@ impl GameView<'_> {
             let cell = to_screen(pos)?;
             (visible.is_visible(pos)
                 && map.tile(pos).is_walkable()
-                && matches!(buf[cell].symbol(), "." | ":" | " "))
+                && (matches!(buf[cell].symbol(), "." | ":" | " ")
+                    || self.shows_bare_floor(buf, cell, pos)))
             .then_some(cell)
         };
         for (effect, frame) in effects.active() {
@@ -1801,6 +1823,38 @@ mod tests {
     }
 
     #[test]
+    fn the_crafted_look_redraws_only_the_map_itself() {
+        // Plain glyphs of map tiles; anything else is a bug, an item, a
+        // marker or the interface, and the crafted look leaves it alone.
+        const TILES: &str = "#.>:»«%/+§≡ ";
+        for seed in [3, 11, 29] {
+            for depth in [1, 4, 7, 8] {
+                let mut play = Play::choosing(seed);
+                play.key(crate::input::Key::Char('1'), || 0);
+                play.skip_to(depth);
+                let game = play.game();
+                let draw_as = |crafted| {
+                    let palette = Palette {
+                        crafted,
+                        ..Palette::new(ColorMode::TrueColor)
+                    };
+                    let mut terminal = Terminal::new(TestBackend::new(100, 30)).unwrap();
+                    terminal
+                        .draw(|f| f.render_widget(GameView::new(game, palette), f.area()))
+                        .unwrap();
+                    terminal.backend().buffer().clone()
+                };
+                let (plain, crafted) = (draw_as(false), draw_as(true));
+                for (a, b) in plain.content().iter().zip(crafted.content()) {
+                    if !TILES.contains(a.symbol()) {
+                        assert_eq!(a.symbol(), b.symbol(), "seed {seed} depth {depth}");
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
     fn viewport_centers_small_maps_and_clamps_large_ones() {
         assert_eq!(
             viewport_origin(10, 4, 20, 10, Pos::new(0, 0)),
@@ -1982,9 +2036,15 @@ mod tests {
                 let (game, fx) = at_frame(effect, FrameRate::LOCAL, 0);
                 let lit = cells(&draw_with(&game, &fx, ColorMode::TrueColor));
                 let plain = cells(&draw_with(&game, &Effects::default(), ColorMode::TrueColor));
+                // Bare floor is a dot, a gap or a speck of the layer's dust.
+                let dust = crate::style::layer_style(game.layer()).dust;
                 for (a, b) in plain.iter().zip(&lit) {
                     if a != b {
-                        assert_eq!(a.symbol(), ".", "{effect:?} drew on {:?}", a.symbol());
+                        let s = a.symbol();
+                        assert!(
+                            s == "." || s == " " || dust.contains(s),
+                            "{effect:?} drew on {s:?}"
+                        );
                     }
                 }
             }

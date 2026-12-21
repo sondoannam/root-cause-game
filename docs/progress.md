@@ -10,7 +10,8 @@ verified and how, what is next.
   the same screens at a base ref side by side; CI checks every screen is
   reached. `p45-gallery` passes. `p45-style`: the style doc, per-layer
   colors on walls and floors, and a crafted/plain look option. `p45-walls`:
-  joined walls per layer. Next: floors.
+  joined walls per layer. `p45-floors`: seeded floor texture and special
+  tile glyphs. Next: lighting.
 
 ## 2026-12-21: phase 4, balance
 
