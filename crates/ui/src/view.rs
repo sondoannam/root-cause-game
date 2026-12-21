@@ -17,7 +17,7 @@ use crate::log::MessageLog;
 use crate::options::{Look, Options, Setting};
 use crate::palette::Palette;
 use crate::play::{MenuPurpose, Mode, Play, slot_letter};
-use crate::style;
+use crate::{style, walls};
 
 /// Smallest area the game screen draws into. Smaller areas get a message.
 pub const MIN_WIDTH: u16 = 40;
@@ -242,6 +242,12 @@ impl<'a> GameView<'a> {
         // A crafted layer has its own colors, so the light adds no tint.
         let light = Light::of(self.game, p.mode).with_ambient(!p.crafted);
         let style = style::layer_style(self.game.layer());
+        // What the player knows of the map, for joining walls.
+        let known = |at: Pos| {
+            (map.contains(at)
+                && (self.game.explored().is_visible(at) || self.game.visible().is_visible(at)))
+            .then(|| map.tile(at))
+        };
         for sy in 0..area.height {
             for sx in 0..area.width {
                 let world = Pos::new(origin.x + i32::from(sx), origin.y + i32::from(sy));
@@ -261,8 +267,17 @@ impl<'a> GameView<'a> {
                     Tile::Privileged | Tile::ShutDoor => p.danger,
                     Tile::Door | Tile::Firewall => p.item,
                 };
-                let mut glyph = [0; 4];
-                let glyph: &str = tile.glyph().encode_utf8(&mut glyph);
+                let glyph = if p.crafted && tile == Tile::Wall {
+                    // Solid rock behind a wall face stays blank.
+                    if !walls::is_face(&known, world) {
+                        continue;
+                    }
+                    walls::glyph(walls::mask(&known, world), style.lines)
+                } else {
+                    tile.glyph()
+                };
+                let mut glyph_buf = [0; 4];
+                let glyph: &str = glyph.encode_utf8(&mut glyph_buf);
                 // Remembered cells keep their glyph but lose their color.
                 let cell = &mut buf[(area.x + sx, area.y + sy)];
                 cell.set_symbol(glyph);
@@ -282,8 +297,12 @@ impl<'a> GameView<'a> {
                 } else {
                     // Dim as well as recolored: in 16 colors the memory and
                     // floor colors can be the same.
-                    cell.set_fg(p.memory)
-                        .set_style(Style::new().add_modifier(Modifier::DIM));
+                    cell.set_fg(p.memory);
+                    // Joined walls are thin lines already; dimmed as well
+                    // they all but vanish.
+                    if !(p.crafted && tile == Tile::Wall) {
+                        cell.set_style(Style::new().add_modifier(Modifier::DIM));
+                    }
                 }
             }
         }
@@ -2016,14 +2035,19 @@ mod tests {
         #[test]
         fn light_changes_colors_never_glyphs_and_skips_16_colors() {
             let game = Game::sandbox(42).unwrap();
-            let draw_in = |mode| {
+            let draw_in = |palette| {
                 let mut terminal = Terminal::new(TestBackend::new(60, 18)).unwrap();
                 terminal
-                    .draw(|f| f.render_widget(GameView::new(&game, Palette::new(mode)), f.area()))
+                    .draw(|f| f.render_widget(GameView::new(&game, palette), f.area()))
                     .unwrap();
                 terminal.backend().buffer().clone()
             };
-            let (lit, plain) = (draw_in(ColorMode::TrueColor), draw_in(ColorMode::Ansi16));
+            // The plain look, so the walls are drawn alike too.
+            let lit = draw_in(Palette {
+                crafted: false,
+                ..Palette::new(ColorMode::TrueColor)
+            });
+            let plain = draw_in(Palette::new(ColorMode::Ansi16));
             for (a, b) in lit.content().iter().zip(plain.content()) {
                 assert_eq!(a.symbol(), b.symbol());
             }
@@ -2037,7 +2061,10 @@ mod tests {
             assert!(!floors.is_empty());
             assert!(floors.iter().all(|c| c.fg == p.floor));
             // In 256 colors the light still shows, as xterm colors.
-            let lit_256 = draw_in(ColorMode::Ansi256);
+            let lit_256 = draw_in(Palette {
+                crafted: false,
+                ..Palette::new(ColorMode::Ansi256)
+            });
             let mut shades: Vec<_> = lit_256
                 .content()
                 .iter()

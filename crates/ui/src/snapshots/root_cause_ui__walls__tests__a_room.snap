@@ -1,0 +1,9 @@
+---
+source: crates/ui/src/walls.rs
+expression: "draw(\"\\\n#######\n#.....#\n#.@...#\n#.....#\n###/###\", LineStyle::Round,)"
+---
+╭─────╮
+│.....│
+│.....│
+│.....│
+╰──/──╯

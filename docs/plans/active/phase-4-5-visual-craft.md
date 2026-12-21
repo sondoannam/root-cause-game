@@ -102,6 +102,11 @@ One PR per feature; each PR body carries gallery pictures, before and after.
   take their layer's colors now; the depth tint is off where they do. A
   `look` option (crafted or plain) and `Palette::crafted`, false in 16 colors
   and the accessible schemes.
+- [x] `p45-walls`: `ui::walls` joins every known wall face in its layer's
+  line style. Two walls link only where they face the same known floor, so
+  thick walls give two lines, not a ladder; solid rock is blank; doors and
+  firewalls sit in the line. Remembered walls skip the dim, or thin lines
+  vanish. SSH bytes per frame unchanged (bench: one move 1519, shake 4027).
 
 ## Decisions
 

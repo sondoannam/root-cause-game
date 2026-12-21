@@ -393,7 +393,7 @@
         "Join tests for every neighbor mask",
         "Snapshots of a room, a corridor, a cave and a vault"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "p45-floors",
