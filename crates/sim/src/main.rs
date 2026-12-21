@@ -13,7 +13,7 @@
 use std::collections::VecDeque;
 use std::process::ExitCode;
 
-use root_cause_core::{Action, Cause, Dir, Game, ItemKind, Kind, Outcome, Pos, Tile};
+use root_cause_core::{Action, Cause, Dir, Game, ItemKind, Kind, Outcome, Pos, Role, Tile};
 
 /// How one run ended.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -57,6 +57,23 @@ fn choose(game: &Game, explore: bool) -> Action {
         let at = me.step(*d);
         game.entities().any(|(_, e)| e.pos == at && fightable(e))
     });
+    // Roll back out of trouble, or arm Retry before a blow.
+    if game.skill_cooldown() == 0 {
+        match game.role() {
+            Some(Role::Sre)
+                if game.player_hp().0 <= 6
+                    && game
+                        .rollback_to()
+                        .is_some_and(|(_, hp)| hp > game.player_hp().0) =>
+            {
+                return Action::Skill { at: None };
+            }
+            Some(Role::Backend) if bug_next_to_me && !game.retry_armed() => {
+                return Action::Skill { at: None };
+            }
+            _ => {}
+        }
+    }
     // Run sudo just before a fight.
     if bug_next_to_me
         && game.sudo_turns() == 0
@@ -252,8 +269,8 @@ const STALL_ACTIONS: u32 = 150;
 /// Actions the bot pushes through on the whole-map route once it paces.
 const PUSH_THROUGH: u32 = 30;
 
-fn play(seed: u64, max_turns: u32, explore: bool) -> Report {
-    let mut game = Game::new_run(seed);
+fn play(seed: u64, max_turns: u32, explore: bool, role: Option<Role>) -> Report {
+    let mut game = role.map_or_else(|| Game::new_run(seed), |r| Game::new_run_as(seed, r));
     let mut actions = 0u32;
     // Where the bot stood lately. Pacing over a few tiles (a Merge
     // Conflict mirroring every step, say) means exploring has stalled: take
@@ -305,6 +322,8 @@ struct Options {
     max_turns: u32,
     verbose: bool,
     explore: bool,
+    /// The roles to play, one summary each; `None` plays without one.
+    roles: Vec<Option<Role>>,
 }
 
 fn parse(mut args: impl Iterator<Item = String>) -> Result<Options, String> {
@@ -314,6 +333,7 @@ fn parse(mut args: impl Iterator<Item = String>) -> Result<Options, String> {
         max_turns: 5_000,
         verbose: false,
         explore: false,
+        roles: vec![None],
     };
     while let Some(arg) = args.next() {
         let mut number = |name: &str| -> Result<u64, String> {
@@ -329,9 +349,21 @@ fn parse(mut args: impl Iterator<Item = String>) -> Result<Options, String> {
             }
             "-v" | "--verbose" => o.verbose = true,
             "--explore" => o.explore = true,
+            "--role" => {
+                let name = args.next().ok_or("--role needs a role")?.to_lowercase();
+                o.roles = if name == "all" {
+                    Role::ALL.into_iter().map(Some).collect()
+                } else {
+                    let role = Role::ALL
+                        .into_iter()
+                        .find(|r| r.name().to_lowercase() == name)
+                        .ok_or(format!("--role: no such role: {name}"))?;
+                    vec![Some(role)]
+                };
+            }
             "-h" | "--help" => {
                 return Err(
-                    "usage: root-cause-sim [--runs N] [--first-seed S] [--max-turns T] [--explore] [-v]"
+                    "usage: root-cause-sim [--runs N] [--first-seed S] [--max-turns T] [--explore] [--role frontend|backend|sre|data|all] [-v]"
                         .into(),
                 );
             }
@@ -349,12 +381,21 @@ fn main() -> ExitCode {
             return ExitCode::from(2);
         }
     };
+    for role in options.roles.clone() {
+        summarize(&options, role);
+    }
+    ExitCode::SUCCESS
+}
+
+/// Plays the runs as `role` and prints what came of them.
+fn summarize(options: &Options, role: Option<Role>) {
     let reports: Vec<Report> = (0..options.runs)
         .map(|i| {
             play(
                 options.first_seed.wrapping_add(i),
                 options.max_turns,
                 options.explore,
+                role,
             )
         })
         .collect();
@@ -374,9 +415,10 @@ fn main() -> ExitCode {
     let total_depth: u64 = reports.iter().map(|r| u64::from(r.depth)).sum();
     let n = reports.len().max(1) as u64;
     println!(
-        "Root Cause sim (rules v{}{}): {} runs from seed {}: {} won, {} died, {} timed out; mean depth {}.{}, mean turns {}",
+        "Root Cause sim (rules v{}{}{}): {} runs from seed {}: {} won, {} died, {} timed out; mean depth {}.{}, mean turns {}",
         root_cause_core::RULES_VERSION,
         if options.explore { ", exploring" } else { "" },
+        role.map_or_else(String::new, |r| format!(", {}", r.name())),
         reports.len(),
         options.first_seed,
         count(&|r| r.end == End::Won),
@@ -395,7 +437,6 @@ fn main() -> ExitCode {
     for (cause, deaths) in causes {
         println!("  killed by {}: {deaths}", cause.name());
     }
-    ExitCode::SUCCESS
 }
 
 #[cfg(test)]
@@ -404,14 +445,17 @@ mod tests {
 
     #[test]
     fn runs_are_reproducible() {
-        let a = play(3, 2_000, false);
-        let b = play(3, 2_000, false);
+        let a = play(3, 2_000, false, None);
+        let b = play(3, 2_000, false, None);
         assert_eq!((a.end, a.depth, a.turns), (b.end, b.depth, b.turns));
     }
 
     #[test]
     fn the_bot_gets_somewhere() {
-        let deepest = (0..20).map(|s| play(s, 5_000, false).depth).max().unwrap();
+        let deepest = (0..20)
+            .map(|s| play(s, 5_000, false, None).depth)
+            .max()
+            .unwrap();
         assert!(deepest >= 3, "the bot should clear a few depths");
     }
 
@@ -424,9 +468,20 @@ mod tests {
         // only way on, and along a queue lane blocked by a sleeping Deadlock.
         let stuck = [0, 1, 4, 9, 17, 22, 24, 31, 75, 80, 473, 494, 780]
             .into_iter()
-            .map(|s| play(s, 5_000, true))
+            .map(|s| play(s, 5_000, true, None))
             .filter(|r| r.end == End::TimedOut)
             .count();
         assert_eq!(stuck, 0);
+    }
+
+    #[test]
+    fn the_bot_plays_every_role() {
+        for role in Role::ALL {
+            let deepest = (0..10)
+                .map(|s| play(s, 5_000, false, Some(role)).depth)
+                .max()
+                .unwrap();
+            assert!(deepest >= 3, "{} should clear a few depths", role.name());
+        }
     }
 }

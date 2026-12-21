@@ -27,6 +27,7 @@ use crate::layer::Layer;
 use crate::map::{Map, MapParseError, Tile};
 use crate::mapgen::{self, Level, Rect};
 use crate::rng::{GameRng, RunRng, Stream};
+use crate::role::{BACKEND_HP, QUERY_TURNS, ROLLBACK_TURNS, Role, SKILL_COOLDOWN};
 
 new_key_type! {
     /// Stable id of an entity. Hold this, never a reference.
@@ -144,6 +145,11 @@ pub enum Action {
     },
     /// Reap every defunct Zombie Process underfoot or next to the player.
     Reap,
+    /// Use the role's skill, at a tile in sight if it needs one.
+    Skill {
+        /// The tile, for a skill that needs one.
+        at: Option<Pos>,
+    },
 }
 
 /// Something that happened, for front ends to show.
@@ -400,6 +406,11 @@ pub enum Event {
         /// Where.
         at: Pos,
     },
+    /// The player used their role's skill.
+    Skilled {
+        /// Whose skill.
+        role: Role,
+    },
     /// The player took the last stairs; the run is won.
     Won,
     /// The player picked something up.
@@ -574,6 +585,15 @@ pub enum Refusal {
     NothingToRefactor,
     /// No unknown package in sight or carried.
     NothingToIdentify,
+    /// The run has no role, so no skill.
+    NoSkill,
+    /// The skill is still cooling down.
+    SkillCooling,
+    /// Hot Reload needs a bug in sight to swap with.
+    NothingToSwap,
+    /// Rollback has nowhere to go back to: no turns yet on this depth, or
+    /// someone is standing there.
+    NoWayBack,
 }
 
 /// Distinct hex codes per run, one per package kind, drawn from their
@@ -781,6 +801,15 @@ pub struct Game {
     telemetry_turns: u32,
     /// Firewalls standing: the tile they stand on, and turns left.
     firewalls: BTreeMap<Pos, (Tile, u32)>,
+    /// The role chosen for this run, if any.
+    role: Option<Role>,
+    /// Turns until the skill can be used again.
+    skill_cooldown: u32,
+    /// Whether Retry has armed the player's next blow.
+    retry: bool,
+    /// Where the player stood and their hit points at the end of the last
+    /// few turns on this depth, oldest first, for Rollback.
+    trail: std::collections::VecDeque<(Pos, i32)>,
 }
 
 impl Game {
@@ -826,6 +855,10 @@ impl Game {
             regen_turns: 0,
             telemetry_turns: 0,
             firewalls: BTreeMap::new(),
+            role: None,
+            skill_cooldown: 0,
+            retry: false,
+            trail: std::collections::VecDeque::new(),
         };
         game.record(FrameKind::Boot);
         game.update_sight();
@@ -842,6 +875,146 @@ impl Game {
         game.spawn_items(&level);
         game.put_some_to_sleep();
         game
+    }
+
+    /// A new run as `role`, with its kit.
+    pub fn new_run_as(seed: u64, role: Role) -> Self {
+        let mut game = Self::new_run(seed);
+        game.role = Some(role);
+        match role {
+            Role::Frontend => {
+                game.inventory
+                    .extend([ItemKind::LogFile, ItemKind::RubberDuck]);
+            }
+            Role::Backend => {
+                game.bonus_hp = BACKEND_HP;
+                game.tool = Some(ItemKind::MechanicalKeyboard);
+                let max = game.player_max_hp();
+                game.entities[game.player].hp = max;
+            }
+            Role::Sre => {
+                game.tool = Some(ItemKind::FireExtinguisher);
+                game.inventory.push(ItemKind::Runbook);
+            }
+            Role::Data => {
+                let good: Vec<PackageKind> = PackageKind::ALL
+                    .iter()
+                    .copied()
+                    .filter(|p| !p.is_malicious())
+                    .collect();
+                let rng = game.rng.stream(Stream::Mapgen);
+                let n = u32::try_from(good.len()).unwrap_or(1);
+                let first = rng.below(n) as usize;
+                let second = (first + 1 + rng.below(n - 1) as usize) % good.len();
+                for package in [good[first], good[second]] {
+                    game.identified[package.index()] = true;
+                    game.inventory.push(ItemKind::Package(package));
+                }
+            }
+        }
+        game
+    }
+
+    /// The run's role, if it has one.
+    pub const fn role(&self) -> Option<Role> {
+        self.role
+    }
+
+    /// Turns until the skill comes back; 0 when it is ready.
+    pub const fn skill_cooldown(&self) -> u32 {
+        self.skill_cooldown
+    }
+
+    /// Where Rollback would take the player now, and the hit points they
+    /// would have there; `None` if it can't.
+    pub fn rollback_to(&self) -> Option<(Pos, i32)> {
+        // Not until the trail reaches back that far: its front is where the
+        // player stands now until then.
+        if self.trail.len() < ROLLBACK_TURNS {
+            return None;
+        }
+        let &(back, hp) = self.trail.front()?;
+        let me = self.player_pos();
+        (back == me || self.is_free(back)).then_some((back, hp.min(self.player_max_hp())))
+    }
+
+    /// Whether Retry has armed the next blow.
+    pub const fn retry_armed(&self) -> bool {
+        self.retry
+    }
+
+    /// The role's skill, at `at` for Hot Reload.
+    fn skill(&mut self, at: Option<Pos>, events: &mut Vec<Event>) -> bool {
+        let Some(role) = self.role else {
+            return Self::refuse(events, Refusal::NoSkill);
+        };
+        if self.skill_cooldown > 0 {
+            return Self::refuse(events, Refusal::SkillCooling);
+        }
+        match role {
+            Role::Frontend => {
+                // In sight: telemetry shows bugs anywhere, but Hot Reload
+                // reaches only what the player can see.
+                let bug = at.and_then(|p| self.entity_at(p)).filter(|id| {
+                    *id != self.player
+                        && self.entities[*id].kind != Kind::LeakedBlock
+                        // An Infinite Loop never leaves its loop.
+                        && !matches!(self.entities[*id].ai, Ai::Loop { .. })
+                        && self.shows(*id)
+                        && self.visible.is_visible(self.entities[*id].pos)
+                });
+                let Some(bug) = bug else {
+                    return Self::refuse(events, Refusal::NothingToSwap);
+                };
+                let me = self.player_pos();
+                let there = self.entities[bug].pos;
+                self.entities[bug].pos = me;
+                self.entities[self.player].pos = there;
+                events.push(Event::Moved {
+                    entity: self.player,
+                    from: me,
+                    to: there,
+                });
+                events.push(Event::Moved {
+                    entity: bug,
+                    from: there,
+                    to: me,
+                });
+                // What it planned to grow or copy into was next to where it
+                // stood; plan again from where it lands, as on a conveyor.
+                match self.entities[bug].ai {
+                    Ai::Leak { next: Some(_) } => self.plan_leak(bug),
+                    Ai::Fork {
+                        fuse,
+                        spot: Some(_),
+                    } => {
+                        let spot = self.fork_spot(me);
+                        self.entities[bug].ai = Ai::Fork { fuse, spot };
+                    }
+                    _ => {}
+                }
+            }
+            Role::Backend => self.retry = true,
+            Role::Sre => {
+                let Some((back, hp)) = self.rollback_to() else {
+                    return Self::refuse(events, Refusal::NoWayBack);
+                };
+                let me = self.player_pos();
+                let p = &mut self.entities[self.player];
+                p.pos = back;
+                p.hp = hp;
+                self.trail.clear();
+                events.push(Event::Moved {
+                    entity: self.player,
+                    from: me,
+                    to: back,
+                });
+            }
+            Role::Data => self.telemetry_turns = self.telemetry_turns.max(QUERY_TURNS),
+        }
+        self.skill_cooldown = SKILL_COOLDOWN;
+        events.push(Event::Skilled { role });
+        true
     }
 
     /// The phase 0 sandbox.
@@ -1549,6 +1722,14 @@ impl Game {
             self.heal(RUNBOOK_HEAL);
         }
         self.telemetry_turns = self.telemetry_turns.saturating_sub(1);
+        self.skill_cooldown = self.skill_cooldown.saturating_sub(1);
+        if !self.is_over() {
+            let me = (self.player_pos(), self.entities[self.player].hp);
+            self.trail.push_back(me);
+            if self.trail.len() > ROLLBACK_TURNS {
+                self.trail.pop_front();
+            }
+        }
         self.update_sight();
         // The turn counts even when it ends the run, so the death screen and
         // the status line agree.
@@ -1619,6 +1800,7 @@ impl Game {
             Action::Use { slot, dir } => return self.use_item(slot, dir, events),
             Action::Identify { duck, target } => return self.identify(duck, target, events),
             Action::Throw { slot, at } => return self.throw(slot, at, events),
+            Action::Skill { at } => return self.skill(at, events),
         }
         true
     }
@@ -2162,6 +2344,7 @@ impl Game {
         self.last_killed = None;
         self.firewalls.clear();
         self.shirt_ready = true;
+        self.trail.clear();
         self.entities[player].pos = level.start;
         self.depth += 1;
         self.items.clear();
@@ -2804,8 +2987,21 @@ impl Game {
         let attacker_kind = self.entities[attacker].kind;
         // Every melee blow on a Stack Overflow stacks a frame, the one that
         // kills it too; read them before the blow can remove it.
-        let mut blows = vec![self.stack_frame(target)];
+        let mut blows = vec![(self.stack_frame(target), 1)];
         self.deal_damage(attacker, target, damage, events);
+        // Retry: the armed blow lands a second time, on a target still
+        // standing, and stacks a second frame.
+        if attacker == self.player
+            && std::mem::take(&mut self.retry)
+            && !self.is_over()
+            && self
+                .entities
+                .get(target)
+                .is_some_and(|e| e.is_present() && e.hp > 0)
+        {
+            self.deal_damage(attacker, target, damage, events);
+            blows[0].1 = 2;
+        }
         // A Buffer Overflow's blow, or the player's with a laptop, carries on
         // to the tile behind.
         let carries = attacker_kind == Kind::BufferOverflow
@@ -2816,22 +3012,30 @@ impl Game {
                 at.y + (at.y - from.y).signum(),
             );
             if let Some(next) = self.entity_at(behind) {
-                blows.push(self.stack_frame(next));
+                blows.push((self.stack_frame(next), 1));
                 self.deal_damage(attacker, next, damage, events);
             }
         }
-        for (id, pos, frames) in blows.into_iter().flatten() {
-            let frames = frames + 1;
-            let full = frames >= OVERFLOW_FRAMES;
-            if let Some(Entity {
-                ai: Ai::Stack { frames: now },
-                ..
-            }) = self.entities.get_mut(id)
-            {
-                *now = if full { 0 } else { frames };
-            }
-            if full && !self.is_over() {
-                self.overflow(id, pos, events);
+        for (blow, hits) in blows {
+            let Some((id, pos, mut frames)) = blow else {
+                continue;
+            };
+            for _ in 0..hits {
+                frames += 1;
+                let full = frames >= OVERFLOW_FRAMES;
+                if full {
+                    frames = 0;
+                }
+                if let Some(Entity {
+                    ai: Ai::Stack { frames: now },
+                    ..
+                }) = self.entities.get_mut(id)
+                {
+                    *now = frames;
+                }
+                if full && !self.is_over() {
+                    self.overflow(id, pos, events);
+                }
             }
         }
         self.make_noise(at, NOISE_FIGHT, events);
@@ -6423,5 +6627,293 @@ mod tests {
         }));
         assert!(game.inventory().is_empty());
         assert!(game.items().any(|(_, i)| i == ItemKind::Coffee));
+    }
+
+    fn as_role(role: Role) -> Game {
+        let mut game = in_room();
+        game.role = Some(role);
+        game
+    }
+
+    /// Feature p4-roles: each role starts with its kit.
+    #[test]
+    fn each_role_starts_with_its_kit() {
+        let frontend = Game::new_run_as(5, Role::Frontend);
+        assert_eq!(
+            frontend.inventory(),
+            &[ItemKind::LogFile, ItemKind::RubberDuck]
+        );
+        let backend = Game::new_run_as(5, Role::Backend);
+        let max = Kind::Player.stats().max_hp + BACKEND_HP;
+        assert_eq!(backend.player_hp(), (max, max));
+        assert_eq!(backend.tool(), Some(ItemKind::MechanicalKeyboard));
+        let sre = Game::new_run_as(5, Role::Sre);
+        assert_eq!(sre.tool(), Some(ItemKind::FireExtinguisher));
+        assert_eq!(sre.inventory(), &[ItemKind::Runbook]);
+        for seed in 0..20 {
+            let data = Game::new_run_as(seed, Role::Data);
+            let packages: Vec<PackageKind> = data
+                .inventory()
+                .iter()
+                .filter_map(|i| match i {
+                    ItemKind::Package(p) => Some(*p),
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(packages.len(), 2);
+            assert_ne!(packages[0], packages[1]);
+            assert!(
+                packages
+                    .iter()
+                    .all(|p| data.is_identified(*p) && !p.is_malicious())
+            );
+        }
+        assert_eq!(Game::new_run(5).role(), None);
+    }
+
+    /// Feature p4-roles: Hot Reload swaps places with a bug in sight, then
+    /// cools down.
+    #[test]
+    fn hot_reload_swaps_places_with_a_bug_in_sight() {
+        let mut game = as_role(Role::Frontend);
+        let bug = add(&mut game, Kind::Heisenbug, Pos::new(6, 3), Ai::Heisen);
+        game.entities[bug].asleep = true;
+        let events = game.apply(Action::Skill {
+            at: Some(Pos::new(6, 3)),
+        });
+        assert!(events.contains(&Event::Skilled {
+            role: Role::Frontend
+        }));
+        assert_eq!(game.player_pos(), Pos::new(6, 3));
+        assert_eq!(game.entities[bug].pos, Pos::new(1, 1));
+        assert_eq!(
+            game.apply(Action::Skill {
+                at: Some(Pos::new(1, 1))
+            }),
+            vec![Event::ItemRefused {
+                reason: Refusal::SkillCooling
+            }]
+        );
+        let mut fresh = as_role(Role::Frontend);
+        assert_eq!(
+            fresh.apply(Action::Skill {
+                at: Some(Pos::new(4, 2))
+            }),
+            vec![Event::ItemRefused {
+                reason: Refusal::NothingToSwap
+            }]
+        );
+        // Telemetry shows a bug out of sight, but Hot Reload can't reach it.
+        let (map, start) = Map::parse("#######\n#@.#..#\n#######").unwrap();
+        let mut walled = Game::new(1, map, start);
+        walled.role = Some(Role::Frontend);
+        let hidden = add(&mut walled, Kind::Heisenbug, Pos::new(5, 1), Ai::Heisen);
+        walled.entities[hidden].asleep = true;
+        walled.telemetry_turns = 5;
+        assert!(walled.shows(hidden));
+        assert_eq!(
+            walled.apply(Action::Skill {
+                at: Some(Pos::new(5, 1))
+            }),
+            vec![Event::ItemRefused {
+                reason: Refusal::NothingToSwap
+            }]
+        );
+    }
+
+    /// Feature p4-roles: Retry makes the next blow land twice.
+    #[test]
+    fn retry_lands_the_next_blow_twice() {
+        let mut game = as_role(Role::Backend);
+        let bug = add(&mut game, Kind::Heisenbug, Pos::new(2, 1), Ai::Heisen);
+        game.entities[bug].hp = 100;
+        game.apply(Action::Skill { at: None });
+        assert!(game.retry_armed());
+        let events = game.apply(Action::Move(Dir::E));
+        let blows = events
+            .iter()
+            .filter(|e| matches!(e, Event::Attacked { target, .. } if *target == bug))
+            .count();
+        assert_eq!(blows, 2);
+        assert!(!game.retry_armed());
+        let events = game.apply(Action::Move(Dir::E));
+        let blows = events
+            .iter()
+            .filter(|e| matches!(e, Event::Attacked { target, .. } if *target == bug))
+            .count();
+        assert_eq!(blows, 1, "only the next one");
+    }
+
+    /// Retry's second blow stacks its own frame on a Stack Overflow, and
+    /// overflows it when that frame is the last.
+    #[test]
+    fn retry_stacks_a_frame_for_each_blow() {
+        let mut game = as_role(Role::Backend);
+        let so = add(
+            &mut game,
+            Kind::StackOverflow,
+            Pos::new(2, 1),
+            Ai::Stack { frames: 0 },
+        );
+        game.entities[so].hp = 100;
+        game.apply(Action::Skill { at: None });
+        game.apply(Action::Move(Dir::E));
+        assert_eq!(game.entities[so].frames(), Some(2));
+        // Two frames short: the second blow overflows it.
+        let mut game = as_role(Role::Backend);
+        let so = add(
+            &mut game,
+            Kind::StackOverflow,
+            Pos::new(2, 1),
+            Ai::Stack {
+                frames: OVERFLOW_FRAMES - 2,
+            },
+        );
+        game.entities[so].hp = 100;
+        game.apply(Action::Skill { at: None });
+        let events = game.apply(Action::Move(Dir::E));
+        assert!(events.iter().any(|e| matches!(e, Event::Overflowed { .. })));
+        assert_eq!(game.entities[so].frames(), Some(0));
+    }
+
+    /// Retry doesn't land on a target the first blow killed.
+    #[test]
+    fn retry_doesnt_hit_a_dead_zombie() {
+        let mut game = as_role(Role::Backend);
+        let z = add(
+            &mut game,
+            Kind::ZombieProcess,
+            Pos::new(2, 1),
+            Ai::Zombie { defunct: None },
+        );
+        game.entities[z].hp = 1;
+        game.apply(Action::Skill { at: None });
+        let events = game.apply(Action::Move(Dir::E));
+        let deaths = events
+            .iter()
+            .filter(|e| matches!(e, Event::Died { entity, .. } if *entity == z))
+            .count();
+        assert_eq!(deaths, 1);
+        assert!(!game.retry_armed(), "used up all the same");
+    }
+
+    /// Hot Reload leaves an Infinite Loop on its loop, and a Memory Leak or
+    /// Fork Bomb it moves plans again from where it lands.
+    #[test]
+    fn hot_reload_replans_what_it_moves() {
+        let mut game = as_role(Role::Frontend);
+        let cycle = vec![
+            Pos::new(4, 2),
+            Pos::new(5, 2),
+            Pos::new(5, 3),
+            Pos::new(4, 3),
+        ];
+        let lp = add(
+            &mut game,
+            Kind::InfiniteLoop,
+            Pos::new(4, 2),
+            Ai::Loop { cycle, at: 0 },
+        );
+        game.entities[lp].asleep = true;
+        assert_eq!(
+            game.apply(Action::Skill {
+                at: Some(Pos::new(4, 2))
+            }),
+            vec![Event::ItemRefused {
+                reason: Refusal::NothingToSwap
+            }]
+        );
+        let mut game = as_role(Role::Frontend);
+        let fb = add(
+            &mut game,
+            Kind::ForkBomb,
+            Pos::new(6, 3),
+            Ai::Fork {
+                fuse: 2,
+                spot: Some(Pos::new(7, 3)),
+            },
+        );
+        game.entities[fb].asleep = true;
+        game.apply(Action::Skill {
+            at: Some(Pos::new(6, 3)),
+        });
+        let Ai::Fork { spot, .. } = game.entities[fb].ai else {
+            panic!("still a fork bomb");
+        };
+        if let Some(spot) = spot {
+            assert_eq!(spot.chebyshev(game.entities[fb].pos), 1);
+        }
+        let mut game = as_role(Role::Frontend);
+        let leak = add(
+            &mut game,
+            Kind::MemoryLeak,
+            Pos::new(6, 3),
+            Ai::Leak {
+                next: Some(Pos::new(7, 3)),
+            },
+        );
+        game.entities[leak].asleep = true;
+        game.apply(Action::Skill {
+            at: Some(Pos::new(6, 3)),
+        });
+        let Ai::Leak { next } = game.entities[leak].ai else {
+            panic!("still a memory leak");
+        };
+        assert_ne!(next, Some(Pos::new(7, 3)));
+    }
+
+    /// Feature p4-roles: Rollback goes back to where the player stood three
+    /// turns ago, with the hit points they had then.
+    #[test]
+    fn rollback_returns_three_turns_back() {
+        let mut game = as_role(Role::Sre);
+        assert_eq!(
+            game.apply(Action::Skill { at: None }),
+            vec![Event::ItemRefused {
+                reason: Refusal::NoWayBack
+            }]
+        );
+        game.apply(Action::Move(Dir::E));
+        let (then, hp) = (game.player_pos(), game.player_hp().0);
+        // One turn in, the trail doesn't reach back three yet.
+        assert_eq!(
+            game.apply(Action::Skill { at: None }),
+            vec![Event::ItemRefused {
+                reason: Refusal::NoWayBack
+            }]
+        );
+        game.apply(Action::Move(Dir::E));
+        game.apply(Action::Move(Dir::E));
+        game.entities[game.player].hp = 3;
+        game.apply(Action::Skill { at: None });
+        assert_eq!(game.player_pos(), then);
+        assert_eq!(game.player_hp().0, hp);
+    }
+
+    /// Feature p4-roles: Query shows every bug on the depth for a turn.
+    #[test]
+    fn query_shows_every_bug_for_a_turn() {
+        let (map, start) = Map::parse(HALL).unwrap();
+        let mut game = Game::new(1, map, start);
+        game.role = Some(Role::Data);
+        let far = Pos::new(game.map().width() - 2, 1);
+        let d = add(&mut game, Kind::Daemon, far, Ai::Lurk);
+        assert!(!game.shows(d));
+        game.apply(Action::Skill { at: None });
+        assert!(game.shows(d));
+        game.apply(Action::Wait);
+        assert!(!game.shows(d), "for one turn");
+    }
+
+    /// Feature p4-roles: a run without a role has no skill.
+    #[test]
+    fn no_role_no_skill() {
+        let mut game = in_room();
+        assert_eq!(
+            game.apply(Action::Skill { at: None }),
+            vec![Event::ItemRefused {
+                reason: Refusal::NoSkill
+            }]
+        );
     }
 }

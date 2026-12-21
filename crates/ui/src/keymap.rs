@@ -39,6 +39,8 @@ pub enum Binding {
     Drop,
     /// Reap a defunct Zombie Process.
     Reap,
+    /// Use the role's skill.
+    Skill,
     /// Look around with a cursor.
     Look,
     /// Show the keys.
@@ -51,7 +53,7 @@ pub enum Binding {
 
 impl Binding {
     /// Every binding, in the order the help screen lists them.
-    pub const ALL: [Binding; 20] = [
+    pub const ALL: [Binding; 21] = [
         Binding::Move(Dir::N),
         Binding::Move(Dir::S),
         Binding::Move(Dir::W),
@@ -68,6 +70,7 @@ impl Binding {
         Binding::Throw,
         Binding::Drop,
         Binding::Reap,
+        Binding::Skill,
         Binding::Look,
         Binding::Help,
         Binding::Options,
@@ -93,6 +96,7 @@ impl Binding {
             Binding::Throw => "throw",
             Binding::Drop => "drop",
             Binding::Reap => "reap",
+            Binding::Skill => "skill",
             Binding::Look => "look",
             Binding::Help => "help",
             Binding::Options => "options",
@@ -112,6 +116,7 @@ impl Binding {
             Binding::Throw => "throw an item",
             Binding::Drop => "drop an item",
             Binding::Reap => "reap a defunct Zombie Process",
+            Binding::Skill => "your role's skill",
             Binding::Look => "look around",
             Binding::Help => "this list",
             Binding::Options => "motion, speed and colors",
@@ -131,6 +136,7 @@ impl Binding {
             Binding::Use => Command::OpenUse,
             Binding::Throw => Command::OpenThrow,
             Binding::Drop => Command::OpenDrop,
+            Binding::Skill => Command::Skill,
             Binding::Look => Command::Look,
             Binding::Help => Command::Help,
             Binding::Options => Command::Options,
@@ -192,7 +198,7 @@ pub struct Keymap {
 impl Default for Keymap {
     /// vi-keys (`hjkl`, `yubn`), arrows and the number row to move; `.` or
     /// `5` waits, `>` descends, `x` explores, `g` or `,` picks up, `i` or `a`
-    /// uses, `t` throws, `d` drops, `r` reaps, `;` looks, `?` shows the
+    /// uses, `t` throws, `d` drops, `r` reaps, `s` uses the skill, `;` looks, `?` shows the
     /// keys, `o` the options, `q`, Esc or Ctrl+C quit.
     fn default() -> Self {
         use Key::{Char as C, CtrlC, Down, Esc, Left, Right, Up};
@@ -216,6 +222,7 @@ impl Default for Keymap {
                     Binding::Throw => vec![C('t')],
                     Binding::Drop => vec![C('d')],
                     Binding::Reap => vec![C('r')],
+                    Binding::Skill => vec![C('s')],
                     Binding::Look => vec![C(';')],
                     Binding::Help => vec![C('?')],
                     Binding::Options => vec![C('o')],

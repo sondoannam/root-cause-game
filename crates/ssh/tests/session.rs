@@ -1,5 +1,5 @@
 //! End to end over a real SSH connection on loopback: connect without an
-//! account, get the game, move, quit.
+//! account, pick a role, get the game, move, quit.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -81,9 +81,16 @@ async fn play_over_ssh() {
     channel.request_shell(true).await.unwrap();
 
     let mut screen = Vec::new();
+    // Every run starts by picking a role; 2 is Backend.
+    assert!(
+        read_until(&mut channel, &mut screen, |s| s.contains("Who are you")).await,
+        "the role picker over SSH"
+    );
+    channel.data_bytes(&b"2"[..]).await.unwrap();
     assert!(
         read_until(&mut channel, &mut screen, |s| s.contains("turn 0")
-            && s.contains('@'))
+            && s.contains('@')
+            && s.contains("Retry"))
         .await
     );
 

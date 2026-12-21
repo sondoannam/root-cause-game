@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Headless-browser smoke test of the web build (feature p0-walk-web).
-// Opens the built site, checks the map and the player are drawn, presses `l`,
+// Opens the built site, picks a role, checks the map and the player are drawn, presses `l`,
 // checks the player moved, checks the mouse describes the tile under it, and
 // saves screenshots.
 //
@@ -32,6 +32,10 @@ async function playerColumn(page) {
   page.on("console", (m) => console.log(`[console.${m.type()}] ${m.text()}`));
   await page.goto(url);
   try {
+    // A run starts with the role picker (feature p4-roles); 2 picks Backend.
+    await page.waitForFunction(() => document.body.innerText.includes("Who are you"), null, { timeout: 15000 });
+    await page.screenshot({ path: path.join(outDir, "0-roles.png") });
+    await page.keyboard.press("2");
     await page.waitForFunction(() => document.body.innerText.includes("@"), null, { timeout: 15000 });
   } catch (e) {
     await page.screenshot({ path: path.join(outDir, "0-failure.png") });

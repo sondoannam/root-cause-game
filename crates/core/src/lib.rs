@@ -6,7 +6,7 @@
 
 /// Version of the rules, bumped whenever the same seed and commands would
 /// produce a different game. Replays record it.
-pub const RULES_VERSION: u32 = 8;
+pub const RULES_VERSION: u32 = 9;
 
 pub mod actor;
 pub mod dijkstra;
@@ -20,6 +20,7 @@ pub mod layer;
 pub mod map;
 pub mod mapgen;
 pub mod rng;
+pub mod role;
 pub mod travel;
 
 pub use door::{Door, DoorKind};
@@ -32,6 +33,7 @@ pub use geom::{Dir, Pos};
 pub use items::{ItemKind, PackageKind, Slot};
 pub use layer::Layer;
 pub use map::{Map, Tile};
+pub use role::Role;
 
 #[cfg(test)]
 mod tests {
@@ -39,6 +41,6 @@ mod tests {
 
     #[test]
     fn rules_version_counts_rule_changes() {
-        assert_eq!(RULES_VERSION, 8, "items (phase 4)");
+        assert_eq!(RULES_VERSION, 9, "roles (phase 4)");
     }
 }

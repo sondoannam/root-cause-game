@@ -30,7 +30,7 @@ fn main() -> io::Result<()> {
         std::env::var("COLORTERM").ok().as_deref(),
         std::env::var("TERM").ok().as_deref(),
     );
-    let mut play = Play::new(args.seed);
+    let mut play = Play::choosing(args.seed);
     let keys = args.keys.or_else(default_keys_file);
     let options = keys.as_deref().map(options_file);
     // A file that could not be read is left as it is: saving over it would

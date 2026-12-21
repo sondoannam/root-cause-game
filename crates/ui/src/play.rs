@@ -1,6 +1,6 @@
 //! A session: the run, its log, and what keys do when the run is over.
 
-use root_cause_core::{Action, Dir, Game, ItemKind, Kind, Pos, Tile};
+use root_cause_core::{Action, Dir, Game, ItemKind, Kind, Pos, Role, Tile};
 
 use crate::fx::Effects;
 use crate::input::{Command, Key, Mouse, MouseKind};
@@ -37,6 +37,16 @@ pub enum Mode {
     /// Moving a cursor over the map to read what is there.
     Look {
         /// The tile looked at.
+        cursor: Pos,
+    },
+    /// Choosing a role before the run starts.
+    PickRole {
+        /// The role the cursor is on, an index into [`Role::ALL`].
+        selected: usize,
+    },
+    /// Moving a cursor to pick the bug Hot Reload swaps with.
+    Swap {
+        /// The tile aimed at.
         cursor: Pos,
     },
     /// Moving a cursor to pick where to throw the item in a slot.
@@ -183,6 +193,8 @@ pub struct Play {
     options: Options,
     /// The options changed since the front end last saved them.
     options_changed: bool,
+    /// Whether each new run starts with the role picker.
+    picks_role: bool,
 }
 
 impl Play {
@@ -207,7 +219,38 @@ impl Play {
             help_note: None,
             options: Options::default(),
             options_changed: false,
+            picks_role: false,
         }
+    }
+
+    /// A session that asks for a role first, then starts a run from
+    /// `seed`; every new run asks again, the last role picked first.
+    pub fn choosing(seed: u64) -> Self {
+        let mut play = Self::new(seed);
+        play.picks_role = true;
+        play.mode = Mode::PickRole { selected: 0 };
+        play
+    }
+
+    /// Starts the run as `role`, from the same seed.
+    fn start_as(&mut self, role: Role) {
+        let seed = self.game.seed();
+        self.game = Game::new_run_as(seed, role);
+        self.mode = Mode::Play;
+        self.log.push(
+            format!(
+                "You are {}: {}. {} ({}): {}.",
+                role.name(),
+                role.kit(),
+                role.skill(),
+                self.keymap
+                    .keys_of(Binding::Skill)
+                    .first()
+                    .map_or_else(|| "unbound".into(), |k| key_name(*k)),
+                role.skill_description()
+            ),
+            false,
+        );
     }
 
     /// Starts a new run from `seed`, keeping the effect settings and keys.
@@ -218,12 +261,20 @@ impl Play {
         let keymap = std::mem::take(&mut self.keymap);
         let (keys_changed, options, options_changed) =
             (self.keymap_changed, self.options, self.options_changed);
+        let (picks_role, last) = (self.picks_role, self.game.role());
         *self = Self::new(seed);
         self.effects = effects;
         self.keymap = keymap;
         self.keymap_changed = keys_changed;
         self.options = options;
         self.options_changed = options_changed;
+        if picks_role {
+            self.picks_role = true;
+            let selected = last
+                .and_then(|r| Role::ALL.iter().position(|x| *x == r))
+                .unwrap_or(0);
+            self.mode = Mode::PickRole { selected };
+        }
     }
 
     /// The player's options.
@@ -442,6 +493,11 @@ impl Play {
                     self.log.push("You stop.".into(), false);
                     return Flow::Continue;
                 }
+                // The picker waits for a role: a click would start a run
+                // without one.
+                if matches!(self.mode, Mode::PickRole { .. }) {
+                    return Flow::Continue;
+                }
                 if self.mode != Mode::Play {
                     self.mode = Mode::Play;
                     return Flow::Continue;
@@ -643,6 +699,52 @@ impl Play {
                 }
                 Flow::Continue
             }
+            Mode::PickRole { selected } => {
+                let picked = match key {
+                    Key::Enter => Some(selected),
+                    Key::Char(c @ '1'..='4') => Some(c as usize - '1' as usize),
+                    _ => None,
+                };
+                if let Some(role) = picked.and_then(|i| Role::ALL.get(i)) {
+                    self.start_as(*role);
+                    return Flow::Continue;
+                }
+                match self.keymap.command(key) {
+                    Some(Command::Quit) => return Flow::Quit,
+                    Some(Command::Act(Action::Move(Dir::N))) => {
+                        self.mode = Mode::PickRole {
+                            selected: (selected + Role::ALL.len() - 1) % Role::ALL.len(),
+                        };
+                    }
+                    Some(Command::Act(Action::Move(Dir::S))) => {
+                        self.mode = Mode::PickRole {
+                            selected: (selected + 1) % Role::ALL.len(),
+                        };
+                    }
+                    _ => {}
+                }
+                Flow::Continue
+            }
+            Mode::Swap { cursor } => {
+                // The skill's own key confirms too, whatever it is bound to.
+                let command = self.keymap.command(key);
+                match key {
+                    Key::Esc => self.mode = Mode::Play,
+                    _ if key == Key::Enter || command == Some(Command::Skill) => {
+                        self.mode = Mode::Play;
+                        self.act(Action::Skill { at: Some(cursor) });
+                    }
+                    _ => {
+                        if let Some(Command::Act(Action::Move(dir))) = command {
+                            let next = cursor.step(dir);
+                            if self.game.map().contains(next) {
+                                self.mode = Mode::Swap { cursor: next };
+                            }
+                        }
+                    }
+                }
+                Flow::Continue
+            }
             Mode::Target { slot, cursor } => {
                 match key {
                     Key::Enter | Key::Char('t' | 'f') => {
@@ -751,6 +853,24 @@ impl Play {
             }
             Command::Explore => {
                 self.start_travel(Goal::Explore);
+                Flow::Continue
+            }
+            Command::Skill if self.game.is_over() => {
+                self.restart(fresh_seed());
+                Flow::Continue
+            }
+            // Hot Reload picks its bug with a cursor first.
+            Command::Skill
+                if self.game.role().is_some_and(Role::skill_needs_target)
+                    && self.game.skill_cooldown() == 0 =>
+            {
+                self.mode = Mode::Swap {
+                    cursor: self.first_target(),
+                };
+                Flow::Continue
+            }
+            Command::Skill => {
+                self.act(Action::Skill { at: None });
                 Flow::Continue
             }
             Command::OpenUse | Command::OpenDrop | Command::OpenThrow if self.game.is_over() => {
@@ -1946,6 +2066,137 @@ mod tests {
             );
             press(&mut play, &[Key::Esc, Key::Char('l')]);
             assert_eq!(play.game().player_pos(), me, "l moves no more");
+        }
+    }
+
+    mod roles {
+        use super::*;
+
+        fn picker_screen(play: &Play) -> ratatui::Terminal<ratatui::backend::TestBackend> {
+            let palette = crate::Palette::new(crate::ColorMode::TrueColor);
+            let mut terminal =
+                ratatui::Terminal::new(ratatui::backend::TestBackend::new(80, 24)).unwrap();
+            terminal
+                .draw(|f| f.render_widget(crate::GameView::of(play, palette), f.area()))
+                .unwrap();
+            terminal
+        }
+
+        /// Feature p4-roles: a session asks for a role before the run, and
+        /// again after it, with the last pick first.
+        #[test]
+        fn the_picker_starts_the_run_as_the_chosen_role() {
+            let mut play = Play::choosing(7);
+            assert_eq!(play.mode(), Mode::PickRole { selected: 0 });
+            insta::assert_snapshot!("role_picker", picker_screen(&play).backend());
+            play.key(Key::Down, || unreachable!());
+            play.key(Key::Down, || unreachable!());
+            assert_eq!(play.mode(), Mode::PickRole { selected: 2 });
+            play.key(Key::Enter, || unreachable!());
+            assert_eq!(play.mode(), Mode::Play);
+            assert_eq!(play.game().role(), Some(Role::Sre));
+            assert_eq!(play.game().seed(), 7);
+            assert_eq!(play.game().tool(), Some(ItemKind::FireExtinguisher));
+            // After the run, the picker comes back on the SRE.
+            play.restart(8);
+            assert_eq!(play.mode(), Mode::PickRole { selected: 2 });
+            play.key(Key::Char('4'), || unreachable!());
+            assert_eq!(play.game().role(), Some(Role::Data));
+            assert_eq!(play.game().seed(), 8);
+        }
+
+        /// Feature p4-roles: `s` uses the skill; Hot Reload asks for its bug
+        /// with a cursor first.
+        #[test]
+        fn the_skill_key_uses_the_skill() {
+            let mut play = Play::choosing(7);
+            play.key(Key::Char('2'), || unreachable!());
+            play.key(Key::Char('s'), || unreachable!());
+            assert!(play.game().retry_armed());
+            assert!(last_row(&play).contains("Retry 29"), "{}", last_row(&play));
+
+            let mut play = Play::choosing(7);
+            play.key(Key::Char('1'), || unreachable!());
+            play.key(Key::Char('s'), || unreachable!());
+            assert!(matches!(play.mode(), Mode::Swap { .. }));
+            play.key(Key::Esc, || unreachable!());
+            assert_eq!(play.mode(), Mode::Play);
+            assert_eq!(play.game().skill_cooldown(), 0, "cancelled");
+        }
+
+        /// A click on the picker leaves it open: only a role starts the run.
+        #[test]
+        fn a_click_on_the_picker_picks_nothing() {
+            let mut play = Play::choosing(7);
+            play.mouse(
+                crate::input::Mouse {
+                    col: 10,
+                    row: 5,
+                    kind: crate::input::MouseKind::Clicked,
+                },
+                ratatui::layout::Rect::new(0, 0, 80, 24),
+            );
+            assert_eq!(play.mode(), Mode::PickRole { selected: 0 });
+            assert_eq!(play.game().role(), None);
+        }
+
+        /// On the smallest screen, every role and its skill can still be
+        /// read by moving the selection.
+        #[test]
+        fn the_picker_fits_the_smallest_screen() {
+            let mut play = Play::choosing(7);
+            for (i, role) in Role::ALL.iter().enumerate() {
+                assert_eq!(play.mode(), Mode::PickRole { selected: i });
+                let palette = crate::Palette::new(crate::ColorMode::TrueColor);
+                let mut terminal =
+                    ratatui::Terminal::new(ratatui::backend::TestBackend::new(40, 10)).unwrap();
+                terminal
+                    .draw(|f| f.render_widget(crate::GameView::of(&play, palette), f.area()))
+                    .unwrap();
+                let screen = format!("{}", terminal.backend());
+                assert!(screen.contains(role.name()), "{screen}");
+                assert!(screen.contains(role.skill()), "{screen}");
+                let last = role.skill_description().rsplit(' ').next().unwrap();
+                assert!(screen.contains(last), "{screen}");
+                play.key(Key::Down, || unreachable!());
+            }
+        }
+
+        /// The skill's own key confirms Hot Reload, wherever it is bound;
+        /// a letter bound to a move moves the cursor.
+        #[test]
+        fn swap_confirms_with_the_skill_key_as_bound() {
+            use crate::keymap::{Binding, Keymap};
+            let mut keymap = Keymap::default();
+            keymap.bind(Binding::Skill, Key::Char('z')).unwrap();
+            keymap
+                .bind(Binding::Move(root_cause_core::Dir::E), Key::Char('s'))
+                .unwrap();
+            let mut play = Play::choosing(7);
+            play.set_keymap(keymap);
+            play.key(Key::Char('1'), || unreachable!());
+            play.key(Key::Char('z'), || unreachable!());
+            let Mode::Swap { cursor } = play.mode() else {
+                panic!("z asks for a bug");
+            };
+            play.key(Key::Char('s'), || unreachable!());
+            assert_eq!(
+                play.mode(),
+                Mode::Swap {
+                    cursor: cursor.step(root_cause_core::Dir::E)
+                }
+            );
+            play.key(Key::Char('z'), || unreachable!());
+            assert_eq!(play.mode(), Mode::Play);
+        }
+
+        /// A plain session, as tests and the sandbox use, has no picker and
+        /// no role.
+        #[test]
+        fn a_plain_session_has_no_role() {
+            let play = Play::new(7);
+            assert_eq!(play.mode(), Mode::Play);
+            assert_eq!(play.game().role(), None);
         }
     }
 }
