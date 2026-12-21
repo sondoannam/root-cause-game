@@ -10,6 +10,7 @@ Standard library only, so it runs anywhere Python 3.9+ runs.
 from __future__ import annotations
 
 import json
+import math
 import re
 import sys
 from pathlib import Path
@@ -158,6 +159,8 @@ def check_features() -> None:
             # bool is a subclass of int in Python; reject it where an int is expected
             numeric = expected is int or expected == (int, float)
             wrong = not isinstance(value, expected) or (numeric and isinstance(value, bool))
+            # json.loads takes NaN and Infinity; a phase must be a real number.
+            wrong = wrong or (isinstance(value, float) and not math.isfinite(value))
             if key in feature and wrong:
                 name = "number" if isinstance(expected, tuple) else expected.__name__
                 fail(f"feature {label}: '{key}' must be of type {name}.")
