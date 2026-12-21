@@ -65,8 +65,9 @@ bestiary, phase 5 features (the menu only leaves room for them).
   are always the brightest thing on their tile, and danger stays red.
 - **Color modes:** truecolor gets the full look; 256 colors the nearest
   colors; 16 colors keeps today's look, so nothing becomes unreadable.
-- **A "plain" option** in `o` turns textures, light and portraits off for
-  slow links and for players who prefer it.
+- **A "plain" option** in `o` turns textures, light and portraits off and
+  draws walls as `#` again, as today, for slow links, terminals whose fonts
+  leave gaps in box characters, and players who prefer it.
 - **Fonts:** only characters that common monospace fonts have (box drawing,
   block elements, a few geometric shapes). The browser build ships its font.
 
