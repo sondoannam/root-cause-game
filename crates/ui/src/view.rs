@@ -258,8 +258,20 @@ impl<'a> GameView<'a> {
         );
         let p = self.palette;
         // A crafted layer has its own colors, so the light adds no tint.
-        let light = Light::of(self.game, p.mode).with_ambient(!p.crafted);
         let style = style::layer_style(self.game.layer());
+        let light = Light::of(self.game, p.mode).with_ambient(!p.crafted);
+        // The crafted look glows: the player's light and the stairs shine
+        // behind the floor.
+        let light = if p.crafted {
+            light.with_glow(style.light, p.stairs)
+        } else {
+            light
+        };
+        let memory = if p.crafted {
+            style.memory_color(&p)
+        } else {
+            p.memory
+        };
         // What the player knows of the map, for joining walls.
         let known = |at: Pos| {
             (map.contains(at)
@@ -294,6 +306,14 @@ impl<'a> GameView<'a> {
                         }
                         walls::glyph(walls::mask(&known, world), style.lines)
                     }
+                    // Remembered floor is sparse: half its grain drops
+                    // away out of sight.
+                    Tile::Floor
+                        if !seen
+                            && !floors::remembered(self.game.seed(), self.game.depth(), world) =>
+                    {
+                        continue;
+                    }
                     Tile::Floor => self.floor_glyph(world),
                     _ => floors::glyph(tile),
                 };
@@ -318,7 +338,7 @@ impl<'a> GameView<'a> {
                 } else {
                     // Dim as well as recolored: in 16 colors the memory and
                     // floor colors can be the same.
-                    cell.set_fg(p.memory);
+                    cell.set_fg(memory);
                     // Joined walls are thin lines already; dimmed as well
                     // they all but vanish.
                     if !(p.crafted && tile == Tile::Wall) {

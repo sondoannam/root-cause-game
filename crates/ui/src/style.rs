@@ -12,6 +12,10 @@ use root_cause_core::Layer;
 use crate::light::nearest_256;
 use crate::palette::{ColorMode, Palette};
 
+/// The dark terminal background these colors are made for. Light behind a
+/// floor is added to it, never drawn darker than it.
+pub const BACKGROUND: [u8; 3] = [20, 22, 26];
+
 /// How a layer's walls are drawn once they are joined into lines.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LineStyle {
@@ -115,6 +119,18 @@ pub fn resolve(rgb: [u8; 3], mode: ColorMode, fallback: Color) -> Color {
 }
 
 impl LayerStyle {
+    /// Its walls and floors out of sight: the wall color, cooled and
+    /// darkened, so remembered places keep their layer but read as past.
+    pub fn memory_color(&self, palette: &Palette) -> Color {
+        const COLD: [u8; 3] = [52, 62, 84];
+        let mix = |w: u8, c: u8| {
+            let v = (u16::from(w) * 3 + u16::from(c) * 7) * 8 / 100;
+            u8::try_from(v).unwrap_or(u8::MAX)
+        };
+        let rgb = [0, 1, 2].map(|i| mix(self.wall[i], COLD[i]));
+        resolve(rgb, palette.mode, palette.memory)
+    }
+
     /// Its wall color under `palette`: the layer's own where the palette is
     /// crafted, the palette's otherwise.
     pub fn wall_color(&self, palette: &Palette) -> Color {
@@ -158,9 +174,6 @@ pub fn contrast(a: [u8; 3], b: [u8; 3]) -> f64 {
 mod tests {
     use super::*;
     use crate::light::to_rgb;
-
-    /// A dark terminal background, the one the style is drawn for.
-    const BACKGROUND: [u8; 3] = [20, 22, 26];
 
     fn bug() -> [u8; 3] {
         to_rgb(Palette::new(ColorMode::TrueColor).bug).expect("an RGB bug color")

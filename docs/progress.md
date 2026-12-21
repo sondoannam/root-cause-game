@@ -11,7 +11,8 @@ verified and how, what is next.
   reached. `p45-gallery` passes. `p45-style`: the style doc, per-layer
   colors on walls and floors, and a crafted/plain look option. `p45-walls`:
   joined walls per layer. `p45-floors`: seeded floor texture and special
-  tile glyphs. Next: lighting.
+  tile glyphs. `p45-lighting`: warm glow behind the floor, glowing stairs,
+  cold and sparse memory. Next: side panel.
 
 ## 2026-12-21: phase 4, balance
 

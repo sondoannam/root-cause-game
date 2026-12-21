@@ -32,7 +32,13 @@ and `scripts/gallery` shows the result.
    a run always looks the same. Dust never uses a glyph that means
    something. Special tiles have their own glyph: stairs `▼`, conveyors
    `› ‹`, privileged `◇`, firewall `▓`, tangle `§`, legacy `:`.
-9. **Glyphs from common fonts only:** ASCII, box drawing, block elements and
+9. **Light is background, added to the dark.** The player's light glows
+   behind the floor in round rings, in the layer's light color; the stairs
+   and fire glow too. Glow never makes a cell darker than the background,
+   and a bug, the player, an item or danger stays at least 3:1 over the
+   brightest glow. Out of sight is cold and sparse: the layer's wall color
+   cooled, and half the floor grain gone.
+10. **Glyphs from common fonts only:** ASCII, box drawing, block elements and
    a few geometric shapes. Nothing wider than one cell.
 
 ## Layers
