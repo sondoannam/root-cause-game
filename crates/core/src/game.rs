@@ -675,6 +675,9 @@ const OUT_OF_DEPTH_CHANCE: u32 = 1;
 const OUT_OF_DEPTH_REACH: u32 = 2;
 
 /// What a depth can spend on bugs.
+/// HP the player gets back on reaching a new depth.
+pub const DESCEND_HEAL: i32 = 3;
+
 pub const fn threat_budget(depth: u32) -> u32 {
     1 + 3 * depth
 }
@@ -2589,6 +2592,7 @@ impl Game {
         self.put_some_to_sleep();
         self.update_sight();
         self.record(FrameKind::Descended);
+        self.heal(DESCEND_HEAL);
         events.push(Event::Descended { depth: self.depth });
         self.wear_shirt(events);
         for (_, e) in self.out_of_depth() {
@@ -3961,6 +3965,19 @@ mod tests {
         assert_eq!(game.depth(), 2);
         assert_ne!(game.map(), &first);
         assert!(game.map().tile(game.player_pos()).is_walkable());
+    }
+
+    /// Feature p4-balance: a new depth gives back a few HP, never past the
+    /// top.
+    #[test]
+    fn a_new_depth_heals_a_little() {
+        let mut game = Game::new_run(42);
+        game.entities[game.player].hp = 10;
+        game.skip_to(2);
+        assert_eq!(game.player_hp().0, 10 + DESCEND_HEAL);
+        game.entities[game.player].hp = game.player_hp().1 - 1;
+        game.skip_to(3);
+        assert_eq!(game.player_hp().0, game.player_hp().1);
     }
 
     #[test]

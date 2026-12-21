@@ -5,7 +5,7 @@
 /// Turns a skill takes to come back after it is used.
 pub const SKILL_COOLDOWN: u32 = 30;
 /// Maximum hit points a Backend starts with on top of everyone's.
-pub const BACKEND_HP: i32 = 5;
+pub const BACKEND_HP: i32 = 3;
 /// How many turns back an SRE's Rollback goes.
 pub const ROLLBACK_TURNS: usize = 3;
 /// Turns a Data's Query shows every bug on the depth, counting the turn
@@ -47,7 +47,7 @@ impl Role {
     pub const fn kit(self) -> &'static str {
         match self {
             Role::Frontend => "a log file and a rubber duck",
-            Role::Backend => "25 HP and a mechanical keyboard",
+            Role::Backend => "23 HP and a mechanical keyboard",
             Role::Sre => "a fire extinguisher and a runbook",
             Role::Data => "two packages, already identified",
         }

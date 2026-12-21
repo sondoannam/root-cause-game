@@ -215,6 +215,14 @@ earlier step moves them.
   over 1000 seeds: none 34, Frontend 34, Backend 135, SRE 75, Data 40;
   exploring 2, 6, 7, 0; 0 stuck. Of the runs that reach the boss, the
   plain bot wins about a third (34 of 119).
+- [x] p4-balance: the bot reports deaths by depth and turns per win.
+  Changes, each measured over 1,000 seeds per role: a new depth gives back
+  3 HP (`DESCEND_HEAL`; with none, attrition decided most runs before the
+  layers did); Stack Overflow 12 HP and overflow 3 (it was the top killer at
+  every depth, 22% of deaths, once its killing blow overflowed too);
+  Backend +3 HP instead of +5 (it won three times as often as Frontend).
+  The bot routes a tile clear of Legacy Code and fetches symptoms that stand
+  by the Root Cause, which ended its last two stuck runs. RULES_VERSION 11.
 
 ## Validation
 
@@ -226,4 +234,26 @@ earlier step moves them.
 
 ## Result
 
-Pending.
+Bot over 1,000 seeds per role, rules v11. "Whole map" walks straight to the
+stairs it is told about; "exploring" plays like a player, with `x` and `>`.
+
+| Role | Whole map | Exploring | Exploring, turns per win (median) |
+| --- | --- | --- | --- |
+| Frontend | 16.7% | 3.0% | 1,314 |
+| Backend | 36.4% | 7.7% | 1,358 |
+| SRE | 25.3% | 8.0% | 1,350 |
+| Data | 18.0% | 2.9% | 1,386 |
+
+Deaths by depth, exploring Frontend: 1: 0, 2: 1, 3: 31, 4: 223, 5: 225,
+6: 276, 7: 166, 8: 48. The other roles look alike. No depth holds more than
+about 30% of the deaths; depths 1 and 2 are the gentle start and almost never
+kill. 0 runs stuck in 8,000. (A Flaky Test that blinked out can't come back
+while someone stands on its tile, and it still shields the Root Cause; the
+bot steps off it.)
+
+Reading it: the bot fights everything in reach and uses only coffee, sudo,
+reaping and the Backend and SRE skills. Frontend's Hot Reload, Data's Query
+and identified packages, and most of the new items do nothing for it, so the
+gap between roles is an upper bound (a Hot Reload rule for the bot made it
+lose more). The plan's bar is 5 to 15% for experienced players; the
+exploring bot averages 5.4%. The owner playtest decides the rest.

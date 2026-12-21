@@ -84,9 +84,9 @@ Bugs now spawn from a per-depth threat budget (`Kind::spawn`: first depth,
 cost, weight); one depth in four from depth 2 gets one bug from up to two
 depths deeper, announced on arrival and underlined.
 
-- Stack Overflow `S` (depth 3): 16 HP, weak blows. Every melee blow it takes
+- Stack Overflow `S` (depth 3): 12 HP, weak blows. Every melee blow it takes
   stacks a frame (shown in the sidebar); the fourth overflows and hits
-  everything next to it for 4, even if that blow kills it, then it starts
+  everything next to it for 3, even if that blow kills it, then it starts
   again. Throw things at it,
   or lead it into fire.
 - Timeout `T` (depth 3): chases with a countdown (6 turns, ticking once a
