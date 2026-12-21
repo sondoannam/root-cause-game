@@ -664,6 +664,13 @@ impl Game {
         bug.out_of_depth = out_of_depth;
         self.entities.insert(bug)
     }
+
+    /// Test support: wakes the bug `id`, as a noise would.
+    pub fn wake(&mut self, id: EntityId) {
+        if let Some(e) = self.entities.get_mut(id) {
+            e.asleep = false;
+        }
+    }
 }
 
 /// Picks of a kind that fail to place, in a row, before a depth stops

@@ -1870,6 +1870,11 @@ mod tests {
         }
         assert_snapshot!("panel_80x24", draw(&game, 80, 24).backend());
         assert_snapshot!("panel_40x10", draw(&game, 40, 10).backend());
+        // A short screen keeps the bugs in the panel, and drops the rest.
+        let short = draw(&game, 80, 10);
+        assert_snapshot!("panel_80x10", short.backend());
+        let text = rows(&short).join("\n");
+        assert!(text.contains("O Infinite Loop"), "{text}");
     }
 
     /// A plan longer than the panel wraps instead of being cut.
@@ -1877,19 +1882,21 @@ mod tests {
     fn long_plans_wrap_in_the_panel() {
         let mut game = Game::sandbox(1).unwrap();
         let at = Pos::new(game.player_pos().x + 3, game.player_pos().y);
-        game.put_bug(Kind::RaceCondition, at, true);
+        let id = game.put_bug(Kind::Heisenbug, at, true);
+        // Awake, it freezes while watched: a plan longer than the panel once
+        // "deep:" leads it.
+        game.wake(id);
         game.apply(Action::Wait);
-        let (id, _) = game
-            .entities()
-            .find(|(_, e)| e.kind == Kind::RaceCondition)
-            .unwrap();
         let (plan, _) = describe(game.intent(id), game.player_pos(), &game);
+        let plan = format!("deep: {plan}");
+        // The panel's text is 20 cells wide, less the 2 the plan is indented.
+        assert!(plan.chars().count() > 18, "{plan:?} needs no wrapping");
         let text = rows(&draw(&game, 80, 24))
             .iter()
             .map(|r| r.chars().skip(56).collect::<String>())
             .collect::<Vec<_>>()
             .join(" ");
-        for word in format!("deep: {plan}").split(' ') {
+        for word in plan.split(' ') {
             assert!(text.contains(word), "{word:?} cut from the panel: {text}");
         }
     }

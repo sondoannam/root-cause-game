@@ -104,7 +104,7 @@ impl GameView<'_> {
         let (color, word) = if hp * 4 <= max_hp {
             (p.danger, " LOW")
         } else if hp * 2 <= max_hp {
-            (p.item, "")
+            (p.player, "")
         } else {
             (p.stairs, "")
         };
@@ -120,7 +120,10 @@ impl GameView<'_> {
             Span::styled(bar(hp, max_hp, bar_width), Style::new().fg(color)),
             Span::styled(numbers, Style::new().fg(color).add_modifier(Modifier::BOLD)),
         ]));
-        if let Some(role) = game.role() {
+        // On a short screen only health stays above the divider, so the
+        // bugs in sight still show (the status bar has the skill and depth).
+        let compact = inner.height < 10;
+        if let Some(role) = game.role().filter(|_| !compact) {
             let (state, s) = match game.skill_cooldown() {
                 0 => (
                     "ready".to_string(),
@@ -146,7 +149,9 @@ impl GameView<'_> {
             };
             track.push(Span::styled(cell, s));
         }
-        out.push(Line::from(track));
+        if !compact {
+            out.push(Line::from(track));
+        }
         if let Some(turns) = game.timeout_in() {
             let warn = turns <= root_cause_core::door::TIMEOUT_WARNING;
             out.push(Line::styled(
@@ -157,10 +162,12 @@ impl GameView<'_> {
         let divider_row = out.len();
         out.push(Line::default());
 
-        out.push(Line::styled(
-            "In sight",
-            Style::new().fg(p.status).add_modifier(Modifier::BOLD),
-        ));
+        if !compact {
+            out.push(Line::styled(
+                "In sight",
+                Style::new().fg(p.status).add_modifier(Modifier::BOLD),
+            ));
+        }
         let player = game.player_pos();
         let mut bugs: Vec<_> = game
             .entities()
