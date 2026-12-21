@@ -491,6 +491,32 @@ impl<'a> GameView<'a> {
                     .set_style(Style::new().fg(p.danger).add_modifier(Modifier::BOLD));
             }
         }
+        // The Root Cause corrupts the code round it: glitches flicker on
+        // the tiles near it, under whoever stands there and off any item.
+        if p.crafted
+            && let Some(fx) = self.effects
+            && let Some((id, _)) = self.game.boss()
+            && self.game.shows(id)
+            && let Some(boss) = self.game.entity(id).map(|e| e.pos)
+        {
+            for dy in -2..=2 {
+                for dx in -2..=2 {
+                    let at = Pos::new(boss.x + dx, boss.y + dy);
+                    if at == boss
+                        || !self.game.visible().is_visible(at)
+                        || self.game.items().any(|(pos, _)| pos == at)
+                    {
+                        continue;
+                    }
+                    if let (Some(glyph), Some(cell)) = (fx.glitch(at), to_screen(at)) {
+                        let mut b = [0; 4];
+                        buf[cell]
+                            .set_symbol(glyph.encode_utf8(&mut b))
+                            .set_style(Style::new().fg(p.bug).add_modifier(Modifier::DIM));
+                    }
+                }
+            }
+        }
         for (id, entity) in self.game.entities() {
             if !self.game.shows(id) {
                 continue;
@@ -1151,6 +1177,28 @@ impl GameView<'_> {
             match effect {
                 Effect::DepthCard { depth } => {
                     if p.crafted {
+                        // The new map sweeps in from the left, then the
+                        // card names it.
+                        if frame < crate::fx::SWEEP_FRAMES {
+                            let shown =
+                                u64::from(area.width) * (frame + 1) / crate::fx::SWEEP_FRAMES;
+                            let edge = area.x + u16::try_from(shown).unwrap_or(area.width);
+                            let light = style::resolve(
+                                style::layer_style(self.game.layer()).light,
+                                p.mode,
+                                p.player,
+                            );
+                            for y in area.top()..area.bottom() {
+                                for x in edge..area.right() {
+                                    buf[(x, y)].reset();
+                                }
+                                if edge > area.x {
+                                    buf[(edge - 1, y)]
+                                        .set_symbol("▐")
+                                        .set_style(Style::new().fg(light));
+                                }
+                            }
+                        }
                         self.render_depth_card(depth, area, buf);
                     }
                 }
@@ -1218,6 +1266,20 @@ impl GameView<'_> {
                         Tone::Bug => p.bug,
                         Tone::Package => p.item,
                     };
+                    // A dying bug dissolves where it stood.
+                    if p.crafted
+                        && tone == Tone::Bug
+                        && let Some(cell) = on_floor(at, buf)
+                    {
+                        let glyph = match frame {
+                            0 => "▓",
+                            1 => "▒",
+                            _ => "░",
+                        };
+                        buf[cell]
+                            .set_symbol(glyph)
+                            .set_style(Style::new().fg(color));
+                    }
                     for (pos, bright) in Effect::particles(at, seed, frame) {
                         if let Some(cell) = on_floor(pos, buf) {
                             let (glyph, style) = if bright {
@@ -1257,7 +1319,9 @@ impl GameView<'_> {
                                 .add_modifier(Modifier::BOLD),
                         );
                     } else if fields.is_flooded(world) {
-                        cell.set_symbol("≈")
+                        // Water shimmers in the crafted look, as fire does.
+                        let shimmer = p.crafted && self.effects.is_some_and(|fx| fx.flicker(world));
+                        cell.set_symbol(if shimmer { "~" } else { "≈" })
                             .set_style(Style::new().fg(p.flood).bg(p.water));
                     }
                 } else if fields.blocks_sight(world)

@@ -448,6 +448,16 @@ impl Play {
         if self.effects.motion() == crate::fx::Motion::Still || self.game.is_over() {
             return false;
         }
+        // The title's log scrolls; the Root Cause in sight glitches, and
+        // water in sight shimmers (in the crafted look; the view checks).
+        if matches!(self.mode, Mode::Title { .. }) {
+            return true;
+        }
+        if self.options.look == crate::options::Look::Crafted
+            && self.game.boss().is_some_and(|(id, _)| self.game.shows(id))
+        {
+            return true;
+        }
         let fields = self.game.fields();
         !fields.is_calm() && {
             let map = self.game.map();
@@ -455,7 +465,10 @@ impl Play {
             (0..map.height()).any(|y| {
                 (0..map.width()).any(|x| {
                     let p = Pos::new(x, y);
-                    fields.is_burning(p) && visible.is_visible(p)
+                    visible.is_visible(p)
+                        && (fields.is_burning(p)
+                            || (self.options.look == crate::options::Look::Crafted
+                                && fields.is_flooded(p)))
                 })
             })
         }
@@ -2458,6 +2471,106 @@ mod tests {
         fn still_motion_shows_no_card() {
             let play = descended(crate::Motion::Still);
             assert!(play.effects().active().next().is_none());
+        }
+    }
+
+    /// Feature p45-motion: each motion plays on a fixed clock, and still
+    /// motion shows none of it.
+    mod motion {
+        use super::*;
+        use crate::{Effect, Motion, SWEEP_FRAMES};
+
+        fn rows(play: &Play) -> Vec<String> {
+            let palette = crate::Palette::new(crate::ColorMode::TrueColor);
+            let mut terminal =
+                ratatui::Terminal::new(ratatui::backend::TestBackend::new(80, 24)).unwrap();
+            terminal
+                .draw(|f| f.render_widget(crate::GameView::of(play, palette), f.area()))
+                .unwrap();
+            let buf = terminal.backend().buffer();
+            (0..24)
+                .map(|y| (0..80).map(|x| buf[(x, y)].symbol()).collect())
+                .collect()
+        }
+
+        fn with_motion(mut play: Play, motion: Motion) -> Play {
+            play.set_options(Options {
+                motion,
+                ..Options::default()
+            });
+            play
+        }
+
+        #[test]
+        fn the_title_log_scrolls_unless_still() {
+            let mut play = with_motion(Play::titled(5), Motion::Full);
+            assert!(play.is_animating());
+            play.tick(0);
+            let first = rows(&play)[0].clone();
+            play.tick(1600);
+            assert_ne!(rows(&play)[0], first, "a line on after 1.6 s");
+            let mut still = with_motion(Play::titled(5), Motion::Still);
+            assert!(!still.is_animating());
+            still.tick(0);
+            let before = rows(&still);
+            still.tick(5000);
+            assert_eq!(rows(&still), before);
+        }
+
+        #[test]
+        fn a_new_depth_sweeps_in_from_the_left() {
+            let mut play = Play::new(3);
+            play.skip_to(2);
+            play.effects_mut().push(Effect::DepthCard { depth: 2 });
+            play.tick(0);
+            let swept = |row: &str| row.chars().skip(46).take(7).all(|c| c == ' ');
+            // Frame 0: only the first tenth of the map is there; the rest
+            // (between the card and the panel, here) is blank.
+            let frame0 = rows(&play);
+            assert!(frame0.iter().take(20).all(|r| swept(r)), "{frame0:#?}");
+            assert!(frame0.iter().any(|r| r.contains('▐')));
+            // Past the sweep, the map is whole again under the card.
+            let ms = play.effects().rate().interval_ms() * (SWEEP_FRAMES + 1);
+            play.tick(ms);
+            assert!(rows(&play).iter().all(|r| !r.contains('▐')));
+        }
+
+        #[test]
+        fn a_dying_bug_dissolves_where_it_stood() {
+            let mut play = Play::new(3);
+            let at = play.game().player_pos().step(Dir::E);
+            play.effects_mut().push(Effect::Burst {
+                at,
+                tone: crate::fx::Tone::Bug,
+                seed: 1,
+            });
+            play.tick(0);
+            let text = rows(&play).join("\n");
+            assert!(text.contains('▓'), "{text}");
+        }
+
+        #[test]
+        fn glitches_and_phases_hold_still_when_motion_is_off() {
+            let mut fx = crate::Effects::default();
+            fx.reseed(9);
+            fx.tick(1234);
+            let at = Pos::new(4, 4);
+            let glitched = (0..200)
+                .filter(|i| fx.glitch(Pos::new(*i, 3)).is_some())
+                .count();
+            assert!(
+                (10..50).contains(&glitched),
+                "about one in eight: {glitched}"
+            );
+            assert_eq!(
+                fx.glitch(at),
+                fx.glitch(at),
+                "the same clock, the same glitch"
+            );
+            assert!(fx.phase(10) > 0);
+            fx.set_motion(Motion::Still);
+            assert_eq!(fx.phase(10), 0);
+            assert!((0..200).all(|i| fx.glitch(Pos::new(i, 3)).is_none()));
         }
     }
 

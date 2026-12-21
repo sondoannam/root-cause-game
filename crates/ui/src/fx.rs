@@ -73,6 +73,10 @@ pub const BURST_PARTICLES: u32 = 6;
 /// frame rate.
 pub const DEPTH_CARD_FRAMES: u64 = 36;
 
+/// How many of a depth card's first frames sweep the new map in, left to
+/// right.
+pub const SWEEP_FRAMES: u64 = 10;
+
 /// One effect, in map coordinates.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Effect {
@@ -353,6 +357,29 @@ impl Effects {
             });
             elapsed.checked_sub(r.delay).map(|frame| (r.effect, frame))
         }))
+    }
+
+    /// How many times `per_second` steps have passed on the effect clock;
+    /// always 0 on a still screen, so nothing that reads it moves.
+    pub fn phase(&self, per_second: u64) -> u64 {
+        if self.motion == Motion::Still {
+            return 0;
+        }
+        self.rate.frame(self.speed.scale(self.now)) * per_second / u64::from(self.rate.fps)
+    }
+
+    /// The glyph a glitch puts on `at` now, if any: about one cell in
+    /// eight, changing eight times a second. None on a still screen.
+    pub fn glitch(&self, at: Pos) -> Option<char> {
+        if self.motion == Motion::Still {
+            return None;
+        }
+        let tile = (u64::from(at.x.unsigned_abs()) << 32) | u64::from(at.y.unsigned_abs());
+        let h = mix(self.seed ^ self.phase(8).rotate_left(17), tile);
+        h.is_multiple_of(8).then(|| {
+            let glyphs = ['▓', '▒', '░', '#', '%', '&', '¿'];
+            glyphs[usize::try_from((h >> 8) % 7).unwrap_or(0)]
+        })
     }
 
     /// Whether the fire on `at` shows its other flame now. Flames change
