@@ -267,6 +267,41 @@ fn main() {
             over_ssh |= bytes > SSH_FRAME_BUDGET;
         }
     }
+    // 7. Motion over SSH (feature p45-motion): each frame of the sweep into
+    // a new depth, and the title's log stepping a line.
+    let ssh_frames = |name: &str, mut play: Play, ms: &[u64]| -> usize {
+        let (mut term, out) = terminal();
+        play.effects_mut().set_rate(FrameRate::SSH);
+        play.tick(0);
+        term.draw(|f| f.render_widget(GameView::of(&play, palette), f.area()))
+            .unwrap();
+        let mut bytes = 0;
+        for &t in ms {
+            out.take();
+            play.tick(t);
+            term.draw(|f| f.render_widget(GameView::of(&play, palette), f.area()))
+                .unwrap();
+            bytes = bytes.max(out.take());
+        }
+        println!("{name:<44} {bytes} bytes per frame at most");
+        bytes
+    };
+    let mut descended = Play::new(42);
+    descended.skip_to(2);
+    descended.effects_mut().push(Effect::DepthCard { depth: 2 });
+    let step = FrameRate::SSH.interval_ms();
+    let sweep: Vec<u64> = (1..=root_cause_ui::SWEEP_FRAMES + 2)
+        .map(|f| f * step)
+        .collect();
+    over_ssh |=
+        ssh_frames("motion (SSH): sweep into a new depth", descended, &sweep) > SSH_FRAME_BUDGET;
+    let scroll: Vec<u64> = (1..=8).map(|s| s * 750).collect();
+    over_ssh |= ssh_frames(
+        "motion (SSH): the title's log scrolls",
+        Play::titled(42),
+        &scroll,
+    ) > SSH_FRAME_BUDGET;
+
     if over_ssh {
         println!("an SSH effect frame is over the budget of {SSH_FRAME_BUDGET} bytes");
     }

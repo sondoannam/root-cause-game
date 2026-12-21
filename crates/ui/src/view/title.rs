@@ -92,7 +92,9 @@ impl GameView<'_> {
         Clear.render(area, buf);
         let p = self.palette;
         // The incident, faint, from the top.
-        let skip = usize::try_from(self.game.seed() % 12).unwrap_or(0);
+        // A line every second and a half, while motion is on.
+        let scroll = self.effects.map_or(0, |fx| fx.phase(2) / 3);
+        let skip = usize::try_from((self.game.seed() + scroll) % 12).unwrap_or(0);
         for (row, text) in (area.y..area.bottom()).zip(INCIDENT.iter().cycle().skip(skip)) {
             Line::styled(*text, Style::new().fg(p.memory).add_modifier(Modifier::DIM)).render(
                 Rect {

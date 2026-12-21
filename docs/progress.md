@@ -15,7 +15,9 @@ verified and how, what is next.
   cold and sparse memory. `p45-panel`: framed side panel, HP bar, stack
   track, pips, wrapped plans, Root Cause portrait. `p45-title`: title screen
   with menu by key and mouse. `p45-screens`: framed death and win screens,
-  a card naming each new layer. Next: motion.
+  a card naming each new layer. `p45-motion`: sweep, dissolve, glitch,
+  shimmer, scrolling title. Phase 4.5 is built; it closes on the owner's
+  look at the gallery.
 
 ## 2026-12-21: phase 4, balance
 

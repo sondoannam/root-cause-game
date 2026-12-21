@@ -149,6 +149,16 @@ One PR per feature; each PR body carries gallery pictures, before and after.
   away and still acts (decision 0007), and still motion shows none. A
   shared `panel::frame` now draws every box. The first log line no longer
   names `>` as the stairs, since the crafted look draws them `▼`.
+- [x] `p45-motion`: a new depth sweeps in from the left over the card's
+  first 10 frames; a dying bug dissolves `▓▒░` where it stood; tiles near
+  the Root Cause in sight glitch (about one in eight, eight times a
+  second, never over a bug or an item); water shimmers like fire; the
+  title's log scrolls a line every 1.5 s. All of it reads the effect clock
+  through `Effects::phase` and `Effects::glitch`, which hold still when
+  motion is still, and only the crafted look moves. tachyonfx was not
+  needed: the effects already had a clock, still mode and the SSH cut,
+  so no new dependency. Render bench, SSH: sweep 2408 bytes per frame at
+  most, title scroll 2478, under the 8192 budget.
 
 ## Decisions
 

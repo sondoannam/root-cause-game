@@ -462,7 +462,7 @@
         "Reduced motion shows none of it",
         "Frame bytes over SSH within decision 0007"
       ],
-      "passes": false
+      "passes": true
     }
   ]
 }
