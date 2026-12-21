@@ -8,6 +8,7 @@
 //! motion = reduced
 //! speed = normal
 //! colors = deuteranopia
+//! look = plain
 //! ```
 
 use crate::fx::Motion;
@@ -48,6 +49,17 @@ pub enum Scheme {
     HighContrast,
 }
 
+/// How much craft goes into the map and panels.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum Look {
+    /// Each layer in its own style: joined walls, textures and light.
+    #[default]
+    Crafted,
+    /// The plain look: `#` walls and `.` floors in the palette's colors, for
+    /// slow links, fonts that draw box characters with gaps, and taste.
+    Plain,
+}
+
 /// Everything on the options screen.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub struct Options {
@@ -57,6 +69,8 @@ pub struct Options {
     pub speed: Speed,
     /// Which colors.
     pub colors: Scheme,
+    /// How much craft goes into the look.
+    pub look: Look,
 }
 
 /// One line of the options screen.
@@ -68,11 +82,18 @@ pub enum Setting {
     Speed,
     /// [`Options::colors`].
     Colors,
+    /// [`Options::look`].
+    Look,
 }
 
 impl Setting {
     /// Every setting, in screen order.
-    pub const ALL: [Setting; 3] = [Setting::Motion, Setting::Speed, Setting::Colors];
+    pub const ALL: [Setting; 4] = [
+        Setting::Motion,
+        Setting::Speed,
+        Setting::Colors,
+        Setting::Look,
+    ];
 
     /// Its name on screen and in the file.
     pub const fn name(self) -> &'static str {
@@ -80,6 +101,7 @@ impl Setting {
             Setting::Motion => "motion",
             Setting::Speed => "speed",
             Setting::Colors => "colors",
+            Setting::Look => "look",
         }
     }
 
@@ -89,6 +111,7 @@ impl Setting {
             Setting::Motion => &["full", "reduced"],
             Setting::Speed => &["slow", "normal", "fast"],
             Setting::Colors => &["standard", "deuteranopia", "high-contrast"],
+            Setting::Look => &["crafted", "plain"],
         }
     }
 }
@@ -111,6 +134,10 @@ impl Options {
                 Scheme::Deuteranopia => "deuteranopia",
                 Scheme::HighContrast => "high-contrast",
             },
+            Setting::Look => match self.look {
+                Look::Crafted => "crafted",
+                Look::Plain => "plain",
+            },
         }
     }
 
@@ -125,6 +152,8 @@ impl Options {
             (Setting::Colors, "standard") => self.colors = Scheme::Standard,
             (Setting::Colors, "deuteranopia") => self.colors = Scheme::Deuteranopia,
             (Setting::Colors, "high-contrast") => self.colors = Scheme::HighContrast,
+            (Setting::Look, "crafted") => self.look = Look::Crafted,
+            (Setting::Look, "plain") => self.look = Look::Plain,
             _ => return false,
         }
         true
@@ -194,6 +223,7 @@ mod tests {
         o.motion = Motion::Still;
         o.speed = Speed::Fast;
         o.colors = Scheme::HighContrast;
+        o.look = Look::Plain;
         assert_eq!(Options::parse(&o.to_text()), Ok(o));
         assert_eq!(Options::parse(""), Ok(Options::default()));
     }

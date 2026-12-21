@@ -37,6 +37,10 @@ impl ColorMode {
 pub struct Palette {
     /// The colors this palette was resolved for.
     pub mode: ColorMode,
+    /// Whether each layer draws in its own style (`crate::style`): the
+    /// standard colors with more than 16 of them, unless the player chose
+    /// the plain look.
+    pub crafted: bool,
     /// The player glyph.
     pub player: Color,
     /// Walls.
@@ -80,6 +84,7 @@ impl Palette {
         match mode {
             ColorMode::TrueColor => Self {
                 mode,
+                crafted: true,
                 player: Color::Rgb(255, 214, 102),
                 wall: Color::Rgb(118, 132, 150),
                 floor: Color::Rgb(58, 66, 78),
@@ -100,6 +105,7 @@ impl Palette {
             },
             ColorMode::Ansi256 => Self {
                 mode,
+                crafted: true,
                 player: Color::Indexed(221),
                 wall: Color::Indexed(103),
                 floor: Color::Indexed(238),
@@ -120,6 +126,7 @@ impl Palette {
             },
             ColorMode::Ansi16 => Self {
                 mode,
+                crafted: false,
                 player: Color::LightYellow,
                 wall: Color::Gray,
                 floor: Color::DarkGray,
@@ -165,6 +172,8 @@ impl Palette {
         };
         Self {
             mode,
+            // The accessible schemes keep their own colors on every layer.
+            crafted: false,
             player: pick(0),
             wall: pick(1),
             floor: pick(2),

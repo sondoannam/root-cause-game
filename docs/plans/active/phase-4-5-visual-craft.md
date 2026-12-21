@@ -97,6 +97,11 @@ One PR per feature; each PR body carries gallery pictures, before and after.
 - [x] `p45-gallery`: `crates/gallery` plays to 13 fixed screens from fixed
   seeds and dumps their cells; `scripts/gallery` draws them as PNG, and with
   a base ref side by side. CI runs the dump, so every screen stays reachable.
+- [x] `p45-style`: `docs/product/visual-style.md` and `ui::style` (line
+  style, wall, floor and light colors and dust per layer). Walls and floors
+  take their layer's colors now; the depth tint is off where they do. A
+  `look` option (crafted or plain) and `Palette::crafted`, false in 16 colors
+  and the accessible schemes.
 
 ## Decisions
 

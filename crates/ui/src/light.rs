@@ -67,6 +67,15 @@ impl Light {
         }
     }
 
+    /// The same light, with the depth's tint or without it.
+    #[must_use]
+    pub fn with_ambient(mut self, on: bool) -> Self {
+        if !on {
+            self.ambient = [0; 3];
+        }
+        self
+    }
+
     /// Whether this light changes anything.
     pub fn is_on(&self) -> bool {
         self.mode != ColorMode::Ansi16

@@ -14,9 +14,10 @@ use crate::fx::{Effect, Effects, FrameRate, Tone};
 use crate::keymap::{Binding, Keymap, key_name};
 use crate::light::Light;
 use crate::log::MessageLog;
-use crate::options::{Options, Setting};
+use crate::options::{Look, Options, Setting};
 use crate::palette::Palette;
 use crate::play::{MenuPurpose, Mode, Play, slot_letter};
+use crate::style;
 
 /// Smallest area the game screen draws into. Smaller areas get a message.
 pub const MIN_WIDTH: u16 = 40;
@@ -76,10 +77,11 @@ impl<'a> GameView<'a> {
             help_note: play.help_note(),
             mode: play.mode(),
             options: Some(play.options()),
-            ..Self::new(
-                play.game(),
-                Palette::scheme(palette.mode, play.options().colors),
-            )
+            ..Self::new(play.game(), {
+                let mut p = Palette::scheme(palette.mode, play.options().colors);
+                p.crafted &= play.options().look == Look::Crafted;
+                p
+            })
         }
     }
 
@@ -237,7 +239,9 @@ impl<'a> GameView<'a> {
             self.game.player_pos(),
         );
         let p = self.palette;
-        let light = Light::of(self.game, p.mode);
+        // A crafted layer has its own colors, so the light adds no tint.
+        let light = Light::of(self.game, p.mode).with_ambient(!p.crafted);
+        let style = style::layer_style(self.game.layer());
         for sy in 0..area.height {
             for sx in 0..area.width {
                 let world = Pos::new(origin.x + i32::from(sx), origin.y + i32::from(sy));
@@ -250,8 +254,8 @@ impl<'a> GameView<'a> {
                 }
                 let tile = map.tile(world);
                 let color = match tile {
-                    Tile::Wall | Tile::ConveyorEast | Tile::ConveyorWest => p.wall,
-                    Tile::Floor => p.floor,
+                    Tile::Wall | Tile::ConveyorEast | Tile::ConveyorWest => style.wall_color(&p),
+                    Tile::Floor => style.floor_color(&p),
                     Tile::StairsDown => p.stairs,
                     Tile::Legacy | Tile::Tangle => p.legacy,
                     Tile::Privileged | Tile::ShutDoor => p.danger,
