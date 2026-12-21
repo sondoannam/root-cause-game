@@ -107,6 +107,13 @@ One PR per feature; each PR body carries gallery pictures, before and after.
   thick walls give two lines, not a ladder; solid rock is blank; doors and
   firewalls sit in the line. Remembered walls skip the dim, or thin lines
   vanish. SSH bytes per frame unchanged (bench: one move 1519, shake 4027).
+- [x] `p45-floors`: `ui::floors` textures bare floor from the seed, depth
+  and cell (6 in 7 dots, 1 in 7 gaps, 1 in 40 code dust), and gives special
+  tiles their own glyph: stairs `▼`, conveyors `›‹`, privileged `◇`,
+  firewall `▓`, tangle `§`. Legacy keeps `:`, not `░▒`, because `░` is the
+  fog. Dust sets were changed so no dust glyph means anything else (a test
+  checks against every bug, item, tile, field and marker glyph). Effects and
+  the throw path draw on textured floor like on dots.
 
 ## Decisions
 

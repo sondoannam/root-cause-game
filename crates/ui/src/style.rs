@@ -50,56 +50,56 @@ pub const fn layer_style(layer: Layer) -> LayerStyle {
             wall: [80, 150, 172],
             floor: [64, 82, 98],
             light: [255, 214, 150],
-            dust: "<>/{};=",
+            dust: "{};<",
         },
         Layer::ApiGateway => LayerStyle {
             lines: LineStyle::Double,
             wall: [180, 134, 70],
             floor: [90, 80, 64],
             light: [255, 220, 160],
-            dust: "?&=:/",
+            dust: "\"'`;",
         },
         Layer::Services => LayerStyle {
             lines: LineStyle::Thin,
             wall: [84, 158, 110],
             floor: [62, 90, 74],
             light: [220, 255, 210],
-            dust: "()->.",
+            dust: ")]}<",
         },
         Layer::MessageQueue => LayerStyle {
             lines: LineStyle::Heavy,
             wall: [140, 130, 230],
             floor: [70, 68, 106],
             light: [200, 200, 255],
-            dust: "»«|",
+            dust: "¦'`",
         },
         Layer::Database => LayerStyle {
             lines: LineStyle::Double,
             wall: [168, 142, 70],
             floor: [92, 84, 58],
             light: [255, 236, 180],
-            dust: "+|-",
+            dust: "_';¦",
         },
         Layer::Kernel => LayerStyle {
             lines: LineStyle::Heavy,
             wall: [214, 96, 96],
             floor: [96, 58, 58],
             light: [255, 190, 160],
-            dust: "01",
+            dust: "_¬'",
         },
         Layer::Legacy => LayerStyle {
             lines: LineStyle::Broken,
             wall: [170, 136, 94],
             floor: [92, 76, 56],
             light: [255, 200, 140],
-            dust: ";*%",
+            dust: ";'\"`",
         },
         Layer::RootCause => LayerStyle {
             lines: LineStyle::Heavy,
             wall: [200, 100, 214],
             floor: [86, 58, 96],
             light: [255, 150, 230],
-            dust: "?!",
+            dust: "¿¡",
         },
     }
 }
@@ -177,7 +177,7 @@ mod tests {
             assert!(
                 s.dust
                     .chars()
-                    .all(|c| c.is_ascii_graphic() || "»«".contains(c)),
+                    .all(|c| c.is_ascii_graphic() || "¦¬¿¡".contains(c)),
                 "{name}: dust is plain one-cell glyphs"
             );
             // Walls read against the dark, floors a step below them.

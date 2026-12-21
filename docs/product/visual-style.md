@@ -27,21 +27,26 @@ and `scripts/gallery` shows the result.
    beside it only where both face the same known floor, so a thick wall
    between two rooms is two lines and the rock behind a face stays blank.
    Joining uses only what the player knows: it never shows a wall early.
-8. **Glyphs from common fonts only:** ASCII, box drawing, block elements and
+8. **Floors have grain, not noise.** Bare floor is mostly dots with a few
+   gaps and, rarely, a speck of the layer's code dust, all from the seed so
+   a run always looks the same. Dust never uses a glyph that means
+   something. Special tiles have their own glyph: stairs `▼`, conveyors
+   `› ‹`, privileged `◇`, firewall `▓`, tangle `§`, legacy `:`.
+9. **Glyphs from common fonts only:** ASCII, box drawing, block elements and
    a few geometric shapes. Nothing wider than one cell.
 
 ## Layers
 
 | Depth | Layer | Walls | Main color | Light | Code dust |
 | --- | --- | --- | --- | --- | --- |
-| 1 | Frontend | rounded `╭─╮` | teal | warm white | `< > / { } ; =` |
-| 2 | API Gateway | double `╔═╗` | amber | warm | `? & = : /` |
-| 3 | Services | thin `┌─┐` | green | pale green | `( ) - > .` |
-| 4 | Message Queue | heavy `┏━┓` | violet | cold blue | `» « \|` |
-| 5 | Database | double `╔═╗` | gold | warm | `+ \| -` |
-| 6 | Kernel | heavy `┏━┓` | red | rose | `0 1` |
-| 7 | Legacy | broken heavy | sepia | orange | `; * %` |
-| 8 | Root Cause | heavy, glitching | magenta | pink | `? !` |
+| 1 | Frontend | rounded `╭─╮` | teal | warm white | `{ } ; <` |
+| 2 | API Gateway | double `╔═╗` | amber | warm | `" ' ;` and a backtick |
+| 3 | Services | thin `┌─┐` | green | pale green | `) ] } <` |
+| 4 | Message Queue | heavy `┏━┓` | violet | cold blue | `¦ '` and a backtick |
+| 5 | Database | double `╔═╗` | gold | warm | `_ ' ; ¦` |
+| 6 | Kernel | heavy `┏━┓` | red | rose | `_ ¬ '` |
+| 7 | Legacy | broken heavy | sepia | orange | `; ' "` and a backtick |
+| 8 | Root Cause | heavy, glitching | magenta | pink | `¿ ¡` |
 
 ## Where it comes from
 
