@@ -96,7 +96,8 @@ impl MessageLog {
                     self.push(text, target == player);
                 }
                 Event::Died { kind, killer, .. } => {
-                    if kind == Kind::LeakedBlock {
+                    // The Root Cause's end has its own line, Won.
+                    if matches!(kind, Kind::LeakedBlock | Kind::RootCause) {
                         continue;
                     }
                     if kind == Kind::Player {
@@ -199,7 +200,7 @@ impl MessageLog {
                 ),
                 Event::ItemRefused { reason } => self.push(refused(reason).into(), false),
                 Event::Won => {
-                    self.push("You find the root cause. The build is green.".into(), false)
+                    self.push("You fix the root cause. The build is green.".into(), false)
                 }
                 Event::Descended { depth } => {
                     let layer = root_cause_core::Layer::at_depth(depth).name();
@@ -243,6 +244,27 @@ impl MessageLog {
                 Event::Collected { at, .. } if seen(at) => {
                     self.push("The Garbage Collector eats something.".into(), false);
                 }
+                Event::Summoned { kind, at, .. } => self.push(
+                    if seen(at) {
+                        format!("The Root Cause manifests a {}.", kind.name())
+                    } else {
+                        "The Root Cause manifests a symptom out of sight.".into()
+                    },
+                    true,
+                ),
+                Event::Exposed { turns } => self.push(
+                    format!(
+                        "No symptoms left: the Root Cause is exposed for {turns} turns. Hit it."
+                    ),
+                    false,
+                ),
+                Event::Fixed { left } if left > 0 => self.push(
+                    format!(
+                        "You fix part of the Root Cause. {left} more to go; it hides behind new symptoms."
+                    ),
+                    false,
+                ),
+                Event::Fixed { .. } => {}
                 Event::Rotted { at } if seen(at) => {
                     self.push("A wall rots into legacy floor.".into(), false);
                 }

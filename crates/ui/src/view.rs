@@ -355,6 +355,16 @@ impl<'a> GameView<'a> {
                     .set_style(Style::new().fg(p.danger).add_modifier(Modifier::BOLD));
             }
         }
+        // Every tile the Root Cause is about to call a symptom up on.
+        for spot in self.game.summon_spots() {
+            if self.game.visible().is_visible(spot)
+                && let Some(cell) = to_screen(spot)
+            {
+                buf[cell]
+                    .set_symbol("◊")
+                    .set_style(Style::new().fg(p.danger).add_modifier(Modifier::BOLD));
+            }
+        }
         for (id, entity) in self.game.entities() {
             if !self.game.shows(id) {
                 continue;
@@ -450,11 +460,13 @@ impl<'a> GameView<'a> {
                     head.fg(p.stairs),
                 ));
                 lines.push(Line::styled(
-                    format!("  root cause found at depth {depth}, turn {turn}"),
+                    format!("  root cause fixed at depth {depth}, turn {turn}"),
                     text,
                 ));
                 lines.push(Line::styled(format!("  bugs terminated: {kills}"), text));
-                lines.push(Line::styled(format!("  seed {}", game.seed()), dim));
+                lines.push(Line::default());
+                lines.push(Line::styled("the stack you unwound:", head));
+                push_frames(&mut lines, game, area, text, dim);
             }
             Some(Outcome::Died { killer }) => {
                 lines.push(Line::styled(
@@ -467,23 +479,7 @@ impl<'a> GameView<'a> {
                     "stack backtrace (most recent call first):",
                     head,
                 ));
-                // Two rows stay free for the footer.
-                let room = usize::from(area.height).saturating_sub(lines.len() + 2);
-                let frames = trace(game);
-                let shown = frames.len().min(room);
-                for (i, (call, detail)) in frames.iter().take(shown).enumerate() {
-                    lines.push(Line::from(vec![
-                        Span::styled(format!("{i:>4}: "), dim),
-                        Span::styled(format!("{call:<32}"), text),
-                        Span::styled(detail.clone(), dim),
-                    ]));
-                }
-                if shown < frames.len() {
-                    lines.push(Line::styled(
-                        format!("      ... {} older frames", frames.len() - shown),
-                        dim,
-                    ));
-                }
+                push_frames(&mut lines, game, area, text, dim);
             }
             None => {}
         }
@@ -859,6 +855,33 @@ impl<'a> GameView<'a> {
     }
 }
 
+/// The run's stack frames under the end screen's heading, as many as fit
+/// above the footer.
+fn push_frames(lines: &mut Vec<Line<'_>>, game: &Game, area: Rect, text: Style, dim: Style) {
+    // The screen starts a row down, and two rows stay free for the footer.
+    let room = usize::from(area.height).saturating_sub(lines.len() + 3);
+    let frames = trace(game);
+    // A cut trace needs a row for the line that says so.
+    let shown = if frames.len() > room {
+        room.saturating_sub(1)
+    } else {
+        frames.len()
+    };
+    for (i, (call, detail)) in frames.iter().take(shown).enumerate() {
+        lines.push(Line::from(vec![
+            Span::styled(format!("{i:>4}: "), dim),
+            Span::styled(format!("{call:<32}"), text),
+            Span::styled(detail.clone(), dim),
+        ]));
+    }
+    if shown < frames.len() {
+        lines.push(Line::styled(
+            format!("      ... {} older frames", frames.len() - shown),
+            dim,
+        ));
+    }
+}
+
 /// The run's history as stack frames, newest first. Hits in a row from the
 /// same kind of bug fold into one frame.
 fn trace(game: &Game) -> Vec<(String, String)> {
@@ -891,8 +914,13 @@ fn trace(game: &Game) -> Vec<(String, String)> {
             },
             FrameKind::Killed { kind } => {
                 flush(&mut frames, &mut fold);
+                let call = if kind == Kind::RootCause {
+                    "fix"
+                } else {
+                    "terminate"
+                };
                 frames.push((
-                    format!("you::terminate({})", type_name(kind)),
+                    format!("you::{call}({})", type_name(kind)),
                     format!("turn {}", frame.turn),
                 ));
             }
@@ -1098,6 +1126,7 @@ const fn type_name(kind: Kind) -> &'static str {
         Kind::Regression => "Regression",
         Kind::SpaghettiCode => "SpaghettiCode",
         Kind::CachePoisoning => "CachePoisoning",
+        Kind::RootCause => "RootCause",
         Kind::LegacyCode => "LegacyCode",
     }
 }
@@ -1130,6 +1159,7 @@ const fn verb(kind: Kind) -> &'static str {
         Kind::Regression => "revert",
         Kind::SpaghettiCode => "goto",
         Kind::CachePoisoning => "invalidate",
+        Kind::RootCause => "manifest",
         Kind::LegacyCode => "maintain",
         Kind::Player | Kind::LeakedBlock => "hit",
     }
@@ -1187,6 +1217,7 @@ const fn glyph_of(kind: Kind) -> &'static str {
         Kind::Regression => "U",
         Kind::SpaghettiCode => "J",
         Kind::CachePoisoning => "C",
+        Kind::RootCause => "Ω",
         Kind::LegacyCode => "A",
     }
 }
@@ -1202,7 +1233,9 @@ const fn marker(kind: IntentKind) -> Option<&'static str> {
         IntentKind::Fork { actions_left: 1 } => Some("f"),
         IntentKind::Collect => Some("$"),
         IntentKind::Poison => Some("?"),
-        IntentKind::Panic { .. }
+        IntentKind::Summon => Some("◊"),
+        IntentKind::Exposed { .. }
+        | IntentKind::Panic { .. }
         | IntentKind::Charge { .. }
         | IntentKind::Sleep
         | IntentKind::Frozen
@@ -1258,6 +1291,11 @@ fn describe(intent: Option<Intent>, player: Pos, game: &Game) -> (String, bool) 
         IntentKind::Panic { actions_left } => {
             (format!("panicking, goes off in {actions_left}"), false)
         }
+        IntentKind::Summon => ("calls up symptoms on ◊".into(), false),
+        IntentKind::Exposed { actions_left } => (
+            format!("EXPOSED: hit it to fix it, {actions_left} turns left"),
+            false,
+        ),
         IntentKind::Idle => {
             let waiting_for = match game
                 .entities()
@@ -1269,6 +1307,7 @@ fn describe(intent: Option<Intent>, player: Pos, game: &Game) -> (String, bool) 
                 Some(Kind::Timeout) => "ticking",
                 Some(Kind::GarbageCollector) => "nothing to collect",
                 Some(Kind::Daemon) => "listening for noise",
+                Some(Kind::RootCause) => "hides behind its symptoms",
                 _ => "idle",
             };
             (waiting_for.into(), false)
@@ -1279,6 +1318,9 @@ fn describe(intent: Option<Intent>, player: Pos, game: &Game) -> (String, bool) 
 /// What else a bug's state tells: a Timeout's countdown, a Stack
 /// Overflow's frames.
 fn state_note(e: &root_cause_core::Entity) -> Option<String> {
+    if e.kind == Kind::RootCause {
+        return Some(format!("fixes left {}; hit it while exposed", e.hp));
+    }
     if e.kind.is_unkillable() {
         return Some("can't be killed: walk round it".into());
     }

@@ -13,7 +13,9 @@
 use std::collections::VecDeque;
 use std::process::ExitCode;
 
-use root_cause_core::{Action, Cause, Dir, Game, ItemKind, Kind, Outcome, Pos, Role, Tile};
+use root_cause_core::{
+    Action, BossState, Cause, Dir, Game, ItemKind, Kind, Outcome, Pos, Role, Tile,
+};
 
 /// How one run ended.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -40,7 +42,47 @@ fn fightable(e: &root_cause_core::Entity) -> bool {
 /// Whether Legacy Code stands on `p`.
 fn legacy_at(game: &Game, p: Pos) -> bool {
     game.entities()
-        .any(|(_, e)| e.pos == p && e.kind.is_unkillable())
+        .any(|(_, e)| e.pos == p && e.kind == Kind::LegacyCode)
+}
+
+/// At the Root Cause: hit it while it is exposed, else clear its symptoms
+/// and keep out of its reach. `None` when there is no Root Cause here or
+/// nothing in particular to do about it.
+fn at_the_root(game: &Game) -> Option<Action> {
+    let (id, state) = game.boss()?;
+    let me = game.player_pos();
+    let boss = game.entity(id)?.pos;
+    if matches!(state, BossState::Exposed(_)) {
+        if boss.chebyshev(me) == 1 {
+            return Dir::ALL
+                .into_iter()
+                .find(|d| me.step(*d) == boss)
+                .map(Action::Move);
+        }
+        return step_to(game, |e| e.kind == Kind::RootCause).map(Action::Move);
+    }
+    // Fight its symptoms where they come to us, never next to it.
+    if let Some(dir) = step_avoiding(game, fightable, |p| p.chebyshev(boss) <= 1) {
+        return Some(Action::Move(dir));
+    }
+    // A symptom that stays by its side has to be fetched all the same, once
+    // it has had time to come to us.
+    if game.turn().is_multiple_of(4)
+        && let Some(dir) = step_to_bug(game)
+    {
+        return Some(Action::Move(dir));
+    }
+    // Nothing to fight yet: wait out of its reach.
+    if boss.chebyshev(me) <= 1 {
+        let away = Dir::ALL.into_iter().find(|d| {
+            let p = me.step(*d);
+            p.chebyshev(boss) > 1
+                && game.map().tile(p).is_walkable()
+                && game.entities().all(|(_, e)| e.pos != p)
+        });
+        return Some(away.map_or(Action::Wait, Action::Move));
+    }
+    Some(Action::Wait)
 }
 
 /// The bot's next action.
@@ -92,6 +134,21 @@ fn choose(game: &Game, explore: bool) -> Action {
     if game.items().any(|(p, _)| p == me) && game.inventory().len() < 10 {
         return Action::PickUp;
     }
+    // Fight the Root Cause's symptoms away from it: it hits whoever stands
+    // next to it while they live.
+    if let Some((id, state)) = game.boss()
+        && !matches!(state, BossState::Exposed(_))
+        && let Some(boss) = game.entity(id).map(|e| e.pos)
+        && boss.chebyshev(me) <= 1
+        && let Some(dir) = Dir::ALL.into_iter().find(|d| {
+            let p = me.step(*d);
+            p.chebyshev(boss) > 1
+                && game.map().tile(p).is_walkable()
+                && game.entities().all(|(_, e)| e.pos != p)
+        })
+    {
+        return Action::Move(dir);
+    }
     // Hit a bug standing next to us; leaked blocks only when they are in the way.
     // A Flaky Test that isn't there can't be hit: walking "into" it steps
     // onto its tile.
@@ -100,6 +157,9 @@ fn choose(game: &Game, explore: bool) -> Action {
         game.entities().any(|(_, e)| e.pos == at && fightable(e))
     }) {
         return Action::Move(dir);
+    }
+    if let Some(action) = at_the_root(game) {
+        return action;
     }
     // Legacy Code next to us can't be beaten: take the stairs if we stand
     // on them, else step to the first free tile away from it.
@@ -178,6 +238,15 @@ fn step_to_bug(game: &Game) -> Option<Dir> {
 
 /// The first step towards the nearest entity that `wanted` picks.
 fn step_to(game: &Game, wanted: impl Fn(&root_cause_core::Entity) -> bool) -> Option<Dir> {
+    step_avoiding(game, wanted, |_| false)
+}
+
+/// Like [`step_to`], never through a tile `avoid` picks.
+fn step_avoiding(
+    game: &Game,
+    wanted: impl Fn(&root_cause_core::Entity) -> bool,
+    avoid: impl Fn(Pos) -> bool,
+) -> Option<Dir> {
     let map = game.map();
     let (w, h) = (map.width(), map.height());
     let index = |p: Pos| usize::try_from(p.y * w + p.x).ok();
@@ -197,7 +266,7 @@ fn step_to(game: &Game, wanted: impl Fn(&root_cause_core::Entity) -> bool) -> Op
             let Some(i) = index(q).filter(|_| map.contains(q)) else {
                 continue;
             };
-            if seen[i] || !map.tile(q).is_walkable() {
+            if seen[i] || !map.tile(q).is_walkable() || avoid(q) {
                 continue;
             }
             seen[i] = true;

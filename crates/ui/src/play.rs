@@ -1008,32 +1008,40 @@ mod tests {
     }
 
     #[test]
-    fn a_won_run_shows_exit_code_zero() {
-        // A player who walks straight to each staircase wins some seeds.
+    fn a_won_run_shows_exit_code_zero_and_the_stack_it_unwound() {
+        // A player who starts at the bottom and hits the nearest symptom,
+        // or the Root Cause once none is left, wins some seeds.
         let walk = |seed: u64| {
             let mut play = Play::new(seed);
+            play.game.skip_to(root_cause_core::MAX_DEPTH);
             for _ in 0..5_000 {
                 if play.game().is_over() {
                     break;
                 }
                 let game = play.game();
+                let me = game.player_pos();
                 let map = game.map();
                 let stairs = (0..map.height())
                     .flat_map(|y| (0..map.width()).map(move |x| Pos::new(x, y)))
-                    .find(|p| map.tile(*p) == root_cause_core::Tile::StairsDown)
-                    .unwrap();
-                let action = if game.player_pos() == stairs {
-                    Action::Descend
-                } else {
-                    step_towards(game, game.player_pos(), stairs).map_or(Action::Wait, Action::Move)
+                    .find(|p| map.tile(*p) == root_cause_core::Tile::StairsDown);
+                let goal = stairs.or_else(|| {
+                    let bugs: Vec<_> = game.entities().filter(|(_, e)| e.pos != me).collect();
+                    let symptom = bugs
+                        .iter()
+                        .filter(|(_, e)| e.kind != root_cause_core::Kind::RootCause)
+                        .min_by_key(|(_, e)| e.pos.chebyshev(me));
+                    symptom.or_else(|| bugs.first()).map(|(_, e)| e.pos)
+                });
+                let action = match goal {
+                    Some(at) if at == me => Action::Descend,
+                    Some(at) => step_towards(game, me, at).map_or(Action::Wait, Action::Move),
+                    None => Action::Wait,
                 };
                 play.handle(Command::Act(action), || unreachable!());
             }
             play
         };
-        // Seeds from the first that won under rules v3, so the test stays
-        // quick; a rules change that moves it widens the search.
-        let play = (73..200)
+        let play = (0..100)
             .map(walk)
             .find(|p| p.game().outcome() == Some(root_cause_core::Outcome::Won))
             .expect("some seed is a win for a player who knows the way");
@@ -1046,7 +1054,9 @@ mod tests {
                 .collect()
         };
         assert!(text.contains("process exited with code 0"), "{text}");
-        assert!(text.contains("root cause found at depth 8"), "{text}");
+        assert!(text.contains("root cause fixed at depth 8"), "{text}");
+        assert!(text.contains("you::fix(RootCause)"), "{text}");
+        insta::assert_snapshot!("win_screen", screen(&play, 80, 24).backend());
     }
 
     #[test]
