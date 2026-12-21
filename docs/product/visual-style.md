@@ -1,0 +1,52 @@
+# Visual Style
+
+Root Cause is a terminal game that should look hand-made: one character per
+cell, keyboard first, as readable over SSH as on a local terminal. This page
+is the style; `crates/ui/src/style.rs` holds the values the game draws with,
+and `scripts/gallery` shows the result.
+
+## Rules
+
+1. **Bugs come first.** A bug is the brightest thing on its tile, and its
+   color never appears on walls or floors. Wall colors stay at or below a
+   bug's luminance; a bug stands out from the floor by at least 2.5:1.
+2. **Background color means something.** It is used for light, danger and
+   selection only, never for decoration.
+3. **Danger stays red** on every layer and in every scheme.
+4. **Each layer is a place.** It has one line style for walls, one main
+   color, one floor color, one light color and a few faint "code dust"
+   glyphs from its kind of code.
+5. **Nothing is lost in fewer colors.** Truecolor gets the full look, 256
+   colors the nearest xterm colors, and 16 colors the plain look. The
+   accessible schemes (deuteranopia, high contrast) keep their own colors on
+   every layer.
+6. **Plain is always there.** `o` → look → plain draws `#` walls and `.`
+   floors in the palette's colors: for slow links, fonts that draw box
+   characters with gaps, and taste.
+7. **Glyphs from common fonts only:** ASCII, box drawing, block elements and
+   a few geometric shapes. Nothing wider than one cell.
+
+## Layers
+
+| Depth | Layer | Walls | Main color | Light | Code dust |
+| --- | --- | --- | --- | --- | --- |
+| 1 | Frontend | rounded `╭─╮` | teal | warm white | `< > / { } ; =` |
+| 2 | API Gateway | double `╔═╗` | amber | warm | `? & = : /` |
+| 3 | Services | thin `┌─┐` | green | pale green | `( ) - > .` |
+| 4 | Message Queue | heavy `┏━┓` | violet | cold blue | `» « \|` |
+| 5 | Database | double `╔═╗` | gold | warm | `+ \| -` |
+| 6 | Kernel | heavy `┏━┓` | red | rose | `0 1` |
+| 7 | Legacy | broken heavy | sepia | orange | `; * %` |
+| 8 | Root Cause | heavy, glitching | magenta | pink | `? !` |
+
+## Where it comes from
+
+- Brogue: light as background color, so a lit room glows.
+- Cogmind: a disciplined palette, one main color per area, and terrain kept
+  quiet so units and effects read.
+- Caves of Qud: few colors per tile, chosen, not mixed.
+- DCSS: a wall and floor color per branch.
+- Several roguelikes: out of view is tinted and thinned, not only darkened.
+
+The mockups that led here are in the project files
+(`root-cause-previews/visual-research`).

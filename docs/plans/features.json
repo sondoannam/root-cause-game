@@ -382,7 +382,7 @@
         "A test checks every layer has a complete style",
         "Snapshot per layer in all three color modes"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "p45-walls",

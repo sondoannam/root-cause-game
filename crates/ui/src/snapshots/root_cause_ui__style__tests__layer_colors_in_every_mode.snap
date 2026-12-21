@@ -1,0 +1,31 @@
+---
+source: crates/ui/src/style.rs
+expression: out
+---
+TrueColor (crafted: true)
+  Frontend      Round wall Rgb(80, 150, 172) floor Rgb(64, 82, 98) dust <>/{};=
+  API Gateway   Double wall Rgb(180, 134, 70) floor Rgb(90, 80, 64) dust ?&=:/
+  Services      Thin wall Rgb(84, 158, 110) floor Rgb(62, 90, 74) dust ()->.
+  Message Queue Heavy wall Rgb(140, 130, 230) floor Rgb(70, 68, 106) dust »«|
+  Database      Double wall Rgb(168, 142, 70) floor Rgb(92, 84, 58) dust +|-
+  Kernel        Heavy wall Rgb(214, 96, 96) floor Rgb(96, 58, 58) dust 01
+  Legacy        Broken wall Rgb(170, 136, 94) floor Rgb(92, 76, 56) dust ;*%
+  Root Cause    Heavy wall Rgb(200, 100, 214) floor Rgb(86, 58, 96) dust ?!
+Ansi256 (crafted: true)
+  Frontend      Round wall Indexed(67) floor Indexed(239) dust <>/{};=
+  API Gateway   Double wall Indexed(137) floor Indexed(239) dust ?&=:/
+  Services      Thin wall Indexed(71) floor Indexed(239) dust ()->.
+  Message Queue Heavy wall Indexed(104) floor Indexed(239) dust »«|
+  Database      Double wall Indexed(137) floor Indexed(239) dust +|-
+  Kernel        Heavy wall Indexed(167) floor Indexed(238) dust 01
+  Legacy        Broken wall Indexed(137) floor Indexed(239) dust ;*%
+  Root Cause    Heavy wall Indexed(170) floor Indexed(239) dust ?!
+Ansi16 (crafted: false)
+  Frontend      Round wall Gray floor DarkGray dust <>/{};=
+  API Gateway   Double wall Gray floor DarkGray dust ?&=:/
+  Services      Thin wall Gray floor DarkGray dust ()->.
+  Message Queue Heavy wall Gray floor DarkGray dust »«|
+  Database      Double wall Gray floor DarkGray dust +|-
+  Kernel        Heavy wall Gray floor DarkGray dust 01
+  Legacy        Broken wall Gray floor DarkGray dust ;*%
+  Root Cause    Heavy wall Gray floor DarkGray dust ?!
