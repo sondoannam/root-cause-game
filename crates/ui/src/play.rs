@@ -2348,6 +2348,41 @@ mod tests {
             );
         }
 
+        /// Where "New run" is drawn is where a click picks it, at any size,
+        /// with Quit or without.
+        #[test]
+        fn a_click_where_new_run_is_drawn_picks_it() {
+            for quit in [true, false] {
+                for (w, h) in [(40, 10), (80, 24), (114, 30), (114, 41), (200, 60)] {
+                    let play = if quit {
+                        Play::titled(9)
+                    } else {
+                        Play::titled(9).without_quit()
+                    };
+                    let term = screen(&play, w, h);
+                    let buf = term.backend().buffer();
+                    let at = (0..h).find_map(|y| {
+                        let row: String = (0..w).map(|x| buf[(x, y)].symbol()).collect();
+                        row.find("New run")
+                            .map(|i| (u16::try_from(row[..i].chars().count()).unwrap(), y))
+                    });
+                    let (col, row) = at.expect("New run drawn");
+                    let mut play = play;
+                    let click = Mouse {
+                        col: col + 2,
+                        row,
+                        kind: MouseKind::Clicked,
+                    };
+                    play.mouse(click, Rect::new(0, 0, w, h));
+                    assert_eq!(
+                        play.mode(),
+                        Mode::PickRole { selected: 0 },
+                        "{w}x{h} quit {quit}"
+                    );
+                }
+            }
+        }
+
         #[test]
         fn a_browser_tab_has_no_quit() {
             let mut play = Play::titled(7).without_quit();

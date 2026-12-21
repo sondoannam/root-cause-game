@@ -36,12 +36,21 @@ async function playerColumn(page) {
     // which checks the menu works by mouse in a browser.
     await page.waitForFunction(() => document.body.innerText.includes("New run"), null, { timeout: 15000 });
     await page.screenshot({ path: path.join(outDir, "0-title.png") });
+    // Cell to pixel the way the game reads it back: through the grid's own
+    // box, its rows and its columns.
     const newRun = await page.evaluate(() => {
-      const row = Array.from(document.querySelectorAll("pre")).find((p) => p.textContent.includes("New run"));
-      const r = row.getBoundingClientRect();
-      const x = row.textContent.indexOf("New run") + 2;
-      return { x: r.left + ((x + 0.5) * r.width) / row.textContent.length, y: r.top + r.height / 2 };
+      const grid = document.getElementById("grid");
+      const rows = Array.from(grid.querySelectorAll("pre"));
+      const y = rows.findIndex((p) => p.textContent.includes("New run"));
+      const cols = rows[y].textContent.length;
+      const x = rows[y].textContent.indexOf("New run") + 2;
+      const r = grid.getBoundingClientRect();
+      return {
+        x: r.left + ((x + 0.5) * r.width) / cols,
+        y: r.top + ((y + 0.5) * r.height) / rows.length,
+      };
     });
+    console.log("clicking New run at", JSON.stringify(newRun));
     await page.mouse.move(newRun.x, newRun.y);
     await page.mouse.down();
     await page.mouse.up();
