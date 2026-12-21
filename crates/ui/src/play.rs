@@ -256,7 +256,7 @@ impl Play {
     pub fn new(seed: u64) -> Self {
         let mut log = MessageLog::new();
         log.push(
-            "You boot into the codebase. Find the stairs (>).".into(),
+            "You boot into the codebase. Find the stairs down.".into(),
             false,
         );
         let mut effects = Effects::default();
@@ -2405,6 +2405,59 @@ mod tests {
             assert_eq!(play.key(Key::Char('q'), || unreachable!()), Flow::Continue);
             let text = format!("{:?}", screen(&play, 80, 24).backend());
             assert!(!text.contains("Quit"), "{text}");
+        }
+    }
+
+    /// Feature p45-screens: a card names each new layer, and any key takes
+    /// it away at once.
+    mod depth_card {
+        use super::*;
+
+        fn screen(play: &Play) -> ratatui::Terminal<ratatui::backend::TestBackend> {
+            let palette = crate::Palette::new(crate::ColorMode::TrueColor);
+            let mut terminal =
+                ratatui::Terminal::new(ratatui::backend::TestBackend::new(80, 24)).unwrap();
+            terminal
+                .draw(|f| f.render_widget(crate::GameView::of(play, palette), f.area()))
+                .unwrap();
+            terminal
+        }
+
+        /// A run on depth 2, as if it had just taken the stairs.
+        fn descended(motion: crate::Motion) -> Play {
+            let mut play = Play::new(3);
+            play.set_options(Options {
+                motion,
+                ..Options::default()
+            });
+            play.skip_to(2);
+            let game = play.game().clone();
+            play.effects_mut()
+                .record(&game, &[root_cause_core::Event::Descended { depth: 2 }]);
+            play.effects_mut().tick(0);
+            play
+        }
+
+        #[test]
+        fn reaching_a_depth_shows_its_card_until_a_key() {
+            let mut play = descended(crate::Motion::Full);
+            assert!(
+                play.effects()
+                    .active()
+                    .any(|(e, _)| e == crate::Effect::DepthCard { depth: 2 })
+            );
+            insta::assert_snapshot!("depth_card", screen(&play).backend());
+            // A key takes the card away and still acts.
+            let turn = play.game().turn();
+            play.key(Key::Char('.'), || unreachable!());
+            assert!(play.effects().active().next().is_none());
+            assert_eq!(play.game().turn(), turn + 1);
+        }
+
+        #[test]
+        fn still_motion_shows_no_card() {
+            let play = descended(crate::Motion::Still);
+            assert!(play.effects().active().next().is_none());
         }
     }
 

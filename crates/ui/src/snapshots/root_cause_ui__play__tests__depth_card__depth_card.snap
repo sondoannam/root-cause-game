@@ -1,0 +1,28 @@
+---
+source: crates/ui/src/play.rs
+expression: screen(&play).backend()
+---
+"                                                      ╔═ API Gateway 2/8 ══════╗"
+"                                                      ║ HP ████████████ 20/20  ║"
+"                                                      ║ stack ■■□□□□□□         ║"
+"    ═══════════                                       ╠════════════════════════╣"
+"     ......./.                                        ║ In sight               ║"
+"       .....                                          ║ no bugs                ║"
+"  ║  ▪ ▪...▪ ▪  ╔══                                   ║                        ║"
+"  ║.....╔═ depth 2 of 8 ════════════════════╗         ║                        ║"
+"  ║  ▪ ▪║                                   ║         ║                        ║"
+"       `║            API GATEWAY            ║         ║                        ║"
+"      ..║ every request passes through here ║         ║                        ║"
+"    ════║                                   ║         ║                        ║"
+"        ╚═══════════════════════════════════╝         ║                        ║"
+"            ║                                         ║                        ║"
+"                                                      ║                        ║"
+"                                                      ║                        ║"
+"                                                      ║                        ║"
+"                                                      ║                        ║"
+"                                                      ║                        ║"
+"                                                      ║                        ║"
+"                                                      ╚════════════════════════╝"
+"▌ You boot into the codebase. Find the stairs down.                             "
+"                                                                                "
+" HP 20/20 │ depth 2 │ turn 0 │ seed 3 │ ? keys  x explore  > descend  . wait  g "

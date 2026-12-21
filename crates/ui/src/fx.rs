@@ -69,6 +69,10 @@ pub enum Tone {
 /// Particles in a [`Effect::Burst`].
 pub const BURST_PARTICLES: u32 = 6;
 
+/// How many frames a depth card stays up: under two seconds at either
+/// frame rate.
+pub const DEPTH_CARD_FRAMES: u64 = 36;
+
 /// One effect, in map coordinates.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Effect {
@@ -107,6 +111,12 @@ pub enum Effect {
         /// Picks each particle's direction; drawn from the cosmetic stream.
         seed: u32,
     },
+    /// A card naming the layer the player just reached, over the map for a
+    /// moment. Any key takes it away, like every effect.
+    DepthCard {
+        /// The depth reached.
+        depth: u32,
+    },
 }
 
 impl Effect {
@@ -117,6 +127,7 @@ impl Effect {
             Self::HitFlash { player: true, .. } => 4,
             Self::Trail { .. } => 3,
             Self::Burst { .. } => 4,
+            Self::DepthCard { .. } => DEPTH_CARD_FRAMES,
             Self::Flight { from, to, .. } => {
                 let (len, step) = flight_steps(from, to);
                 len.div_ceil(step).max(1)
@@ -429,6 +440,7 @@ impl Effects {
                 Event::Blinked { from, to, .. } if seen(from) || seen(to) => {
                     self.push_after(Effect::Trail { from, to }, delay);
                 }
+                Event::Descended { depth } => self.push(Effect::DepthCard { depth }),
                 _ => {}
             }
         }

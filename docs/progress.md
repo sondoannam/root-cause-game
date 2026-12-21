@@ -14,7 +14,8 @@ verified and how, what is next.
   tile glyphs. `p45-lighting`: warm glow behind the floor, glowing stairs,
   cold and sparse memory. `p45-panel`: framed side panel, HP bar, stack
   track, pips, wrapped plans, Root Cause portrait. `p45-title`: title screen
-  with menu by key and mouse. Next: death, win and depth cards.
+  with menu by key and mouse. `p45-screens`: framed death and win screens,
+  a card naming each new layer. Next: motion.
 
 ## 2026-12-21: phase 4, balance
 

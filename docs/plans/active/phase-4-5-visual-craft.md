@@ -141,6 +141,14 @@ One PR per feature; each PR body carries gallery pictures, before and after.
   the name is still; it scrolls in `p45-motion`. Also fixed: the gallery's
   base build now has its own target dir, because sharing one let cargo
   reuse the base build for the after pictures.
+- [x] `p45-screens`: the death screen is framed in heavy red ("panic"),
+  the win screen in double green ("exit 0"), each as tall as what it
+  holds. Reaching a depth shows a card in the middle of the map, framed in
+  that layer's style, with its name and a line about it, for 36 frames
+  (1.2 s locally, 1.8 s over SSH). It is an effect, so any key takes it
+  away and still acts (decision 0007), and still motion shows none. A
+  shared `panel::frame` now draws every box. The first log line no longer
+  names `>` as the stairs, since the crafted look draws them `▼`.
 
 ## Decisions
 

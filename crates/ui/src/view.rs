@@ -572,6 +572,30 @@ impl<'a> GameView<'a> {
         let head = Style::new().fg(p.status).add_modifier(Modifier::BOLD);
         let text = Style::new().fg(p.status);
         let dim = Style::new().fg(p.dim);
+        let framed = p.crafted && area.width >= 30 && area.height >= 8;
+        let outer = Rect {
+            x: area.x + 1,
+            y: area.y + 1,
+            width: area.width.saturating_sub(2),
+            height: area.height.saturating_sub(1),
+        };
+        // Inside the frame: two columns in from each side, a row in from
+        // the top edge and a blank row under it, a row from the bottom.
+        let inner = if framed {
+            Rect {
+                x: outer.x + 2,
+                y: outer.y + 2,
+                width: outer.width.saturating_sub(4),
+                height: outer.height.saturating_sub(3),
+            }
+        } else {
+            outer
+        };
+        // The trace fits what is inside, footer and all.
+        let room = Rect {
+            height: inner.height + 1,
+            ..inner
+        };
         let (turn, depth) = (game.turn(), game.depth());
         let mut lines = Vec::new();
         match game.outcome() {
@@ -592,7 +616,7 @@ impl<'a> GameView<'a> {
                 lines.push(Line::styled(format!("  bugs terminated: {kills}"), text));
                 lines.push(Line::default());
                 lines.push(Line::styled("the stack you unwound:", head));
-                push_frames(&mut lines, game, area, text, dim);
+                push_frames(&mut lines, game, room, text, dim);
             }
             Some(Outcome::Died { killer }) => {
                 lines.push(Line::styled(
@@ -605,7 +629,7 @@ impl<'a> GameView<'a> {
                     "stack backtrace (most recent call first):",
                     head,
                 ));
-                push_frames(&mut lines, game, area, text, dim);
+                push_frames(&mut lines, game, room, text, dim);
             }
             None => {}
         }
@@ -614,12 +638,26 @@ impl<'a> GameView<'a> {
             format!("seed {}  any key: new run", game.seed()),
             Style::new().fg(p.player).add_modifier(Modifier::BOLD),
         ));
-        let inner = Rect {
-            x: area.x + 1,
-            y: area.y + 1,
-            width: area.width.saturating_sub(2),
-            height: area.height.saturating_sub(1),
-        };
+        if framed {
+            // A panic in heavy red, a clean exit in double green, the frame
+            // as tall as what it holds.
+            let (lines_style, color, title) = match game.outcome() {
+                Some(Outcome::Won) => (style::LineStyle::Double, p.stairs, "exit 0"),
+                _ => (style::LineStyle::Heavy, p.danger, "panic"),
+            };
+            let rows = u16::try_from(lines.len()).unwrap_or(u16::MAX);
+            let box_area = Rect {
+                height: outer.height.min(rows.saturating_add(3)),
+                ..outer
+            };
+            panel::frame(
+                buf,
+                box_area,
+                lines_style,
+                Style::new().fg(color),
+                Some((title, Style::new().fg(color).add_modifier(Modifier::BOLD))),
+            );
+        }
         Paragraph::new(lines).render(inner, buf);
     }
 
@@ -630,38 +668,18 @@ impl<'a> GameView<'a> {
         ratatui::widgets::Clear.render(area, buf);
         // The crafted look frames the picker like the title screen's menu.
         let area = if self.palette.crafted && area.width >= 30 && area.height >= 8 {
-            let style = style::LineStyle::Round;
-            let g = |mask| walls::glyph(mask, style).to_string();
-            let frame = Style::new().fg(self.palette.dim);
-            let (l, r, t, b) = (area.left(), area.right() - 1, area.top(), area.bottom() - 1);
-            for x in l..=r {
-                buf[(x, t)]
-                    .set_symbol(&g(walls::E | walls::W))
-                    .set_style(frame);
-                buf[(x, b)]
-                    .set_symbol(&g(walls::E | walls::W))
-                    .set_style(frame);
-            }
-            for y in t..=b {
-                buf[(l, y)]
-                    .set_symbol(&g(walls::N | walls::S))
-                    .set_style(frame);
-                buf[(r, y)]
-                    .set_symbol(&g(walls::N | walls::S))
-                    .set_style(frame);
-            }
-            buf[(l, t)].set_symbol(&g(walls::E | walls::S));
-            buf[(r, t)].set_symbol(&g(walls::S | walls::W));
-            buf[(l, b)].set_symbol(&g(walls::N | walls::E));
-            buf[(r, b)].set_symbol(&g(walls::N | walls::W));
-            Line::from(Span::styled(
-                " ROOT CAUSE ",
-                Style::new()
-                    .fg(self.palette.bug)
-                    .add_modifier(Modifier::BOLD),
-            ))
-            .render(Rect::new(l + 2, t, 12.min(area.width - 4), 1), buf);
-            Rect::new(l + 2, t + 1, area.width - 4, area.height - 2)
+            panel::frame(
+                buf,
+                area,
+                style::LineStyle::Round,
+                Style::new().fg(self.palette.dim),
+                Some((
+                    "ROOT CAUSE",
+                    Style::new()
+                        .fg(self.palette.bug)
+                        .add_modifier(Modifier::BOLD),
+                )),
+            )
         } else {
             area
         };
@@ -1131,6 +1149,11 @@ impl GameView<'_> {
         };
         for (effect, frame) in effects.active() {
             match effect {
+                Effect::DepthCard { depth } => {
+                    if p.crafted {
+                        self.render_depth_card(depth, area, buf);
+                    }
+                }
                 Effect::HitFlash { at, player } => {
                     // The player's tile blinks: on, off, on, off.
                     if player && frame % 2 == 1 {
