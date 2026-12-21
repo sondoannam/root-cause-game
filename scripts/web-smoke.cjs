@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Headless-browser smoke test of the web build (feature p0-walk-web).
-// Opens the built site, picks a role, checks the map and the player are drawn, presses `l`,
+// Opens the built site, clicks New run on the title screen, picks a role, checks the map and the player are drawn, presses `l`,
 // checks the player moved, checks the mouse describes the tile under it, and
 // saves screenshots.
 //
@@ -32,7 +32,20 @@ async function playerColumn(page) {
   page.on("console", (m) => console.log(`[console.${m.type()}] ${m.text()}`));
   await page.goto(url);
   try {
-    // A run starts with the role picker (feature p4-roles); 2 picks Backend.
+    // The title screen comes first (feature p45-title): a click on New run,
+    // which checks the menu works by mouse in a browser.
+    await page.waitForFunction(() => document.body.innerText.includes("New run"), null, { timeout: 15000 });
+    await page.screenshot({ path: path.join(outDir, "0-title.png") });
+    const newRun = await page.evaluate(() => {
+      const row = Array.from(document.querySelectorAll("pre")).find((p) => p.textContent.includes("New run"));
+      const r = row.getBoundingClientRect();
+      const x = row.textContent.indexOf("New run") + 2;
+      return { x: r.left + ((x + 0.5) * r.width) / row.textContent.length, y: r.top + r.height / 2 };
+    });
+    await page.mouse.move(newRun.x, newRun.y);
+    await page.mouse.down();
+    await page.mouse.up();
+    // Then the role picker (feature p4-roles); 2 picks Backend.
     await page.waitForFunction(() => document.body.innerText.includes("Who are you"), null, { timeout: 15000 });
     await page.screenshot({ path: path.join(outDir, "0-roles.png") });
     await page.keyboard.press("2");

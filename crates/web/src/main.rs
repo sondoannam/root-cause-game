@@ -88,7 +88,7 @@ mod browser {
     pub fn run() -> io::Result<()> {
         // A fresh seed per page load; the core itself never reads a clock.
         let seed = web_sys::js_sys::Date::now().to_bits();
-        let play = Rc::new(RefCell::new(Play::choosing(seed)));
+        let play = Rc::new(RefCell::new(Play::titled(seed).without_quit()));
         // Keys changed on the help screen are kept in the browser's storage.
         let storage = web_sys::window().and_then(|w| w.local_storage().ok().flatten());
         // Saved settings that do not read are left as they are: saving over

@@ -131,6 +131,16 @@ One PR per feature; each PR body carries gallery pictures, before and after.
   portrait when it is in sight and there is room. The status bar is split
   into segments and the log has a gutter that marks warnings red. Snapshots
   at 80x24 and 40x10; a test checks a long plan wraps whole.
+- [x] `p45-title`: `Play::titled` opens on a title screen (`view/title.rs`):
+  the name in half blocks over a faint incident log, and a menu (New run,
+  Keys, Options, Quit) by arrows and Enter, by the key beside each item, or
+  by mouse (hover selects, click picks). Keys and Options close back to the
+  title. The browser has no Quit (`without_quit`). All three front ends
+  open on it; the SSH test and the web smoke test go through it, the web
+  one by a mouse click. The role picker is framed to match. The log behind
+  the name is still; it scrolls in `p45-motion`. Also fixed: the gallery's
+  base build now has its own target dir, because sharing one let cargo
+  reuse the base build for the after pictures.
 
 ## Decisions
 

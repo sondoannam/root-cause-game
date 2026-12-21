@@ -19,7 +19,10 @@ if [ -n "$base" ]; then
   trap 'git worktree remove --force "$tree" >/dev/null 2>&1 || true' EXIT
   git worktree add --quiet --detach "$tree" "$base"
   if [ -d "$tree/crates/gallery" ]; then
-    (cd "$tree" && CARGO_TARGET_DIR="$root/target" cargo run --quiet --release --locked -p root-cause-gallery -- --out "$out/before")
+    # A target dir of its own: with the shared one, cargo can take this
+    # checkout's newer worktree files as up to date and run the base build
+    # for the after pictures too.
+    (cd "$tree" && CARGO_TARGET_DIR="$root/target/gallery-base" cargo run --quiet --release --locked -p root-cause-gallery -- --out "$out/before")
   else
     echo "$base has no gallery yet; no before pictures."
   fi

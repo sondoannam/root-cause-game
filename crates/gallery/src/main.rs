@@ -1,6 +1,6 @@
 //! `root-cause-gallery [--out DIR] [--size WxH] [--mode truecolor|256|16]`
 //!
-//! Plays to a fixed set of screens (the role picker, one scene per depth with
+//! Plays to a fixed set of screens (the title, the role picker, one scene per depth with
 //! a bug in sight, the Root Cause, a death, a win, the keys) and writes each
 //! as a cell dump, `NAME.cells`, that `scripts/gallery-render.py` turns into a
 //! PNG. Every scene comes from fixed seeds, so two builds give comparable
@@ -104,6 +104,7 @@ type Scene = fn() -> Option<Play>;
 
 fn scenes() -> Vec<(&'static str, Scene)> {
     vec![
+        ("00-title", || Some(Play::titled(7))),
         ("01-role-picker", || Some(Play::choosing(7))),
         ("02-start", || Some(start(7, '1', 1))),
         ("11-depth-1", || layer(1)),

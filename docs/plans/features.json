@@ -439,7 +439,7 @@
         "Snapshot",
         "The menu works by key and mouse on all three surfaces"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "p45-screens",

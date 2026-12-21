@@ -13,7 +13,8 @@ verified and how, what is next.
   joined walls per layer. `p45-floors`: seeded floor texture and special
   tile glyphs. `p45-lighting`: warm glow behind the floor, glowing stairs,
   cold and sparse memory. `p45-panel`: framed side panel, HP bar, stack
-  track, pips, wrapped plans, Root Cause portrait. Next: title screen.
+  track, pips, wrapped plans, Root Cause portrait. `p45-title`: title screen
+  with menu by key and mouse. Next: death, win and depth cards.
 
 ## 2026-12-21: phase 4, balance
 
