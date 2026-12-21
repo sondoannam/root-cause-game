@@ -980,8 +980,9 @@ impl Game {
                 let bug = at.and_then(|p| self.entity_at(p)).filter(|id| {
                     *id != self.player
                         && self.entities[*id].kind != Kind::LeakedBlock
-                        // An Infinite Loop never leaves its loop.
-                        && !matches!(self.entities[*id].ai, Ai::Loop { .. })
+                        // An Infinite Loop never leaves its loop, nor the
+                        // Root Cause its root.
+                        && !matches!(self.entities[*id].ai, Ai::Loop { .. } | Ai::Boss { .. })
                         && self.shows(*id)
                         && self.visible.is_visible(self.entities[*id].pos)
                 });
@@ -4502,6 +4503,15 @@ mod tests {
             });
             assert!(game.boss().is_some(), "{item:?}");
         }
+        // Nor does Hot Reload move it off its root.
+        let (id, at) = game
+            .boss()
+            .map(|(id, _)| (id, game.entities[id].pos))
+            .unwrap();
+        game.role = Some(Role::Frontend);
+        game.skill_cooldown = 0;
+        game.apply(Action::Skill { at: Some(at) });
+        assert_eq!(game.entities[id].pos, at);
     }
 
     #[test]
