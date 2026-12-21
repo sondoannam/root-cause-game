@@ -1,0 +1,111 @@
+# Execution Plan: Phase 4.5, Visual Craft
+
+Date: 2026-12-21
+
+## Status
+
+Approved by the owner on 2026-12-21 (all nine features, with the defaults
+below), after choosing this direction from mockups. In progress. Phase 5
+(replayability, PR #43) waits until this phase is done.
+
+## Outcome
+
+The game looks hand-made in plain text. Every depth has its own walls,
+floor texture, colors and light; the side panel reads like a crafted
+instrument panel; there is a title screen, and depth changes, deaths and the
+boss have motion of their own. It stays a terminal game: one character per
+cell, keyboard first, playable over SSH and in the browser, and just as
+readable as today.
+
+## Features
+
+| id | What | Verify |
+| --- | --- | --- |
+| `p45-gallery` | A tool that renders chosen game screens to PNG (`scripts/gallery`), so every visual PR shows before and after pictures | Running it on `main` writes the picker, one scene per depth, the boss, death and win screens; CI builds it |
+| `p45-style` | A written visual style (`docs/product/visual-style.md`) and the tokens behind it: per layer a wall line style, a main color, floor and light colors and a few "code dust" glyphs; readability rules; truecolor, 256 and 16 color fallbacks | The style doc; a test that every layer has a complete style; snapshot per layer in all three color modes |
+| `p45-walls` | Walls drawn as joined lines (box drawing), in the layer's line style: rounded, thin, double, heavy, broken; doors and cave edges handled | Join tests for every neighbor mask; snapshots of a room, a corridor, a cave and a vault |
+| `p45-floors` | Textured floors from the seed (dots, gaps, rare code dust), and a glyph for every special tile: conveyors `›‹`, legacy `░▒`, privileged `◇`, stairs `▼`, firewall `▓`, tangle `§` | Same seed gives the same texture on all surfaces; every tile kind has a glyph; nothing hides a bug or an item |
+| `p45-lighting` | Light as background color: a warm glow round the player, fire and layer light sources, and remembered areas drawn cold and sparse | Light tests (falloff, sources, out-of-view tint); the bug is always the brightest cell on its tile; SSH bytes per move within budget |
+| `p45-panel` | A framed side panel: HP bar that shifts color, skill state, an 8-step call-stack track, each bug with HP pips and its intent wrapped to fit, a half-block portrait of the Root Cause; a status bar in segments; a gutter on the log | Snapshots at 80x24 and 40x10; long intents wrap instead of being cut |
+| `p45-title` | A title screen: half-block logo over a scrolling incident log, and a menu (new run, keys, options, quit; daily, history and codex join in phase 5); the role picker restyled to match | Snapshot; the menu works by key and mouse on all three surfaces |
+| `p45-screens` | Death and win screens framed and drawn to match, and a short card when you reach a new depth naming the layer | Snapshots; a key skips the card at once |
+| `p45-motion` | Motion where it tells you something: a sweep between depths, a dissolve when a bug dies, a glitch on the Root Cause, fire and flood that shimmer. All of it respects the motion setting and the frame budget | Effect tests with a fixed clock; reduced motion shows none of it; frame bytes over SSH within decision 0007 |
+
+## Context
+
+- The owner's ask (2026-12-21): the look should be more detailed and crafted,
+  and ASCII can be impressive.
+- Research, with mockups made on the same scenes as the current game:
+  Brogue's per-cell background light, Cogmind's disciplined palette and ASCII
+  particles, Caves of Qud's few colors per tile, DCSS's colors per branch,
+  out-of-view areas tinted rather than only darkened. Pictures are in the
+  project files (`root-cause-previews/visual-research`).
+- Decision 0007, the frame budget: under 8 KB per animation frame over SSH,
+  20 frames per second there.
+- `ui::light` already lights cells in rings and tints by depth; `ui::fx` runs
+  the effects and honours reduced motion. Both get extended, not replaced.
+- `tachyonfx` (MIT) works with Ratatui 0.30 and has dissolve, sweep and color
+  shift effects. Whether to use it or extend `ui::fx` is decided in
+  `p45-motion` by trying both on one effect.
+
+## Scope
+
+In scope: how everything looks, on all three surfaces; no rule changes, so
+`RULES_VERSION` stays and the bot numbers stay the same.
+
+Out of scope: sound, tiles or pixel graphics, changes to the rules or the
+bestiary, phase 5 features (the menu only leaves room for them).
+
+## Design Defaults (owner may change)
+
+- **Line style per layer:** Frontend rounded, API Gateway double, Services
+  thin, Message Queue heavy, Database double, Kernel heavy, Legacy broken,
+  Root Cause heavy with glitches.
+- **Background color** is used only for light, danger and selection. Bugs
+  are always the brightest thing on their tile, and danger stays red.
+- **Color modes:** truecolor gets the full look; 256 colors the nearest
+  colors; 16 colors keeps today's look, so nothing becomes unreadable.
+- **A "plain" option** in `o` turns textures, light and portraits off and
+  draws walls as `#` again, as today, for slow links, terminals whose fonts
+  leave gaps in box characters, and players who prefer it.
+- **Fonts:** only characters that common monospace fonts have (box drawing,
+  block elements, a few geometric shapes). The browser build ships its font.
+
+## Approach
+
+1. `p45-gallery` first, so every later PR can show pictures.
+2. `p45-style`, then `p45-walls`, `p45-floors`, `p45-lighting` (the map).
+3. `p45-panel`, `p45-title`, `p45-screens` (the frame round it).
+4. `p45-motion` last, measured against the budget.
+
+One PR per feature; each PR body carries gallery pictures, before and after.
+
+## Risks And Recovery
+
+- **SSH cost:** light and texture change more cells per move. Measure with
+  the render bench and the SSH byte count; if a move goes over budget, light
+  updates fall back to fewer, larger steps, and `plain` stays available.
+- **Readability:** a richer map can hide what matters. The rule above (bugs
+  brightest, background only for light and danger) is tested, not only
+  eyeballed.
+- **Fonts and terminals:** some terminals draw box characters with gaps.
+  Snapshot tests cover the glyphs; `plain` is the way out.
+
+## Progress
+
+- [x] Owner approval (2026-12-21).
+
+## Decisions
+
+- 2026-12-21: visual craft becomes its own phase before phase 5, at the
+  owner's choice.
+
+## Validation
+
+- Snapshot tests per feature and per color mode; `scripts/check.sh`.
+- Render bench and SSH bytes per move and per effect, against decision 0007.
+- Gallery pictures in every PR, and an owner look at the end.
+
+## Result
+
+Not started.
