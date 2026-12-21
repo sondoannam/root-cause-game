@@ -74,8 +74,13 @@ fn at_the_root(game: &Game) -> Option<Action> {
     {
         return Some(Action::Move(dir));
     }
+    // A symptom that blinked out can't come back while we stand on it, and
+    // it shields the Root Cause until it does: make room.
+    let on_absent = game
+        .entities()
+        .any(|(_, e)| e.pos == me && e.kind != Kind::Player && !e.is_present());
     // Nothing to fight yet: wait out of its reach.
-    if boss.chebyshev(me) <= 1 {
+    if boss.chebyshev(me) <= 1 || on_absent {
         let away = Dir::ALL.into_iter().find(|d| {
             let p = me.step(*d);
             p.chebyshev(boss) > 1
