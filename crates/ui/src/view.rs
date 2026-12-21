@@ -20,6 +20,7 @@ use crate::play::{MenuPurpose, Mode, Play, slot_letter};
 use crate::{floors, style, walls};
 
 mod panel;
+mod title;
 
 /// Smallest area the game screen draws into. Smaller areas get a message.
 pub const MIN_WIDTH: u16 = 40;
@@ -167,6 +168,11 @@ impl<'a> GameView<'a> {
                 " Hot Reload: move the cursor onto a bug, Enter swaps, Esc cancels",
                 Style::new().fg(p.player).add_modifier(Modifier::BOLD),
             )
+        } else if let Mode::Title { .. } = self.mode {
+            Span::styled(
+                " arrows and Enter, or the key beside each item",
+                Style::new().fg(p.player).add_modifier(Modifier::BOLD),
+            )
         } else if let Mode::PickRole { .. } = self.mode {
             Span::styled(
                 " pick a role: arrows or 1-4, Enter starts",
@@ -192,7 +198,18 @@ impl<'a> GameView<'a> {
         };
         // Health and the turn come first: a 20-digit seed must not push them
         // off a 40-column screen.
-        let line = if p.crafted {
+        let before_run = matches!(self.mode, Mode::Title { .. } | Mode::PickRole { .. });
+        let line = if p.crafted && before_run {
+            // No run yet: only the seed it will start from.
+            Line::from(vec![
+                Span::styled(
+                    format!(" seed {} ", self.game.seed()),
+                    Style::new().fg(p.dim),
+                ),
+                Span::styled("│", Style::new().fg(p.dim)),
+                hints,
+            ])
+        } else if p.crafted {
             // Segments, split by thin bars.
             let bar = || Span::styled("│", Style::new().fg(p.dim));
             let mut spans = vec![
@@ -611,6 +628,43 @@ impl<'a> GameView<'a> {
     /// show, and the list scrolls to keep it in sight.
     fn render_roles(&self, selected: usize, area: Rect, buf: &mut Buffer) {
         ratatui::widgets::Clear.render(area, buf);
+        // The crafted look frames the picker like the title screen's menu.
+        let area = if self.palette.crafted && area.width >= 30 && area.height >= 8 {
+            let style = style::LineStyle::Round;
+            let g = |mask| walls::glyph(mask, style).to_string();
+            let frame = Style::new().fg(self.palette.dim);
+            let (l, r, t, b) = (area.left(), area.right() - 1, area.top(), area.bottom() - 1);
+            for x in l..=r {
+                buf[(x, t)]
+                    .set_symbol(&g(walls::E | walls::W))
+                    .set_style(frame);
+                buf[(x, b)]
+                    .set_symbol(&g(walls::E | walls::W))
+                    .set_style(frame);
+            }
+            for y in t..=b {
+                buf[(l, y)]
+                    .set_symbol(&g(walls::N | walls::S))
+                    .set_style(frame);
+                buf[(r, y)]
+                    .set_symbol(&g(walls::N | walls::S))
+                    .set_style(frame);
+            }
+            buf[(l, t)].set_symbol(&g(walls::E | walls::S));
+            buf[(r, t)].set_symbol(&g(walls::S | walls::W));
+            buf[(l, b)].set_symbol(&g(walls::N | walls::E));
+            buf[(r, b)].set_symbol(&g(walls::N | walls::W));
+            Line::from(Span::styled(
+                " ROOT CAUSE ",
+                Style::new()
+                    .fg(self.palette.bug)
+                    .add_modifier(Modifier::BOLD),
+            ))
+            .render(Rect::new(l + 2, t, 12.min(area.width - 4), 1), buf);
+            Rect::new(l + 2, t + 1, area.width - 4, area.height - 2)
+        } else {
+            area
+        };
         let width = usize::from(area.width);
         let height = usize::from(area.height);
         let (mut lines, mut at) = self.role_lines(selected, width, false);
@@ -1533,9 +1587,36 @@ impl GameView<'_> {
             } => self.render_help(selected, rebinding, screen, buf),
             Mode::Options { selected } => self.render_options(selected, screen, buf),
             Mode::PickRole { selected } => self.render_roles(selected, screen, buf),
+            Mode::Title { selected, quit } => self.render_title(selected, quit, screen, buf),
             _ => {}
         }
     }
+}
+
+/// The title menu's item under the pointer at `col`, `row` on a screen of
+/// `area`, as an index into [`TitleItem::menu`](crate::TitleItem::menu).
+pub fn title_item_at(area: Rect, col: u16, row: u16, quit: bool) -> Option<usize> {
+    let screen = Rect {
+        height: area.height.saturating_sub(1),
+        ..area
+    };
+    let (rows, left, right) = title::menu_rows(screen, quit);
+    if col < left || col >= right {
+        return None;
+    }
+    rows.iter().position(|y| *y == row)
+}
+
+/// The title menu's rows and columns on a screen of `area`, with Quit.
+#[cfg(test)]
+pub fn title_menu_rows(area: Rect) -> (Vec<u16>, u16, u16) {
+    title::menu_rows(
+        Rect {
+            height: area.height.saturating_sub(1),
+            ..area
+        },
+        true,
+    )
 }
 
 /// Where the map is drawn on a screen of `area` (left of the sidebar,

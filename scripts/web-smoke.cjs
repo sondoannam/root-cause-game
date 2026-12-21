@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Headless-browser smoke test of the web build (feature p0-walk-web).
-// Opens the built site, picks a role, checks the map and the player are drawn, presses `l`,
+// Opens the built site, clicks New run on the title screen, picks a role, checks the map and the player are drawn, presses `l`,
 // checks the player moved, checks the mouse describes the tile under it, and
 // saves screenshots.
 //
@@ -32,7 +32,31 @@ async function playerColumn(page) {
   page.on("console", (m) => console.log(`[console.${m.type()}] ${m.text()}`));
   await page.goto(url);
   try {
-    // A run starts with the role picker (feature p4-roles); 2 picks Backend.
+    // The title screen comes first (feature p45-title): a click on New run,
+    // which checks the menu works by mouse in a browser.
+    await page.waitForFunction(() => document.body.innerText.includes("New run"), null, { timeout: 15000 });
+    await page.screenshot({ path: path.join(outDir, "0-title.png") });
+    // Cell to pixel the way the game reads it back: through the grid's own
+    // box, its rows and its columns.
+    const newRun = await page.evaluate(() => {
+      const grid = document.getElementById("grid");
+      const rows = Array.from(grid.querySelectorAll("pre"));
+      const y = rows.findIndex((p) => p.textContent.includes("New run"));
+      const cols = rows[y].textContent.length;
+      const x = rows[y].textContent.indexOf("New run") + 2;
+      const r = grid.getBoundingClientRect();
+      return {
+        x: r.left + ((x + 0.5) * r.width) / cols,
+        y: r.top + ((y + 0.5) * r.height) / rows.length,
+        cell: [x, y],
+        grid: [cols, rows.length, r.left, r.top, r.width, r.height],
+      };
+    });
+    console.log("clicking New run at", JSON.stringify(newRun));
+    await page.mouse.move(newRun.x, newRun.y);
+    await page.mouse.down();
+    await page.mouse.up();
+    // Then the role picker (feature p4-roles); 2 picks Backend.
     await page.waitForFunction(() => document.body.innerText.includes("Who are you"), null, { timeout: 15000 });
     await page.screenshot({ path: path.join(outDir, "0-roles.png") });
     await page.keyboard.press("2");

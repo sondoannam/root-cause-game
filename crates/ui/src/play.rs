@@ -39,6 +39,14 @@ pub enum Mode {
         /// The tile looked at.
         cursor: Pos,
     },
+    /// The title screen and its menu.
+    Title {
+        /// The menu item the cursor is on, an index into
+        /// [`TitleItem::menu`].
+        selected: usize,
+        /// Whether the menu offers Quit (not in a browser tab).
+        quit: bool,
+    },
     /// Choosing a role before the run starts.
     PickRole {
         /// The role the cursor is on, an index into [`Role::ALL`].
@@ -56,6 +64,50 @@ pub enum Mode {
         /// The tile aimed at.
         cursor: Pos,
     },
+}
+
+/// An item of the title screen's menu.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TitleItem {
+    /// Start a run: pick a role, then play.
+    NewRun,
+    /// The keys, where they can be changed.
+    Keys,
+    /// The options screen.
+    Options,
+    /// Leave the game.
+    Quit,
+}
+
+impl TitleItem {
+    /// The menu, with Quit or without it.
+    pub const fn menu(quit: bool) -> &'static [TitleItem] {
+        if quit {
+            &[Self::NewRun, Self::Keys, Self::Options, Self::Quit]
+        } else {
+            &[Self::NewRun, Self::Keys, Self::Options]
+        }
+    }
+
+    /// What the menu calls it.
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::NewRun => "New run",
+            Self::Keys => "Keys",
+            Self::Options => "Options",
+            Self::Quit => "Quit",
+        }
+    }
+
+    /// The key that picks it straight away.
+    pub const fn key(self) -> char {
+        match self {
+            Self::NewRun => 'n',
+            Self::Keys => '?',
+            Self::Options => 'o',
+            Self::Quit => 'q',
+        }
+    }
 }
 
 /// What the inventory menu is for.
@@ -195,6 +247,8 @@ pub struct Play {
     options_changed: bool,
     /// Whether each new run starts with the role picker.
     picks_role: bool,
+    /// Where the help and options screens go back to when they close.
+    back: Mode,
 }
 
 impl Play {
@@ -220,6 +274,7 @@ impl Play {
             options: Options::default(),
             options_changed: false,
             picks_role: false,
+            back: Mode::Play,
         }
     }
 
@@ -230,6 +285,57 @@ impl Play {
         play.picks_role = true;
         play.mode = Mode::PickRole { selected: 0 };
         play
+    }
+
+    /// A session that opens on the title screen; New run goes on to the
+    /// role picker.
+    pub fn titled(seed: u64) -> Self {
+        let mut play = Self::choosing(seed);
+        play.mode = Mode::Title {
+            selected: 0,
+            quit: true,
+        };
+        play
+    }
+
+    /// The same session with no Quit on the title screen, for a front end
+    /// with nothing to quit to.
+    #[must_use]
+    pub const fn without_quit(mut self) -> Self {
+        if let Mode::Title { selected, .. } = self.mode {
+            self.mode = Mode::Title {
+                selected,
+                quit: false,
+            };
+        }
+        self
+    }
+
+    /// Does what the title menu's `item` says.
+    fn pick_title(&mut self, item: TitleItem, selected: usize, quit: bool) -> Flow {
+        let title = Mode::Title { selected, quit };
+        match item {
+            TitleItem::NewRun => self.mode = Mode::PickRole { selected: 0 },
+            TitleItem::Keys => {
+                self.help_note = None;
+                self.back = title;
+                self.mode = Mode::Help {
+                    selected: 0,
+                    rebinding: false,
+                };
+            }
+            TitleItem::Options => {
+                self.back = title;
+                self.mode = Mode::Options { selected: 0 };
+            }
+            TitleItem::Quit => return Flow::Quit,
+        }
+        Flow::Continue
+    }
+
+    /// Closes the help or options screen, back to where it opened from.
+    fn close_screen(&mut self) {
+        self.mode = std::mem::replace(&mut self.back, Mode::Play);
     }
 
     /// Starts the run as `role`, from the same seed.
@@ -396,7 +502,7 @@ impl Play {
         let selected =
             match (key, command) {
                 (Key::Esc, _) | (_, Some(Command::Options)) => {
-                    self.mode = Mode::Play;
+                    self.close_screen();
                     return;
                 }
                 (Key::Up, _) | (_, Some(Command::Act(Action::Move(Dir::N)))) => {
@@ -444,7 +550,7 @@ impl Play {
         let selected =
             match (key, command) {
                 (Key::Esc, _) | (_, Some(Command::Help)) => {
-                    self.mode = Mode::Play;
+                    self.close_screen();
                     return;
                 }
                 (Key::Enter, _) => {
@@ -482,6 +588,18 @@ impl Play {
     /// under the pointer; a click walks there, or hits a bug next to the
     /// player, and stops a walk or closes the look cursor.
     pub fn mouse(&mut self, mouse: Mouse, area: ratatui::layout::Rect) -> Flow {
+        if let Mode::Title { quit, .. } = self.mode {
+            let item = crate::view::title_item_at(area, mouse.col, mouse.row, quit);
+            let menu = TitleItem::menu(quit);
+            match (mouse.kind, item) {
+                (MouseKind::Moved, Some(at)) => self.mode = Mode::Title { selected: at, quit },
+                (MouseKind::Clicked, Some(at)) => {
+                    return self.pick_title(menu[at], at, quit);
+                }
+                _ => {}
+            }
+            return Flow::Continue;
+        }
         let tile = crate::view::tile_at(&self.game, area, mouse.col, mouse.row);
         match mouse.kind {
             MouseKind::Moved => {
@@ -703,6 +821,28 @@ impl Play {
                         }
                     }
                 }
+                Flow::Continue
+            }
+            Mode::Title { selected, quit } => {
+                let menu = TitleItem::menu(quit);
+                let picked = match key {
+                    Key::Enter => menu.get(selected).copied(),
+                    Key::Char(c) => menu.iter().copied().find(|i| i.key() == c),
+                    _ => None,
+                };
+                if let Some(item) = picked {
+                    let at = menu.iter().position(|i| *i == item).unwrap_or(0);
+                    return self.pick_title(item, at, quit);
+                }
+                let step = match (key, self.keymap.command(key)) {
+                    (Key::Up, _) | (_, Some(Command::Act(Action::Move(Dir::N)))) => menu.len() - 1,
+                    (Key::Down, _) | (_, Some(Command::Act(Action::Move(Dir::S)))) => 1,
+                    _ => 0,
+                };
+                self.mode = Mode::Title {
+                    selected: (selected + step) % menu.len(),
+                    quit,
+                };
                 Flow::Continue
             }
             Mode::PickRole { selected } => {
@@ -2082,6 +2222,189 @@ mod tests {
             );
             press(&mut play, &[Key::Esc, Key::Char('l')]);
             assert_eq!(play.game().player_pos(), me, "l moves no more");
+        }
+    }
+
+    /// Feature p45-title.
+    mod title {
+        use super::*;
+        use crate::input::{Mouse, MouseKind};
+        use ratatui::layout::Rect;
+
+        fn screen(play: &Play, w: u16, h: u16) -> ratatui::Terminal<ratatui::backend::TestBackend> {
+            let palette = crate::Palette::new(crate::ColorMode::TrueColor);
+            let mut terminal =
+                ratatui::Terminal::new(ratatui::backend::TestBackend::new(w, h)).unwrap();
+            terminal
+                .draw(|f| f.render_widget(crate::GameView::of(play, palette), f.area()))
+                .unwrap();
+            terminal
+        }
+
+        #[test]
+        fn the_title_screen_at_80x24_and_40x10() {
+            let play = Play::titled(7);
+            insta::assert_snapshot!("title_80x24", screen(&play, 80, 24).backend());
+            insta::assert_snapshot!("title_40x10", screen(&play, 40, 10).backend());
+        }
+
+        #[test]
+        fn the_menu_works_by_key() {
+            let mut play = Play::titled(7);
+            assert_eq!(
+                play.mode(),
+                Mode::Title {
+                    selected: 0,
+                    quit: true
+                }
+            );
+            play.key(Key::Up, || unreachable!());
+            assert_eq!(
+                play.mode(),
+                Mode::Title {
+                    selected: 3,
+                    quit: true
+                }
+            );
+            assert_eq!(play.key(Key::Enter, || unreachable!()), Flow::Quit);
+            // The options open from the title and close back to it.
+            let mut play = Play::titled(7);
+            play.key(Key::Char('o'), || unreachable!());
+            assert_eq!(play.mode(), Mode::Options { selected: 0 });
+            play.key(Key::Esc, || unreachable!());
+            assert_eq!(
+                play.mode(),
+                Mode::Title {
+                    selected: 2,
+                    quit: true
+                }
+            );
+            // So do the keys.
+            play.key(Key::Down, || unreachable!());
+            assert_eq!(
+                play.mode(),
+                Mode::Title {
+                    selected: 3,
+                    quit: true
+                }
+            );
+            play.key(Key::Char('?'), || unreachable!());
+            assert!(matches!(play.mode(), Mode::Help { .. }));
+            play.key(Key::Esc, || unreachable!());
+            assert_eq!(
+                play.mode(),
+                Mode::Title {
+                    selected: 1,
+                    quit: true
+                }
+            );
+            // New run goes on to the role picker, and in game the options
+            // close back to play.
+            play.key(Key::Char('n'), || unreachable!());
+            assert_eq!(play.mode(), Mode::PickRole { selected: 0 });
+            play.key(Key::Char('1'), || unreachable!());
+            assert_eq!(play.mode(), Mode::Play);
+            play.key(Key::Char('o'), || unreachable!());
+            play.key(Key::Esc, || unreachable!());
+            assert_eq!(play.mode(), Mode::Play);
+        }
+
+        #[test]
+        fn the_menu_works_by_mouse() {
+            let area = Rect::new(0, 0, 80, 24);
+            let mut play = Play::titled(7);
+            let (rows, left, _) = crate::view::title_menu_rows(area);
+            let at = |i: usize, kind| Mouse {
+                col: left + 4,
+                row: rows[i],
+                kind,
+            };
+            play.mouse(at(2, MouseKind::Moved), area);
+            assert_eq!(
+                play.mode(),
+                Mode::Title {
+                    selected: 2,
+                    quit: true
+                }
+            );
+            play.mouse(at(0, MouseKind::Clicked), area);
+            assert_eq!(play.mode(), Mode::PickRole { selected: 0 });
+            // Off the menu, nothing happens.
+            let mut play = Play::titled(7);
+            play.mouse(
+                Mouse {
+                    col: 0,
+                    row: 0,
+                    kind: MouseKind::Clicked,
+                },
+                area,
+            );
+            assert_eq!(
+                play.mode(),
+                Mode::Title {
+                    selected: 0,
+                    quit: true
+                }
+            );
+        }
+
+        /// Where "New run" is drawn is where a click picks it, at any size,
+        /// with Quit or without.
+        #[test]
+        fn a_click_where_new_run_is_drawn_picks_it() {
+            for quit in [true, false] {
+                for (w, h) in [(40, 10), (80, 24), (114, 30), (114, 41), (200, 60)] {
+                    let play = if quit {
+                        Play::titled(9)
+                    } else {
+                        Play::titled(9).without_quit()
+                    };
+                    let term = screen(&play, w, h);
+                    let buf = term.backend().buffer();
+                    let at = (0..h).find_map(|y| {
+                        let row: String = (0..w).map(|x| buf[(x, y)].symbol()).collect();
+                        row.find("New run")
+                            .map(|i| (u16::try_from(row[..i].chars().count()).unwrap(), y))
+                    });
+                    let (col, row) = at.expect("New run drawn");
+                    let mut play = play;
+                    let click = Mouse {
+                        col: col + 2,
+                        row,
+                        kind: MouseKind::Clicked,
+                    };
+                    play.mouse(click, Rect::new(0, 0, w, h));
+                    assert_eq!(
+                        play.mode(),
+                        Mode::PickRole { selected: 0 },
+                        "{w}x{h} quit {quit}"
+                    );
+                }
+            }
+        }
+
+        #[test]
+        fn a_browser_tab_has_no_quit() {
+            let mut play = Play::titled(7).without_quit();
+            assert_eq!(
+                play.mode(),
+                Mode::Title {
+                    selected: 0,
+                    quit: false
+                }
+            );
+            assert_eq!(TitleItem::menu(false).len(), 3);
+            play.key(Key::Up, || unreachable!());
+            assert_eq!(
+                play.mode(),
+                Mode::Title {
+                    selected: 2,
+                    quit: false
+                }
+            );
+            assert_eq!(play.key(Key::Char('q'), || unreachable!()), Flow::Continue);
+            let text = format!("{:?}", screen(&play, 80, 24).backend());
+            assert!(!text.contains("Quit"), "{text}");
         }
     }
 

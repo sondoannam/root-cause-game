@@ -81,6 +81,12 @@ async fn play_over_ssh() {
     channel.request_shell(true).await.unwrap();
 
     let mut screen = Vec::new();
+    // The title screen first; n starts a run.
+    assert!(
+        read_until(&mut channel, &mut screen, |s| s.contains("New run")).await,
+        "the title screen over SSH"
+    );
+    channel.data_bytes(&b"n"[..]).await.unwrap();
     // Every run starts by picking a role; 2 is Backend.
     assert!(
         read_until(&mut channel, &mut screen, |s| s.contains("Who are you")).await,
