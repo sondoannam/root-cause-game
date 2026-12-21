@@ -6,9 +6,9 @@ verified and how, what is next.
 ## 2026-12-21: phase 4, balance
 
 - Bot reports deaths by depth and turns per win. A new depth heals 3 HP,
-  Stack Overflow softened, Backend +3 HP. Verified: 1,000 seeds per role,
-  plain and exploring, 0 stuck; exploring wins 2.9 to 8.0% by role. Numbers
-  in the plan's Result. Next: owner playtest, phase 4 PRs.
+  Stack Overflow softened, Backend +3 HP instead of +5. Verified: 1,000
+  seeds per role, plain and exploring, 0 stuck; exploring wins 2.9 to 8.0%
+  by role. Numbers in the plan's Result. Next: owner playtest.
 
 ## 2026-12-21: phase 4, boss
 
