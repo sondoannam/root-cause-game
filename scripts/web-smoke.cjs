@@ -48,6 +48,8 @@ async function playerColumn(page) {
       return {
         x: r.left + ((x + 0.5) * r.width) / cols,
         y: r.top + ((y + 0.5) * r.height) / rows.length,
+        cell: [x, y],
+        grid: [cols, rows.length, r.left, r.top, r.width, r.height],
       };
     });
     console.log("clicking New run at", JSON.stringify(newRun));

@@ -63,6 +63,13 @@ mod browser {
             "mousedown" if event.button() == 0 => MouseKind::Clicked,
             _ => return None,
         };
+        // The page knows which cell the pointer is over; ask it first.
+        if let Some((col, row)) = cell_under(event)
+            && col < size.0
+            && row < size.1
+        {
+            return Some(Mouse { col, row, kind });
+        }
         let grid = web_sys::window()?.document()?.get_element_by_id("grid")?;
         let rect = grid.get_bounding_client_rect();
         let (cols, rows) = (f64::from(size.0), f64::from(size.1));
@@ -79,6 +86,29 @@ mod browser {
             row: y as u16,
             kind,
         })
+    }
+
+    /// The cell under the pointer, read from the page: the row is the
+    /// grid's line the pointer is over, the column the cell in it. Exact
+    /// whatever the font does, where scaling the pointer by the grid's size
+    /// can be a row out. None off the grid's cells.
+    fn cell_under(event: &MouseEvent) -> Option<(u16, u16)> {
+        let document = web_sys::window()?.document()?;
+        let (x, y) = (f64::from(event.client_x()), f64::from(event.client_y()));
+        #[allow(clippy::cast_possible_truncation)]
+        let hit = document.element_from_point(x as f32, y as f32)?;
+        let line = hit.closest("#grid > pre").ok()??;
+        let cell = hit.closest("#grid > pre > span").ok()??;
+        // A place among its siblings: how many come before it.
+        let place = |mut e: web_sys::Element| {
+            let mut i: u16 = 0;
+            while let Some(before) = e.previous_element_sibling() {
+                i = i.saturating_add(1);
+                e = before;
+            }
+            i
+        };
+        Some((place(cell), place(line)))
     }
 
     fn js_error(context: &str) -> impl Fn(wasm_bindgen::JsValue) -> io::Error + '_ {
