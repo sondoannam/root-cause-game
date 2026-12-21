@@ -428,7 +428,7 @@
         "Snapshots at 80x24 and 40x10",
         "Long intents wrap instead of being cut"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "p45-title",

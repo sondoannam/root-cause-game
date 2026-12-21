@@ -19,6 +19,8 @@ use crate::palette::Palette;
 use crate::play::{MenuPurpose, Mode, Play, slot_letter};
 use crate::{floors, style, walls};
 
+mod panel;
+
 /// Smallest area the game screen draws into. Smaller areas get a message.
 pub const MIN_WIDTH: u16 = 40;
 /// See [`MIN_WIDTH`].
@@ -190,23 +192,56 @@ impl<'a> GameView<'a> {
         };
         // Health and the turn come first: a 20-digit seed must not push them
         // off a 40-column screen.
-        let line = Line::from(vec![
-            Span::styled(format!(" HP {}/{max_hp} ", hp.max(0)), hp_style),
-            Span::styled(
-                format!(
-                    " depth {}  turn {}  seed {} ",
-                    self.game.depth(),
-                    self.game.turn(),
-                    self.game.seed()
+        let line = if p.crafted {
+            // Segments, split by thin bars.
+            let bar = || Span::styled("│", Style::new().fg(p.dim));
+            let mut spans = vec![
+                Span::styled(format!(" HP {}/{max_hp} ", hp.max(0)), hp_style),
+                bar(),
+                Span::styled(
+                    format!(" depth {} ", self.game.depth()),
+                    Style::new().fg(p.status),
                 ),
-                Style::new().fg(p.status),
-            ),
-            Span::styled(
-                buffs,
-                Style::new().fg(p.stairs).add_modifier(Modifier::BOLD),
-            ),
-            hints,
-        ]);
+                bar(),
+                Span::styled(
+                    format!(" turn {} ", self.game.turn()),
+                    Style::new().fg(p.status),
+                ),
+                bar(),
+                Span::styled(
+                    format!(" seed {} ", self.game.seed()),
+                    Style::new().fg(p.dim),
+                ),
+                bar(),
+            ];
+            if !buffs.is_empty() {
+                spans.push(Span::styled(
+                    buffs,
+                    Style::new().fg(p.stairs).add_modifier(Modifier::BOLD),
+                ));
+                spans.push(bar());
+            }
+            spans.push(hints);
+            Line::from(spans)
+        } else {
+            Line::from(vec![
+                Span::styled(format!(" HP {}/{max_hp} ", hp.max(0)), hp_style),
+                Span::styled(
+                    format!(
+                        " depth {}  turn {}  seed {} ",
+                        self.game.depth(),
+                        self.game.turn(),
+                        self.game.seed()
+                    ),
+                    Style::new().fg(p.status),
+                ),
+                Span::styled(
+                    buffs,
+                    Style::new().fg(p.stairs).add_modifier(Modifier::BOLD),
+                ),
+                hints,
+            ])
+        };
         line.render(area, buf);
     }
 
@@ -225,7 +260,17 @@ impl<'a> GameView<'a> {
                 height: 1,
                 ..area
             };
-            Line::styled(format!(" {}", message.display()), style).render(line_area, buf);
+            if p.crafted {
+                // A gutter that marks warnings at a glance.
+                let mark = if message.danger { p.danger } else { p.dim };
+                Line::from(vec![
+                    Span::styled("▌", Style::new().fg(mark)),
+                    Span::styled(format!(" {}", message.display()), style),
+                ])
+                .render(line_area, buf);
+            } else {
+                Line::styled(format!(" {}", message.display()), style).render(line_area, buf);
+            }
         }
     }
 
@@ -1438,7 +1483,11 @@ impl Widget for GameView<'_> {
                 width: SIDEBAR_WIDTH,
                 ..map_area
             };
-            self.render_sidebar(sidebar_area, buf);
+            if self.palette.crafted {
+                self.render_panel(sidebar_area, buf);
+            } else {
+                self.render_sidebar(sidebar_area, buf);
+            }
         }
         self.render_log(log_area, buf);
         if let Some((at, _)) = self.look {
@@ -1802,13 +1851,47 @@ mod tests {
         }));
         // A long name keeps the whole mark in the sidebar.
         let text = rows(&wide).join("\n");
-        assert!(text.contains("Race Condition 4/4"), "{text}");
+        assert!(text.contains("Race Condition"), "{text}");
+        assert!(text.contains("●●●● 4/4"), "{text}");
         assert!(text.contains("deep: "), "{text}");
         assert!(
             describe_tile(&game, at).contains("from deeper down"),
             "{}",
             describe_tile(&game, at)
         );
+    }
+
+    /// Feature p45-panel: the framed panel at the two sizes that matter.
+    #[test]
+    fn the_crafted_panel_at_80x24_and_40x10() {
+        let mut game = Game::new_run(424);
+        for _ in 0..17 {
+            game.apply(Action::Wait);
+        }
+        assert_snapshot!("panel_80x24", draw(&game, 80, 24).backend());
+        assert_snapshot!("panel_40x10", draw(&game, 40, 10).backend());
+    }
+
+    /// A plan longer than the panel wraps instead of being cut.
+    #[test]
+    fn long_plans_wrap_in_the_panel() {
+        let mut game = Game::sandbox(1).unwrap();
+        let at = Pos::new(game.player_pos().x + 3, game.player_pos().y);
+        game.put_bug(Kind::RaceCondition, at, true);
+        game.apply(Action::Wait);
+        let (id, _) = game
+            .entities()
+            .find(|(_, e)| e.kind == Kind::RaceCondition)
+            .unwrap();
+        let (plan, _) = describe(game.intent(id), game.player_pos(), &game);
+        let text = rows(&draw(&game, 80, 24))
+            .iter()
+            .map(|r| r.chars().skip(56).collect::<String>())
+            .collect::<Vec<_>>()
+            .join(" ");
+        for word in format!("deep: {plan}").split(' ') {
+            assert!(text.contains(word), "{word:?} cut from the panel: {text}");
+        }
     }
 
     /// Seed 424 has an Infinite Loop walk into sight within 17 turns.
@@ -1822,7 +1905,8 @@ mod tests {
         let wide = draw(&game, 100, 30);
         assert_snapshot!("bug_in_sight_with_sidebar", wide.backend());
         let text = rows(&wide).join("\n");
-        assert!(text.contains("O Infinite Loop 6/6"), "{text}");
+        assert!(text.contains("O Infinite Loop"), "{text}");
+        assert!(text.contains("●●●●●● 6/6"), "{text}");
         assert!(text.contains("steps to +"), "{text}");
         // Narrow screens drop the sidebar but keep the marker.
         let narrow = rows(&draw(&game, 60, 20)).join("\n");
@@ -1865,9 +1949,15 @@ mod tests {
                     terminal.backend().buffer().clone()
                 };
                 let (plain, crafted) = (draw_as(false), draw_as(true));
-                for (a, b) in plain.content().iter().zip(crafted.content()) {
-                    if !TILES.contains(a.symbol()) {
-                        assert_eq!(a.symbol(), b.symbol(), "seed {seed} depth {depth}");
+                // The map only: the panel, log and status bar have their own
+                // crafted look.
+                let map = map_area(Rect::new(0, 0, 100, 30));
+                for y in map.top()..map.bottom() {
+                    for x in map.left()..map.right() {
+                        let (a, b) = (&plain[(x, y)], &crafted[(x, y)]);
+                        if !TILES.contains(a.symbol()) {
+                            assert_eq!(a.symbol(), b.symbol(), "seed {seed} depth {depth}");
+                        }
                     }
                 }
             }

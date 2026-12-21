@@ -25,4 +25,4 @@ expression: picker_screen(&play).backend()
 "                                                                                "
 "                                                                                "
 "                                                                                "
-" HP 20/20  depth 1  turn 0  seed 7  pick a role: arrows or 1-4, Enter starts    "
+" HP 20/20 │ depth 1 │ turn 0 │ seed 7 │ pick a role: arrows or 1-4, Enter starts"

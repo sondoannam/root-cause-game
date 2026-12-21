@@ -123,6 +123,14 @@ One PR per feature; each PR body carries gallery pictures, before and after.
   (half the floor grain drops out of sight). A test holds bugs, the player,
   items and danger at 3:1 or better over the brightest glow. Bench: one
   move 2630 bytes, shake 5117, under the 8192 budget; widget time 21 µs.
+- [x] `p45-panel`: `view/panel.rs`. The side panel is framed in the layer's
+  line style with the layer in its top edge; an HP bar that turns yellow at
+  half and red, with LOW, at a quarter; the skill and whether it is ready;
+  an 8-cell call-stack track; a divider; each bug with HP pips (scaled to
+  8) and its plan and notes wrapped to fit; the Root Cause's half-block
+  portrait when it is in sight and there is room. The status bar is split
+  into segments and the log has a gutter that marks warnings red. Snapshots
+  at 80x24 and 40x10; a test checks a long plan wraps whole.
 
 ## Decisions
 
