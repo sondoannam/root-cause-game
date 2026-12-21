@@ -51,6 +51,12 @@ pub fn floor(style: &LayerStyle, seed: u64, depth: u32, at: Pos) -> char {
     }
 }
 
+/// Whether a floor out of sight keeps its grain: about half do, so what
+/// the player remembers reads as sparser than what they see.
+pub fn remembered(seed: u64, depth: u32, at: Pos) -> bool {
+    (cell_hash(seed, depth, at) >> 16).is_multiple_of(2)
+}
+
 /// The crafted character of a tile other than a wall or a floor.
 pub const fn glyph(tile: Tile) -> char {
     match tile {

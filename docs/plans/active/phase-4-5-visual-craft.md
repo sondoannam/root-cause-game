@@ -114,6 +114,15 @@ One PR per feature; each PR body carries gallery pictures, before and after.
   fog. Dust sets were changed so no dust glyph means anything else (a test
   checks against every bug, item, tile, field and marker glyph). Effects and
   the throw path draw on textured floor like on dots.
+- [x] `p45-lighting`: in the crafted look the player's light glows behind
+  the floor in round rings (radius 4) in the layer's light color, the
+  stairs in sight glow green, fire as before; channels take the strongest.
+  Glow is added to the dark background, never darker than it (this also
+  fixes fire glow that drew darker than the terminal at its edge).
+  Remembered places are cold (the layer's wall color cooled) and sparse
+  (half the floor grain drops out of sight). A test holds bugs, the player,
+  items and danger at 3:1 or better over the brightest glow. Bench: one
+  move 2630 bytes, shake 5117, under the 8192 budget; widget time 21 µs.
 
 ## Decisions
 

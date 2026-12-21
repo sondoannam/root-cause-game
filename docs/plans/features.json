@@ -417,7 +417,7 @@
         "A bug is always the brightest cell on its tile",
         "SSH bytes per move within the frame budget"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "p45-panel",

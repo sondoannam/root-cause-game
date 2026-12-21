@@ -25,6 +25,12 @@ const FIRE_GLOW: [i32; 3] = [255, 150, 70];
 const WARMTH: [u32; 4] = [210, 150, 90, 40];
 /// Behind a tile lit by fire, at full warmth.
 const FIRE_FLOOR: [i32; 3] = [70, 26, 8];
+/// How much of the layer's light color shows behind floor 0 or 1, 2 and 3
+/// steps from the player, out of [`FULL`]. Rings, not a smooth fade, so a
+/// step over SSH resends only the cells that change ring.
+const GLOW: [u32; 5] = [36, 36, 26, 16, 8];
+/// The same round a light source on the map, like the stairs.
+const BEACON: [u32; 3] = [40, 26, 12];
 
 /// The light over one frame of the map.
 #[derive(Debug)]
@@ -34,6 +40,12 @@ pub struct Light {
     radius: i32,
     ambient: [i32; 3],
     fires: Vec<Pos>,
+    /// The player's light behind the floor, if it glows.
+    glow: Option<[i32; 3]>,
+    /// Light sources in sight and their colors.
+    beacons: Vec<(Pos, [i32; 3])>,
+    /// Stairs in sight, which become beacons when the light glows.
+    stairs: Vec<Pos>,
 }
 
 impl Light {
@@ -41,9 +53,9 @@ impl Light {
     pub fn of(game: &Game, mode: ColorMode) -> Self {
         let fields = game.fields();
         let visible = game.visible();
+        let map = game.map();
         let mut fires = Vec::new();
         if mode != ColorMode::Ansi16 && !fields.is_calm() {
-            let map = game.map();
             for y in 0..map.height() {
                 for x in 0..map.width() {
                     let p = Pos::new(x, y);
@@ -58,13 +70,45 @@ impl Light {
         } else {
             0
         };
+        // Stairs can only be in sight within the sight radius.
+        let radius = FOV_RADIUS + bonus;
+        let me = game.player_pos();
+        let mut stairs = Vec::new();
+        if mode != ColorMode::Ansi16 {
+            for y in me.y - radius..=me.y + radius {
+                for x in me.x - radius..=me.x + radius {
+                    let p = Pos::new(x, y);
+                    if map.contains(p)
+                        && map.tile(p) == root_cause_core::Tile::StairsDown
+                        && visible.is_visible(p)
+                    {
+                        stairs.push(p);
+                    }
+                }
+            }
+        }
         Self {
             mode,
-            player: game.player_pos(),
-            radius: FOV_RADIUS + bonus,
+            player: me,
+            radius,
             ambient: ambient(game.depth()),
             fires,
+            glow: None,
+            beacons: Vec::new(),
+            stairs,
         }
+    }
+
+    /// The same light, glowing behind the floor: the player's light in
+    /// `light`, and the stairs in sight in `stairs`.
+    #[must_use]
+    pub fn with_glow(mut self, light: [u8; 3], stairs: Color) -> Self {
+        self.glow = Some(light.map(i32::from));
+        if let Some(rgb) = to_rgb(stairs) {
+            let rgb = rgb.map(i32::from);
+            self.beacons = self.stairs.iter().map(|p| (*p, rgb)).collect();
+        }
+        self
     }
 
     /// The same light, with the depth's tint or without it.
@@ -122,17 +166,36 @@ impl Light {
         self.color(c)
     }
 
-    /// The background of a tile in sight on `at`: a glow near fire, else
-    /// none.
+    /// The background of a floor in sight on `at`: the glow of fire, of
+    /// the player's light and of light sources, whichever is strongest in
+    /// each channel; none where nothing shines.
     pub fn floor(&self, at: Pos) -> Option<Color> {
         if !self.is_on() {
             return None;
         }
-        let warm = self.warmth(at);
-        (warm > 0).then(|| {
-            let w = i32::try_from(warm).unwrap_or(0);
-            self.color(FIRE_FLOOR.map(|v| v * w / 256))
-        })
+        let scaled = |c: [i32; 3], t: u32| c.map(|v| v * i32::try_from(t).unwrap_or(0) / 256);
+        let ring = |table: &[u32], d: i32| {
+            usize::try_from(d)
+                .ok()
+                .and_then(|d| table.get(d))
+                .copied()
+                .unwrap_or(0)
+        };
+        let mut glow = scaled(FIRE_FLOOR, self.warmth(at));
+        let mut add = |c: [i32; 3]| {
+            for i in 0..3 {
+                glow[i] = glow[i].max(c[i]);
+            }
+        };
+        if let Some(light) = self.glow {
+            add(scaled(light, ring(&GLOW, round_distance(self.player, at))));
+            for (p, color) in &self.beacons {
+                add(scaled(*color, ring(&BEACON, round_distance(*p, at))));
+            }
+        }
+        // Light adds to the dark behind it; it never darkens it.
+        let base = crate::style::BACKGROUND.map(i32::from);
+        (glow != [0; 3]).then(|| self.color([0, 1, 2].map(|i| base[i] + glow[i])))
     }
 
     fn color(&self, c: [i32; 3]) -> Color {
@@ -157,6 +220,13 @@ const fn ambient(depth: u32) -> [i32; 3] {
         7 => [10, -2, -12],
         _ => [16, -6, -8],
     }
+}
+
+/// Steps from `a` to `b`, counting a diagonal as one and a half, so a glow
+/// is round rather than square.
+fn round_distance(a: Pos, b: Pos) -> i32 {
+    let (dx, dy) = ((a.x - b.x).abs(), (a.y - b.y).abs());
+    dx.max(dy) + dx.min(dy) / 2
 }
 
 /// `from` moved towards `to` by `t` out of 256.
@@ -235,6 +305,9 @@ mod tests {
             radius: 10,
             ambient: [0; 3],
             fires: Vec::new(),
+            glow: None,
+            beacons: Vec::new(),
+            stairs: Vec::new(),
         };
         let mut last = FULL + 1;
         for d in 0..=12 {
@@ -253,6 +326,9 @@ mod tests {
             radius: 10,
             ambient: [0; 3],
             fires: vec![Pos::new(8, 0)],
+            glow: None,
+            beacons: Vec::new(),
+            stairs: Vec::new(),
         };
         let gray = Color::Rgb(100, 100, 100);
         let warm = |x| match light.shade(gray, Pos::new(x, 0)) {
@@ -273,11 +349,103 @@ mod tests {
             radius: 10,
             ambient: [20, 0, 0],
             fires: vec![Pos::new(1, 0)],
+            glow: Some([255, 255, 255]),
+            beacons: vec![(Pos::new(2, 0), [0, 255, 0])],
+            stairs: Vec::new(),
         };
         for c in [Color::DarkGray, Color::Rgb(9, 9, 9), Color::Indexed(100)] {
             assert_eq!(light.shade(c, Pos::new(5, 0)), c);
         }
         assert_eq!(light.floor(Pos::new(1, 0)), None);
+    }
+
+    fn glowing(player: Pos, beacons: Vec<(Pos, [i32; 3])>) -> Light {
+        Light {
+            mode: ColorMode::TrueColor,
+            player,
+            radius: 10,
+            ambient: [0; 3],
+            fires: Vec::new(),
+            glow: Some([255, 200, 100]),
+            beacons,
+            stairs: Vec::new(),
+        }
+    }
+
+    fn red(c: Option<Color>) -> u8 {
+        match c {
+            Some(Color::Rgb(r, _, _)) => r,
+            None => 0,
+            other => panic!("{other:?}"),
+        }
+    }
+
+    #[test]
+    fn the_players_glow_falls_off_in_rings() {
+        let light = glowing(Pos::new(0, 0), Vec::new());
+        let at = |x| red(light.floor(Pos::new(x, 0)));
+        assert_eq!(at(0), at(1), "the player's own ring");
+        assert!(at(1) > at(2) && at(2) > at(3) && at(3) > at(4), "fading");
+        assert!(at(4) > 0);
+        assert_eq!(at(5), 0, "past the glow");
+        // Round, not square: the corner of a ring is a ring further out.
+        assert_eq!(red(light.floor(Pos::new(1, 1))), at(1));
+        assert_eq!(red(light.floor(Pos::new(2, 2))), at(3));
+    }
+
+    #[test]
+    fn light_sources_glow_round_themselves() {
+        let light = glowing(Pos::new(0, 0), vec![(Pos::new(20, 0), [0, 200, 120])]);
+        let green = |x| match light.floor(Pos::new(x, 0)) {
+            Some(Color::Rgb(_, g, _)) => g,
+            None => 0,
+            other => panic!("{other:?}"),
+        };
+        assert!(green(20) > green(21) && green(21) > green(22) && green(22) > 0);
+        assert_eq!(green(10), 0, "between the two lights, dark");
+    }
+
+    #[test]
+    fn plain_light_never_glows_behind_floors() {
+        let light = Light {
+            glow: None,
+            ..glowing(Pos::new(0, 0), vec![(Pos::new(1, 0), [0, 200, 0])])
+        };
+        assert_eq!(light.floor(Pos::new(1, 0)), None);
+    }
+
+    #[test]
+    fn a_bug_stands_out_on_the_brightest_glow() {
+        use crate::palette::Palette;
+        use crate::style::{contrast, layer_style, luminance};
+        use root_cause_core::Layer;
+        let p = Palette::new(ColorMode::TrueColor);
+        let rgb = |c: Color| to_rgb(c).unwrap();
+        let stairs = rgb(p.stairs).map(i32::from);
+        for layer in Layer::ALL {
+            let light = layer_style(layer).light.map(i32::from);
+            // The strongest glow any floor can get, channel by channel.
+            let brightest: [u8; 3] = [0, 1, 2].map(|i| {
+                let v = (light[i] * i32::try_from(GLOW[0]).unwrap() / 256)
+                    .max(stairs[i] * i32::try_from(BEACON[0]).unwrap() / 256)
+                    .max(FIRE_FLOOR[i] * i32::try_from(WARMTH[0]).unwrap() / 256);
+                u8::try_from(v + i32::from(crate::style::BACKGROUND[i])).unwrap()
+            });
+            for (who, c) in [
+                ("bug", p.bug),
+                ("player", p.player),
+                ("item", p.item),
+                ("danger", p.danger),
+            ] {
+                let fg = rgb(c);
+                assert!(
+                    luminance(fg) > luminance(brightest),
+                    "{}: {who}",
+                    layer.name()
+                );
+                assert!(contrast(fg, brightest) >= 3.0, "{}: {who}", layer.name());
+            }
+        }
     }
 
     #[test]
