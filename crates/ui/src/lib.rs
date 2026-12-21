@@ -16,6 +16,7 @@ mod palette;
 mod play;
 pub mod style;
 mod view;
+mod walls;
 
 pub use fx::{Effect, Effects, FrameRate, Motion, SSH_FRAME_BUDGET};
 pub use input::{Command, Key, Mouse, MouseKind, command_for};

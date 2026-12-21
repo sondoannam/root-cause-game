@@ -9,7 +9,8 @@ verified and how, what is next.
   phase 4.5 (PR #44). `scripts/gallery` draws 13 fixed screens as PNG, and
   the same screens at a base ref side by side; CI checks every screen is
   reached. `p45-gallery` passes. `p45-style`: the style doc, per-layer
-  colors on walls and floors, and a crafted/plain look option. Next: walls.
+  colors on walls and floors, and a crafted/plain look option. `p45-walls`:
+  joined walls per layer. Next: floors.
 
 ## 2026-12-21: phase 4, balance
 

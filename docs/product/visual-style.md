@@ -23,7 +23,11 @@ and `scripts/gallery` shows the result.
 6. **Plain is always there.** `o` → look → plain draws `#` walls and `.`
    floors in the palette's colors: for slow links, fonts that draw box
    characters with gaps, and taste.
-7. **Glyphs from common fonts only:** ASCII, box drawing, block elements and
+7. **Walls are lines the player has seen.** A wall links to the walls
+   beside it only where both face the same known floor, so a thick wall
+   between two rooms is two lines and the rock behind a face stays blank.
+   Joining uses only what the player knows: it never shows a wall early.
+8. **Glyphs from common fonts only:** ASCII, box drawing, block elements and
    a few geometric shapes. Nothing wider than one cell.
 
 ## Layers
