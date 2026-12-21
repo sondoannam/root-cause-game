@@ -21,7 +21,8 @@ FEATURE_KEYS = {"id", "phase", "priority", "description", "verify", "passes"}
 DECISION_STATES = ("Keep", "Revise", "Remove", "Pending fresh rerun")
 LINK_RE = re.compile(r"\[[^\]]*\]\(([^)\s]+)\)")
 REF_DEF_RE = re.compile(r"^\s{0,3}\[[^\]]+\]:\s*<?([^\s>]+)>?", re.MULTILINE)
-FEATURE_TYPES = {"id": str, "phase": int, "priority": int, "description": str, "verify": list, "passes": bool}
+# A phase is a number; half phases (4.5) slot between whole ones.
+FEATURE_TYPES = {"id": str, "phase": (int, float), "priority": int, "description": str, "verify": list, "passes": bool}
 
 errors: list[str] = []
 
@@ -155,9 +156,11 @@ def check_features() -> None:
         for key, expected in FEATURE_TYPES.items():
             value = feature.get(key)
             # bool is a subclass of int in Python; reject it where an int is expected
-            wrong = not isinstance(value, expected) or (expected is int and isinstance(value, bool))
+            numeric = expected is int or expected == (int, float)
+            wrong = not isinstance(value, expected) or (numeric and isinstance(value, bool))
             if key in feature and wrong:
-                fail(f"feature {label}: '{key}' must be of type {expected.__name__}.")
+                name = "number" if isinstance(expected, tuple) else expected.__name__
+                fail(f"feature {label}: '{key}' must be of type {name}.")
         verify = feature.get("verify")
         if isinstance(verify, list) and (not verify or not all(isinstance(s, str) and s for s in verify)):
             fail(f"feature {label}: 'verify' must be a non-empty list of non-empty strings.")

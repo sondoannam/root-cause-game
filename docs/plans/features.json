@@ -360,6 +360,109 @@
         "Numbers recorded in the plan's Result"
       ],
       "passes": true
+    },
+    {
+      "id": "p45-gallery",
+      "phase": 4.5,
+      "priority": 11,
+      "description": "A tool that renders chosen game screens to PNG (scripts/gallery) for before-and-after pictures in every visual PR.",
+      "verify": [
+        "Running it on main writes the picker, one scene per depth, the boss, death and win screens",
+        "CI builds it"
+      ],
+      "passes": false
+    },
+    {
+      "id": "p45-style",
+      "phase": 4.5,
+      "priority": 12,
+      "description": "A written visual style (docs/product/visual-style.md) and per-layer style tokens: line style, main, floor and light colors, code dust glyphs; readability rules; truecolor, 256 and 16 color fallbacks.",
+      "verify": [
+        "The style doc exists",
+        "A test checks every layer has a complete style",
+        "Snapshot per layer in all three color modes"
+      ],
+      "passes": false
+    },
+    {
+      "id": "p45-walls",
+      "phase": 4.5,
+      "priority": 13,
+      "description": "Walls drawn as joined box-drawing lines in the layer's line style; doors and cave edges handled.",
+      "verify": [
+        "Join tests for every neighbor mask",
+        "Snapshots of a room, a corridor, a cave and a vault"
+      ],
+      "passes": false
+    },
+    {
+      "id": "p45-floors",
+      "phase": 4.5,
+      "priority": 14,
+      "description": "Seeded floor texture and a glyph for every special tile.",
+      "verify": [
+        "Same seed gives the same texture on all surfaces",
+        "Every tile kind has a glyph",
+        "Nothing hides a bug or an item"
+      ],
+      "passes": false
+    },
+    {
+      "id": "p45-lighting",
+      "phase": 4.5,
+      "priority": 15,
+      "description": "Light as background color: a glow round the player, fire and layer light sources, remembered areas cold and sparse.",
+      "verify": [
+        "Light tests for falloff, sources and the out-of-view tint",
+        "A bug is always the brightest cell on its tile",
+        "SSH bytes per move within the frame budget"
+      ],
+      "passes": false
+    },
+    {
+      "id": "p45-panel",
+      "phase": 4.5,
+      "priority": 16,
+      "description": "A framed side panel: HP bar, skill state, call-stack track, bugs with HP pips and wrapped intents, a half-block Root Cause portrait; a segmented status bar.",
+      "verify": [
+        "Snapshots at 80x24 and 40x10",
+        "Long intents wrap instead of being cut"
+      ],
+      "passes": false
+    },
+    {
+      "id": "p45-title",
+      "phase": 4.5,
+      "priority": 17,
+      "description": "A title screen with a half-block logo over an incident log and a menu; the role picker restyled to match.",
+      "verify": [
+        "Snapshot",
+        "The menu works by key and mouse on all three surfaces"
+      ],
+      "passes": false
+    },
+    {
+      "id": "p45-screens",
+      "phase": 4.5,
+      "priority": 18,
+      "description": "Crafted death and win screens, and a short card naming the layer on reaching a new depth.",
+      "verify": [
+        "Snapshots",
+        "A key skips the card at once"
+      ],
+      "passes": false
+    },
+    {
+      "id": "p45-motion",
+      "phase": 4.5,
+      "priority": 19,
+      "description": "Motion that tells you something: depth sweep, bug dissolve, Root Cause glitch, shimmering fire and flood; respects reduced motion and the frame budget.",
+      "verify": [
+        "Effect tests with a fixed clock",
+        "Reduced motion shows none of it",
+        "Frame bytes over SSH within decision 0007"
+      ],
+      "passes": false
     }
   ]
 }

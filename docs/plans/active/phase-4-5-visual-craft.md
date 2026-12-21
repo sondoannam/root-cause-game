@@ -4,9 +4,9 @@ Date: 2026-12-21
 
 ## Status
 
-Proposed. The owner chose this direction on 2026-12-21 after seeing mockups
-("Đi hướng này"); waiting for approval of the features and defaults below.
-Phase 5 (replayability, PR #43) waits until this phase is done.
+Approved by the owner on 2026-12-21 (all nine features, with the defaults
+below), after choosing this direction from mockups. In progress. Phase 5
+(replayability, PR #43) waits until this phase is done.
 
 ## Outcome
 
@@ -93,7 +93,7 @@ One PR per feature; each PR body carries gallery pictures, before and after.
 
 ## Progress
 
-- [ ] Owner approval.
+- [x] Owner approval (2026-12-21).
 
 ## Decisions
 
