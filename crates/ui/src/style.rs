@@ -46,6 +46,20 @@ pub struct LayerStyle {
     pub dust: &'static str,
 }
 
+/// A line about `layer`, for the card that names it on arrival.
+pub const fn tagline(layer: Layer) -> &'static str {
+    match layer {
+        Layer::Frontend => "where the user sees it break",
+        Layer::ApiGateway => "every request passes through here",
+        Layer::Services => "a hundred small things that call each other",
+        Layer::MessageQueue => "messages nobody has read yet",
+        Layer::Database => "it remembers everything, even the mistakes",
+        Layer::Kernel => "privileged ground: it hurts to stand here",
+        Layer::Legacy => "nobody alive knows how this works",
+        Layer::RootCause => "it was here all along",
+    }
+}
+
 /// The look of `layer`.
 pub const fn layer_style(layer: Layer) -> LayerStyle {
     match layer {

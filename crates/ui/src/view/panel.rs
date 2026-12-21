@@ -10,7 +10,7 @@ use ratatui::widgets::{Paragraph, Widget};
 use root_cause_core::{Kind, MAX_DEPTH};
 
 use super::{GameView, describe, glyph_of, state_note, wrap_words};
-use crate::style;
+use crate::style::{self, LineStyle};
 use crate::walls::{self, E, N, S, W};
 
 /// The Root Cause, drawn in half blocks: an eye with roots under it.
@@ -49,7 +49,107 @@ pub(super) fn pips(hp: i32, max: i32) -> (usize, usize) {
     (full, usize::try_from(total).unwrap_or(0) - full)
 }
 
+/// Draws a box round `area` in `lines`, colored `style`, with `title` in
+/// its top edge, and returns what is inside it.
+pub(super) fn frame(
+    buf: &mut Buffer,
+    area: Rect,
+    lines: LineStyle,
+    style: Style,
+    title: Option<(&str, Style)>,
+) -> Rect {
+    if area.width < 2 || area.height < 2 {
+        return area;
+    }
+    let g = |mask| walls::glyph(mask, lines).to_string();
+    let (left, right) = (area.left(), area.right() - 1);
+    let (top, bottom) = (area.top(), area.bottom() - 1);
+    for x in left..=right {
+        buf[(x, top)].set_symbol(&g(E | W)).set_style(style);
+        buf[(x, bottom)].set_symbol(&g(E | W)).set_style(style);
+    }
+    for y in top..=bottom {
+        buf[(left, y)].set_symbol(&g(N | S)).set_style(style);
+        buf[(right, y)].set_symbol(&g(N | S)).set_style(style);
+    }
+    buf[(left, top)].set_symbol(&g(E | S));
+    buf[(right, top)].set_symbol(&g(S | W));
+    buf[(left, bottom)].set_symbol(&g(N | E));
+    buf[(right, bottom)].set_symbol(&g(N | W));
+    if let Some((text, title_style)) = title {
+        Line::from(Span::styled(format!(" {text} "), title_style)).render(
+            Rect {
+                x: left + 2,
+                y: top,
+                width: area.width.saturating_sub(4),
+                height: 1,
+            },
+            buf,
+        );
+    }
+    Rect {
+        x: left + 2,
+        y: top + 1,
+        width: area.width.saturating_sub(4),
+        height: area.height.saturating_sub(2),
+    }
+}
+
 impl GameView<'_> {
+    /// The card that names a layer on arrival, in the middle of `area`.
+    pub(super) fn render_depth_card(&self, depth: u32, area: Rect, buf: &mut Buffer) {
+        let p = self.palette;
+        let Some(layer) = root_cause_core::Layer::ALL
+            .get(usize::try_from(depth).unwrap_or(0).saturating_sub(1))
+            .copied()
+        else {
+            return;
+        };
+        let look = style::layer_style(layer);
+        let tagline = style::tagline(layer);
+        let name = layer.name().to_uppercase();
+        let text_w = tagline.chars().count().max(name.chars().count() + 4) + 4;
+        let w = u16::try_from(text_w).unwrap_or(u16::MAX).min(area.width);
+        let h = 6.min(area.height);
+        if w < 16 || h < 6 {
+            return;
+        }
+        let card = Rect {
+            x: area.x + (area.width - w) / 2,
+            y: area.y + (area.height - h) / 2,
+            width: w,
+            height: h,
+        };
+        ratatui::widgets::Clear.render(card, buf);
+        let wall = Style::new().fg(look.wall_color(&p));
+        let inner = frame(
+            buf,
+            card,
+            look.lines,
+            wall,
+            Some((
+                &format!("depth {depth} of {MAX_DEPTH}"),
+                Style::new().fg(p.dim),
+            )),
+        );
+        let center = |text: &str, y: u16, s: Style, buf: &mut Buffer| {
+            let tw = u16::try_from(text.chars().count())
+                .unwrap_or(0)
+                .min(inner.width);
+            Line::from(Span::styled(text.to_string(), s))
+                .render(Rect::new(inner.x + (inner.width - tw) / 2, y, tw, 1), buf);
+        };
+        center(
+            &name,
+            inner.y + 1,
+            Style::new()
+                .fg(look.wall_color(&p))
+                .add_modifier(Modifier::BOLD),
+            buf,
+        );
+        center(tagline, inner.y + 2, Style::new().fg(p.status), buf);
+    }
+
     /// The crafted side panel in `area`.
     pub(super) fn render_panel(&self, area: Rect, buf: &mut Buffer) {
         if area.width < 8 || area.height < 4 {
@@ -59,43 +159,21 @@ impl GameView<'_> {
         let game = self.game;
         let layer = game.layer();
         let lines = style::layer_style(layer).lines;
-        let frame = Style::new().fg(style::layer_style(layer).wall_color(&p));
+        let frame_style = Style::new().fg(style::layer_style(layer).wall_color(&p));
         let g = |mask| walls::glyph(mask, lines).to_string();
         let (left, right) = (area.left(), area.right() - 1);
-        let (top, bottom) = (area.top(), area.bottom() - 1);
-        for x in left..=right {
-            buf[(x, top)].set_symbol(&g(E | W)).set_style(frame);
-            buf[(x, bottom)].set_symbol(&g(E | W)).set_style(frame);
-        }
-        for y in top..=bottom {
-            buf[(left, y)].set_symbol(&g(N | S)).set_style(frame);
-            buf[(right, y)].set_symbol(&g(N | S)).set_style(frame);
-        }
-        buf[(left, top)].set_symbol(&g(E | S));
-        buf[(right, top)].set_symbol(&g(S | W));
-        buf[(left, bottom)].set_symbol(&g(N | E));
-        buf[(right, bottom)].set_symbol(&g(N | W));
-        // The layer's name in the top edge.
-        let title = format!(" {} {}/{MAX_DEPTH} ", layer.name(), layer.depth());
-        Line::from(Span::styled(
-            title,
-            Style::new().fg(p.player).add_modifier(Modifier::BOLD),
-        ))
-        .render(
-            Rect {
-                x: left + 2,
-                y: top,
-                width: area.width.saturating_sub(4),
-                height: 1,
-            },
+        let bottom = area.bottom() - 1;
+        let title = format!("{} {}/{MAX_DEPTH}", layer.name(), layer.depth());
+        let inner = frame(
             buf,
+            area,
+            lines,
+            frame_style,
+            Some((
+                &title,
+                Style::new().fg(p.player).add_modifier(Modifier::BOLD),
+            )),
         );
-        let inner = Rect {
-            x: left + 2,
-            y: top + 1,
-            width: area.width.saturating_sub(4),
-            height: area.height.saturating_sub(2),
-        };
         let width = usize::from(inner.width);
         let mut out = Vec::new();
 
@@ -239,7 +317,9 @@ impl GameView<'_> {
         let divider = inner.y + u16::try_from(divider_row).unwrap_or(0);
         if divider < bottom {
             for x in left..=right {
-                buf[(x, divider)].set_symbol(&g(E | W)).set_style(frame);
+                buf[(x, divider)]
+                    .set_symbol(&g(E | W))
+                    .set_style(frame_style);
             }
             buf[(left, divider)].set_symbol(&g(N | E | S));
             buf[(right, divider)].set_symbol(&g(N | S | W));
@@ -265,7 +345,6 @@ impl GameView<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::style::LineStyle;
 
     #[test]
     fn a_health_bar_fills_by_share_and_never_empties_too_soon() {
