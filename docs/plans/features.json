@@ -370,7 +370,7 @@
         "Running it on main writes the picker, one scene per depth, the boss, death and win screens",
         "CI builds it"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "p45-style",

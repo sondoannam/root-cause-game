@@ -614,6 +614,12 @@ impl Play {
         }
     }
 
+    /// Takes the stairs down until `depth`, as [`Game::skip_to`] does. For
+    /// tools such as the gallery; a run never calls it.
+    pub fn skip_to(&mut self, depth: u32) {
+        self.game.skip_to(depth);
+    }
+
     /// The current run.
     pub const fn game(&self) -> &Game {
         &self.game

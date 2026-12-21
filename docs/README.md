@@ -45,3 +45,7 @@ decisions and the plan.
 - `scripts/ssh-latency.py`: key-to-frame latency of a running SSH server.
 - `scripts/check-core-deps.sh`: fails if `core` gains a UI, network or I/O
   dependency; `check.sh` and CI run it.
+- `scripts/gallery [OUT] [BASE_REF]`: pictures of fixed game screens as PNG
+  (`crates/gallery` plays to them, `scripts/gallery-render.py` draws them;
+  needs Pillow). With a base ref it also draws the same screens there, side
+  by side, for the before and after in a visual pull request.

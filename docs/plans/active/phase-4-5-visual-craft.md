@@ -94,6 +94,9 @@ One PR per feature; each PR body carries gallery pictures, before and after.
 ## Progress
 
 - [x] Owner approval (2026-12-21).
+- [x] `p45-gallery`: `crates/gallery` plays to 13 fixed screens from fixed
+  seeds and dumps their cells; `scripts/gallery` draws them as PNG, and with
+  a base ref side by side. CI runs the dump, so every screen stays reachable.
 
 ## Decisions
 

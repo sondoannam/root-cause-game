@@ -1,0 +1,32 @@
+#!/usr/bin/env bash
+# Pictures of the game for visual review (feature p45-gallery).
+#
+#   scripts/gallery [OUT]           screens of this checkout, as PNG, in OUT
+#   scripts/gallery OUT BASE_REF    also the same screens at BASE_REF (a branch
+#                                   or commit, e.g. origin/main), side by side
+#
+# OUT defaults to target/gallery. Needs Pillow for the PNGs.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+root="$PWD"
+out="${1:-target/gallery}"
+case "$out" in /*) ;; *) out="$root/$out" ;; esac
+base="${2:-}"
+cargo run --quiet --release --locked -p root-cause-gallery -- --out "$out"
+rm -rf "${out:?}/before"
+if [ -n "$base" ]; then
+  tree="$(mktemp -d)"
+  trap 'git worktree remove --force "$tree" >/dev/null 2>&1 || true' EXIT
+  git worktree add --quiet --detach "$tree" "$base"
+  if [ -d "$tree/crates/gallery" ]; then
+    (cd "$tree" && CARGO_TARGET_DIR="$root/target" cargo run --quiet --release --locked -p root-cause-gallery -- --out "$out/before")
+  else
+    echo "$base has no gallery yet; no before pictures."
+  fi
+fi
+if [ -d "$out/before" ]; then
+  python3 scripts/gallery-render.py "$out/before"
+  python3 scripts/gallery-render.py "$out" --before "$out/before"
+else
+  python3 scripts/gallery-render.py "$out"
+fi
