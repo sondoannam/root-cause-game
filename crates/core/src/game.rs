@@ -948,10 +948,13 @@ impl Game {
         }
         match role {
             Role::Frontend => {
+                // In sight: telemetry shows bugs anywhere, but Hot Reload
+                // reaches only what the player can see.
                 let bug = at.and_then(|p| self.entity_at(p)).filter(|id| {
                     *id != self.player
                         && self.entities[*id].kind != Kind::LeakedBlock
                         && self.shows(*id)
+                        && self.visible.is_visible(self.entities[*id].pos)
                 });
                 let Some(bug) = bug else {
                     return Self::refuse(events, Refusal::NothingToSwap);
@@ -6662,6 +6665,22 @@ mod tests {
         assert_eq!(
             fresh.apply(Action::Skill {
                 at: Some(Pos::new(4, 2))
+            }),
+            vec![Event::ItemRefused {
+                reason: Refusal::NothingToSwap
+            }]
+        );
+        // Telemetry shows a bug out of sight, but Hot Reload can't reach it.
+        let (map, start) = Map::parse("#######\n#@.#..#\n#######").unwrap();
+        let mut walled = Game::new(1, map, start);
+        walled.role = Some(Role::Frontend);
+        let hidden = add(&mut walled, Kind::Heisenbug, Pos::new(5, 1), Ai::Heisen);
+        walled.entities[hidden].asleep = true;
+        walled.telemetry_turns = 5;
+        assert!(walled.shows(hidden));
+        assert_eq!(
+            walled.apply(Action::Skill {
+                at: Some(Pos::new(5, 1))
             }),
             vec![Event::ItemRefused {
                 reason: Refusal::NothingToSwap
