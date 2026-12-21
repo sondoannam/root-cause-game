@@ -1620,7 +1620,9 @@ impl Game {
             BossState::Shielded(symptoms) => {
                 let alive: Vec<EntityId> = symptoms
                     .into_iter()
-                    .filter(|s| self.entities.get(*s).is_some_and(Entity::is_present))
+                    // A Flaky Test away for a turn still shields it; a
+                    // Zombie Process lying dead doesn't.
+                    .filter(|s| self.entities.get(*s).is_some_and(|e| !e.is_defunct()))
                     .collect();
                 if alive.is_empty() {
                     events.push(Event::Exposed {
@@ -4439,6 +4441,31 @@ mod tests {
             .expect("room beside the boss");
         teleport_player(game, at.step(dir.opposite()));
         dir
+    }
+
+    /// A symptom that is only away, like a Flaky Test between blinks,
+    /// still shields the Root Cause.
+    #[test]
+    fn a_flaky_symptom_away_still_shields_the_root_cause() {
+        let mut game = Game::new_run(11);
+        to_the_bottom(&mut game);
+        wait_for_boss(&mut game, |s| matches!(s, BossState::Shielded(_)));
+        let (id, BossState::Shielded(symptoms)) = game.boss().map(|(i, s)| (i, s.clone())).unwrap()
+        else {
+            unreachable!()
+        };
+        for s in &symptoms[1..] {
+            game.entities.remove(*s);
+        }
+        game.entities[symptoms[0]].ai = Ai::Flaky { here: false };
+        let intent = Intent {
+            target: game.entities[id].pos,
+            kind: IntentKind::Idle,
+        };
+        let mut events = Vec::new();
+        game.boss_acts(id, intent, &mut events);
+        assert!(matches!(game.boss(), Some((_, BossState::Shielded(_)))));
+        assert!(!events.iter().any(|e| matches!(e, Event::Exposed { .. })));
     }
 
     #[test]
