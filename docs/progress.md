@@ -12,7 +12,8 @@ verified and how, what is next.
   colors on walls and floors, and a crafted/plain look option. `p45-walls`:
   joined walls per layer. `p45-floors`: seeded floor texture and special
   tile glyphs. `p45-lighting`: warm glow behind the floor, glowing stairs,
-  cold and sparse memory. Next: side panel.
+  cold and sparse memory. `p45-panel`: framed side panel, HP bar, stack
+  track, pips, wrapped plans, Root Cause portrait. Next: title screen.
 
 ## 2026-12-21: phase 4, balance
 
