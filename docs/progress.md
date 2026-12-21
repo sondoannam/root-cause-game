@@ -3,6 +3,13 @@
 One entry per session, newest first, five lines at most: what changed, what was
 verified and how, what is next.
 
+## 2026-12-21: phase 4.5, gallery
+
+- The owner chose a crafted ASCII look after seeing mockups, and approved
+  phase 4.5 (PR #44). `scripts/gallery` draws 13 fixed screens as PNG, and
+  the same screens at a base ref side by side; CI checks every screen is
+  reached. `p45-gallery` passes. Next: `p45-style`.
+
 ## 2026-12-21: phase 4, balance
 
 - Bot reports deaths by depth and turns per win. A new depth heals 3 HP,

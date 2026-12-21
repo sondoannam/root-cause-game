@@ -2059,6 +2059,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "root-cause-gallery"
+version = "0.0.0"
+dependencies = [
+ "ratatui",
+ "root-cause-core",
+ "root-cause-ui",
+]
+
+[[package]]
 name = "root-cause-sim"
 version = "0.0.0"
 dependencies = [

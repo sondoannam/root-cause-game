@@ -58,6 +58,9 @@ jobs:
       - name: Bot plays each role for 100 runs (feature p4-roles)
         if: runner.os == 'Linux'
         run: cargo run --release --locked -p root-cause-sim -- --runs 100 --role all
+      - name: Gallery reaches every screen (feature p45-gallery)
+        if: runner.os == 'Linux'
+        run: cargo run --release --locked -p root-cause-gallery -- --out target/gallery
       - name: Frames stay within budget (decision 0007)
         if: runner.os == 'Linux'
         run: cargo bench --locked -p root-cause-tui --bench render -- --check
