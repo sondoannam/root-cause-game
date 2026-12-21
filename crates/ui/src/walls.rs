@@ -259,6 +259,26 @@ mod tests {
     }
 
     #[test]
+    fn an_open_door_in_a_thick_wall_is_not_shared_floor() {
+        let (map, _) = Map::parse(
+            "\
+##########
+#...##...#
+#.@./#...#
+#...##...#
+##########",
+        )
+        .expect("map");
+        let known = |p: Pos| map.contains(p).then(|| map.tile(p));
+        // The two faces above the door don't link across the wall...
+        assert_eq!(mask(&known, Pos::new(4, 1)) & E, 0);
+        assert_eq!(mask(&known, Pos::new(5, 1)) & W, 0);
+        // ...but the wall beside the door links to it.
+        assert_eq!(mask(&known, Pos::new(4, 1)) & S, S);
+        assert_eq!(mask(&known, Pos::new(5, 2)) & W, W);
+    }
+
+    #[test]
     fn unknown_cells_link_nothing() {
         let (map, _) = Map::parse("#####\n#.@.#\n#####").expect("map");
         // Only the middle of the room is known.
