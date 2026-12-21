@@ -493,6 +493,11 @@ impl Play {
                     self.log.push("You stop.".into(), false);
                     return Flow::Continue;
                 }
+                // The picker waits for a role: a click would start a run
+                // without one.
+                if matches!(self.mode, Mode::PickRole { .. }) {
+                    return Flow::Continue;
+                }
                 if self.mode != Mode::Play {
                     self.mode = Mode::Play;
                     return Flow::Continue;
@@ -721,14 +726,16 @@ impl Play {
                 Flow::Continue
             }
             Mode::Swap { cursor } => {
+                // The skill's own key confirms too, whatever it is bound to.
+                let command = self.keymap.command(key);
                 match key {
-                    Key::Enter | Key::Char('s') => {
+                    Key::Esc => self.mode = Mode::Play,
+                    _ if key == Key::Enter || command == Some(Command::Skill) => {
                         self.mode = Mode::Play;
                         self.act(Action::Skill { at: Some(cursor) });
                     }
-                    Key::Esc => self.mode = Mode::Play,
                     _ => {
-                        if let Some(Command::Act(Action::Move(dir))) = self.keymap.command(key) {
+                        if let Some(Command::Act(Action::Move(dir))) = command {
                             let next = cursor.step(dir);
                             if self.game.map().contains(next) {
                                 self.mode = Mode::Swap { cursor: next };
@@ -2115,6 +2122,72 @@ mod tests {
             play.key(Key::Esc, || unreachable!());
             assert_eq!(play.mode(), Mode::Play);
             assert_eq!(play.game().skill_cooldown(), 0, "cancelled");
+        }
+
+        /// A click on the picker leaves it open: only a role starts the run.
+        #[test]
+        fn a_click_on_the_picker_picks_nothing() {
+            let mut play = Play::choosing(7);
+            play.mouse(
+                crate::input::Mouse {
+                    col: 10,
+                    row: 5,
+                    kind: crate::input::MouseKind::Clicked,
+                },
+                ratatui::layout::Rect::new(0, 0, 80, 24),
+            );
+            assert_eq!(play.mode(), Mode::PickRole { selected: 0 });
+            assert_eq!(play.game().role(), None);
+        }
+
+        /// On the smallest screen, every role and its skill can still be
+        /// read by moving the selection.
+        #[test]
+        fn the_picker_fits_the_smallest_screen() {
+            let mut play = Play::choosing(7);
+            for (i, role) in Role::ALL.iter().enumerate() {
+                assert_eq!(play.mode(), Mode::PickRole { selected: i });
+                let palette = crate::Palette::new(crate::ColorMode::TrueColor);
+                let mut terminal =
+                    ratatui::Terminal::new(ratatui::backend::TestBackend::new(40, 10)).unwrap();
+                terminal
+                    .draw(|f| f.render_widget(crate::GameView::of(&play, palette), f.area()))
+                    .unwrap();
+                let screen = format!("{}", terminal.backend());
+                assert!(screen.contains(role.name()), "{screen}");
+                assert!(screen.contains(role.skill()), "{screen}");
+                let last = role.skill_description().rsplit(' ').next().unwrap();
+                assert!(screen.contains(last), "{screen}");
+                play.key(Key::Down, || unreachable!());
+            }
+        }
+
+        /// The skill's own key confirms Hot Reload, wherever it is bound;
+        /// a letter bound to a move moves the cursor.
+        #[test]
+        fn swap_confirms_with_the_skill_key_as_bound() {
+            use crate::keymap::{Binding, Keymap};
+            let mut keymap = Keymap::default();
+            keymap.bind(Binding::Skill, Key::Char('z')).unwrap();
+            keymap
+                .bind(Binding::Move(root_cause_core::Dir::E), Key::Char('s'))
+                .unwrap();
+            let mut play = Play::choosing(7);
+            play.set_keymap(keymap);
+            play.key(Key::Char('1'), || unreachable!());
+            play.key(Key::Char('z'), || unreachable!());
+            let Mode::Swap { cursor } = play.mode() else {
+                panic!("z asks for a bug");
+            };
+            play.key(Key::Char('s'), || unreachable!());
+            assert_eq!(
+                play.mode(),
+                Mode::Swap {
+                    cursor: cursor.step(root_cause_core::Dir::E)
+                }
+            );
+            play.key(Key::Char('z'), || unreachable!());
+            assert_eq!(play.mode(), Mode::Play);
         }
 
         /// A plain session, as tests and the sandbox use, has no picker and

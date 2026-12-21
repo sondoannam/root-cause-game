@@ -928,6 +928,11 @@ impl Game {
     /// Where Rollback would take the player now, and the hit points they
     /// would have there; `None` if it can't.
     pub fn rollback_to(&self) -> Option<(Pos, i32)> {
+        // Not until the trail reaches back that far: its front is where the
+        // player stands now until then.
+        if self.trail.len() < ROLLBACK_TURNS {
+            return None;
+        }
         let &(back, hp) = self.trail.front()?;
         let me = self.player_pos();
         (back == me || self.is_free(back)).then_some((back, hp.min(self.player_max_hp())))
@@ -953,6 +958,8 @@ impl Game {
                 let bug = at.and_then(|p| self.entity_at(p)).filter(|id| {
                     *id != self.player
                         && self.entities[*id].kind != Kind::LeakedBlock
+                        // An Infinite Loop never leaves its loop.
+                        && !matches!(self.entities[*id].ai, Ai::Loop { .. })
                         && self.shows(*id)
                         && self.visible.is_visible(self.entities[*id].pos)
                 });
@@ -973,6 +980,19 @@ impl Game {
                     from: there,
                     to: me,
                 });
+                // What it planned to grow or copy into was next to where it
+                // stood; plan again from where it lands, as on a conveyor.
+                match self.entities[bug].ai {
+                    Ai::Leak { next: Some(_) } => self.plan_leak(bug),
+                    Ai::Fork {
+                        fuse,
+                        spot: Some(_),
+                    } => {
+                        let spot = self.fork_spot(me);
+                        self.entities[bug].ai = Ai::Fork { fuse, spot };
+                    }
+                    _ => {}
+                }
             }
             Role::Backend => self.retry = true,
             Role::Sre => {
@@ -2967,15 +2987,20 @@ impl Game {
         let attacker_kind = self.entities[attacker].kind;
         // Every melee blow on a Stack Overflow stacks a frame, the one that
         // kills it too; read them before the blow can remove it.
-        let mut blows = vec![self.stack_frame(target)];
+        let mut blows = vec![(self.stack_frame(target), 1)];
         self.deal_damage(attacker, target, damage, events);
-        // Retry: the armed blow lands a second time.
+        // Retry: the armed blow lands a second time, on a target still
+        // standing, and stacks a second frame.
         if attacker == self.player
             && std::mem::take(&mut self.retry)
             && !self.is_over()
-            && self.entities.contains_key(target)
+            && self
+                .entities
+                .get(target)
+                .is_some_and(|e| e.is_present() && e.hp > 0)
         {
             self.deal_damage(attacker, target, damage, events);
+            blows[0].1 = 2;
         }
         // A Buffer Overflow's blow, or the player's with a laptop, carries on
         // to the tile behind.
@@ -2987,22 +3012,30 @@ impl Game {
                 at.y + (at.y - from.y).signum(),
             );
             if let Some(next) = self.entity_at(behind) {
-                blows.push(self.stack_frame(next));
+                blows.push((self.stack_frame(next), 1));
                 self.deal_damage(attacker, next, damage, events);
             }
         }
-        for (id, pos, frames) in blows.into_iter().flatten() {
-            let frames = frames + 1;
-            let full = frames >= OVERFLOW_FRAMES;
-            if let Some(Entity {
-                ai: Ai::Stack { frames: now },
-                ..
-            }) = self.entities.get_mut(id)
-            {
-                *now = if full { 0 } else { frames };
-            }
-            if full && !self.is_over() {
-                self.overflow(id, pos, events);
+        for (blow, hits) in blows {
+            let Some((id, pos, mut frames)) = blow else {
+                continue;
+            };
+            for _ in 0..hits {
+                frames += 1;
+                let full = frames >= OVERFLOW_FRAMES;
+                if full {
+                    frames = 0;
+                }
+                if let Some(Entity {
+                    ai: Ai::Stack { frames: now },
+                    ..
+                }) = self.entities.get_mut(id)
+                {
+                    *now = frames;
+                }
+                if full && !self.is_over() {
+                    self.overflow(id, pos, events);
+                }
             }
         }
         self.make_noise(at, NOISE_FIGHT, events);
@@ -6711,6 +6744,124 @@ mod tests {
         assert_eq!(blows, 1, "only the next one");
     }
 
+    /// Retry's second blow stacks its own frame on a Stack Overflow, and
+    /// overflows it when that frame is the last.
+    #[test]
+    fn retry_stacks_a_frame_for_each_blow() {
+        let mut game = as_role(Role::Backend);
+        let so = add(
+            &mut game,
+            Kind::StackOverflow,
+            Pos::new(2, 1),
+            Ai::Stack { frames: 0 },
+        );
+        game.entities[so].hp = 100;
+        game.apply(Action::Skill { at: None });
+        game.apply(Action::Move(Dir::E));
+        assert_eq!(game.entities[so].frames(), Some(2));
+        // Two frames short: the second blow overflows it.
+        let mut game = as_role(Role::Backend);
+        let so = add(
+            &mut game,
+            Kind::StackOverflow,
+            Pos::new(2, 1),
+            Ai::Stack {
+                frames: OVERFLOW_FRAMES - 2,
+            },
+        );
+        game.entities[so].hp = 100;
+        game.apply(Action::Skill { at: None });
+        let events = game.apply(Action::Move(Dir::E));
+        assert!(events.iter().any(|e| matches!(e, Event::Overflowed { .. })));
+        assert_eq!(game.entities[so].frames(), Some(0));
+    }
+
+    /// Retry doesn't land on a target the first blow killed.
+    #[test]
+    fn retry_doesnt_hit_a_dead_zombie() {
+        let mut game = as_role(Role::Backend);
+        let z = add(
+            &mut game,
+            Kind::ZombieProcess,
+            Pos::new(2, 1),
+            Ai::Zombie { defunct: None },
+        );
+        game.entities[z].hp = 1;
+        game.apply(Action::Skill { at: None });
+        let events = game.apply(Action::Move(Dir::E));
+        let deaths = events
+            .iter()
+            .filter(|e| matches!(e, Event::Died { entity, .. } if *entity == z))
+            .count();
+        assert_eq!(deaths, 1);
+        assert!(!game.retry_armed(), "used up all the same");
+    }
+
+    /// Hot Reload leaves an Infinite Loop on its loop, and a Memory Leak or
+    /// Fork Bomb it moves plans again from where it lands.
+    #[test]
+    fn hot_reload_replans_what_it_moves() {
+        let mut game = as_role(Role::Frontend);
+        let cycle = vec![
+            Pos::new(4, 2),
+            Pos::new(5, 2),
+            Pos::new(5, 3),
+            Pos::new(4, 3),
+        ];
+        let lp = add(
+            &mut game,
+            Kind::InfiniteLoop,
+            Pos::new(4, 2),
+            Ai::Loop { cycle, at: 0 },
+        );
+        game.entities[lp].asleep = true;
+        assert_eq!(
+            game.apply(Action::Skill {
+                at: Some(Pos::new(4, 2))
+            }),
+            vec![Event::ItemRefused {
+                reason: Refusal::NothingToSwap
+            }]
+        );
+        let mut game = as_role(Role::Frontend);
+        let fb = add(
+            &mut game,
+            Kind::ForkBomb,
+            Pos::new(6, 3),
+            Ai::Fork {
+                fuse: 2,
+                spot: Some(Pos::new(7, 3)),
+            },
+        );
+        game.entities[fb].asleep = true;
+        game.apply(Action::Skill {
+            at: Some(Pos::new(6, 3)),
+        });
+        let Ai::Fork { spot, .. } = game.entities[fb].ai else {
+            panic!("still a fork bomb");
+        };
+        if let Some(spot) = spot {
+            assert_eq!(spot.chebyshev(game.entities[fb].pos), 1);
+        }
+        let mut game = as_role(Role::Frontend);
+        let leak = add(
+            &mut game,
+            Kind::MemoryLeak,
+            Pos::new(6, 3),
+            Ai::Leak {
+                next: Some(Pos::new(7, 3)),
+            },
+        );
+        game.entities[leak].asleep = true;
+        game.apply(Action::Skill {
+            at: Some(Pos::new(6, 3)),
+        });
+        let Ai::Leak { next } = game.entities[leak].ai else {
+            panic!("still a memory leak");
+        };
+        assert_ne!(next, Some(Pos::new(7, 3)));
+    }
+
     /// Feature p4-roles: Rollback goes back to where the player stood three
     /// turns ago, with the hit points they had then.
     #[test]
@@ -6724,6 +6875,13 @@ mod tests {
         );
         game.apply(Action::Move(Dir::E));
         let (then, hp) = (game.player_pos(), game.player_hp().0);
+        // One turn in, the trail doesn't reach back three yet.
+        assert_eq!(
+            game.apply(Action::Skill { at: None }),
+            vec![Event::ItemRefused {
+                reason: Refusal::NoWayBack
+            }]
+        );
         game.apply(Action::Move(Dir::E));
         game.apply(Action::Move(Dir::E));
         game.entities[game.player].hp = 3;

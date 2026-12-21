@@ -501,17 +501,43 @@ impl<'a> GameView<'a> {
         Paragraph::new(lines).render(inner, buf);
     }
 
-    /// The role picker, over everything but the status line.
+    /// The role picker, over everything but the status line. On a screen
+    /// too short for every role's kit and skill, only the selected role's
+    /// show, and the list scrolls to keep it in sight.
     fn render_roles(&self, selected: usize, area: Rect, buf: &mut Buffer) {
-        let p = self.palette;
         ratatui::widgets::Clear.render(area, buf);
-        let mut lines = vec![
-            Line::styled(
-                "Who are you on this incident?",
-                Style::new().fg(p.status).add_modifier(Modifier::BOLD),
-            ),
-            Line::raw(""),
-        ];
+        let width = usize::from(area.width);
+        let height = usize::from(area.height);
+        let (mut lines, mut at) = self.role_lines(selected, width, false);
+        if lines.len() > height {
+            (lines, at) = self.role_lines(selected, width, true);
+        }
+        // Scroll just enough to show the selected role whole, its name
+        // first if it can't all fit.
+        let (first, last) = at;
+        let scroll = last.saturating_sub(height).min(first);
+        Paragraph::new(lines)
+            .scroll((u16::try_from(scroll).unwrap_or(u16::MAX), 0))
+            .render(area, buf);
+    }
+
+    /// The picker's lines, wrapped to `width`, and where the selected
+    /// role's lines start and end.
+    fn role_lines(
+        &self,
+        selected: usize,
+        width: usize,
+        compact: bool,
+    ) -> (Vec<Line<'static>>, (usize, usize)) {
+        let p = self.palette;
+        let mut lines = vec![Line::styled(
+            "Who are you on this incident?",
+            Style::new().fg(p.status).add_modifier(Modifier::BOLD),
+        )];
+        if !compact {
+            lines.push(Line::raw(""));
+        }
+        let mut at = (0, 0);
         for (i, role) in root_cause_core::Role::ALL.iter().enumerate() {
             let here = i == selected;
             let name_style = if here {
@@ -521,29 +547,53 @@ impl<'a> GameView<'a> {
             } else {
                 Style::new().fg(p.player).add_modifier(Modifier::BOLD)
             };
-            lines.push(Line::from(vec![
-                Span::styled(format!(" {} {:<9}", i + 1, role.name()), name_style),
-                Span::styled(
-                    format!("  starts with {}", role.kit()),
-                    Style::new().fg(p.status),
-                ),
-            ]));
-            lines.push(Line::styled(
-                format!("      skill {}: {}", role.skill(), role.skill_description()),
-                Style::new().fg(p.dim),
-            ));
+            let first = lines.len();
+            let name = format!(" {} {:<9}", i + 1, role.name());
+            let kit = format!("starts with {}", role.kit());
+            let show = !compact || here;
+            if show && name.chars().count() + 2 + kit.chars().count() <= width {
+                lines.push(Line::from(vec![
+                    Span::styled(name, name_style),
+                    Span::styled(format!("  {kit}"), Style::new().fg(p.status)),
+                ]));
+            } else {
+                lines.push(Line::styled(name, name_style));
+                if show {
+                    lines.extend(
+                        wrap_words(&kit, width, 6)
+                            .into_iter()
+                            .map(|l| Line::styled(l, Style::new().fg(p.status))),
+                    );
+                }
+            }
+            if show {
+                let skill = format!("skill {}: {}", role.skill(), role.skill_description());
+                lines.extend(
+                    wrap_words(&skill, width, 6)
+                        .into_iter()
+                        .map(|l| Line::styled(l, Style::new().fg(p.dim))),
+                );
+            }
+            if here {
+                at = (first, lines.len());
+            }
         }
-        lines.push(Line::raw(""));
-        lines.push(Line::styled(
-            format!(
-                "Skills come back {} turns after you use them.",
-                root_cause_core::role::SKILL_COOLDOWN
-            ),
-            Style::new().fg(p.dim),
-        ));
-        Paragraph::new(lines)
-            .wrap(ratatui::widgets::Wrap { trim: false })
-            .render(area, buf);
+        if !compact {
+            lines.push(Line::raw(""));
+            lines.extend(
+                wrap_words(
+                    &format!(
+                        "Skills come back {} turns after you use them.",
+                        root_cause_core::role::SKILL_COOLDOWN
+                    ),
+                    width,
+                    0,
+                )
+                .into_iter()
+                .map(|l| Line::styled(l, Style::new().fg(p.dim))),
+            );
+        }
+        (lines, at)
     }
 
     /// The inventory, drawn over the map while choosing a slot.
@@ -1495,6 +1545,29 @@ fn viewport_origin(map_w: i32, map_h: i32, view_w: i32, view_h: i32, focus: Pos)
         }
     };
     Pos::new(axis(map_w, view_w, focus.x), axis(map_h, view_h, focus.y))
+}
+
+/// `text` broken at spaces into lines of at most `width` columns, each
+/// starting with `indent` spaces; a word longer than a line is cut.
+fn wrap_words(text: &str, width: usize, indent: usize) -> Vec<String> {
+    let room = width.saturating_sub(indent).max(1);
+    let mut out: Vec<String> = Vec::new();
+    let mut line = String::new();
+    for word in text.split(' ') {
+        let word: String = word.chars().take(room).collect();
+        if !line.is_empty() && line.chars().count() + 1 + word.chars().count() > room {
+            out.push(std::mem::take(&mut line));
+        }
+        if !line.is_empty() {
+            line.push(' ');
+        }
+        line.push_str(&word);
+    }
+    if !line.is_empty() || out.is_empty() {
+        out.push(line);
+    }
+    let pad = " ".repeat(indent);
+    out.into_iter().map(|l| format!("{pad}{l}")).collect()
 }
 
 #[cfg(test)]
