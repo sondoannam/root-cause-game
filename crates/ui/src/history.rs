@@ -35,6 +35,13 @@ pub struct RunRecord {
     pub score: u64,
     /// The run as a replay, in its text form.
     pub replay: String,
+    /// Whether it was the daily dungeon.
+    #[serde(default)]
+    pub daily: bool,
+    /// Whether it was a daily played again after the day's first attempt,
+    /// which does not count.
+    #[serde(default)]
+    pub practice: bool,
 }
 
 impl RunRecord {
@@ -58,6 +65,8 @@ impl RunRecord {
             turns: game.turn(),
             score: score.points,
             replay: replay.to_text(),
+            daily: false,
+            practice: false,
         })
     }
 
@@ -97,10 +106,22 @@ pub fn civil_date(days: u64) -> (i64, u32, u32) {
     )
 }
 
-/// The last [`HISTORY_LEN`] finished runs, oldest first.
+/// Days whose daily was started, kept so the next attempt that day is
+/// practice; older days are forgotten.
+const DAILY_DAYS_KEPT: usize = 60;
+
+/// A line saying the daily of `daily_started` (days since 1970) was begun.
+#[derive(Serialize, Deserialize)]
+struct DailyMark {
+    daily_started: u64,
+}
+
+/// The last [`HISTORY_LEN`] finished runs, oldest first, and the days whose
+/// daily dungeon has been started.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct History {
     runs: VecDeque<RunRecord>,
+    dailies: std::collections::BTreeSet<u64>,
 }
 
 impl History {
@@ -110,9 +131,12 @@ impl History {
         let mut history = Self::default();
         let mut skipped = 0;
         for line in text.lines().map(str::trim).filter(|l| !l.is_empty()) {
-            match serde_json::from_str::<RunRecord>(line) {
-                Ok(run) => history.push(run),
-                Err(_) => skipped += 1,
+            if let Ok(run) = serde_json::from_str::<RunRecord>(line) {
+                history.push(run);
+            } else if let Ok(mark) = serde_json::from_str::<DailyMark>(line) {
+                history.mark_daily(mark.daily_started);
+            } else {
+                skipped += 1;
             }
         }
         (history, skipped)
@@ -121,6 +145,14 @@ impl History {
     /// The history as text, one JSON line per run.
     pub fn to_text(&self) -> String {
         let mut out = String::new();
+        for day in &self.dailies {
+            if let Ok(line) = serde_json::to_string(&DailyMark {
+                daily_started: *day,
+            }) {
+                out.push_str(&line);
+                out.push('\n');
+            }
+        }
         for run in &self.runs {
             // A record of strings and numbers always serializes.
             if let Ok(line) = serde_json::to_string(run) {
@@ -137,6 +169,19 @@ impl History {
             self.runs.pop_front();
         }
         self.runs.push_back(run);
+    }
+
+    /// Notes that the daily of `day` has been started.
+    pub fn mark_daily(&mut self, day: u64) {
+        self.dailies.insert(day);
+        while self.dailies.len() > DAILY_DAYS_KEPT {
+            self.dailies.pop_first();
+        }
+    }
+
+    /// Whether the daily of `day` has been started before.
+    pub fn daily_started(&self, day: u64) -> bool {
+        self.dailies.contains(&day)
     }
 
     /// How many runs it holds.
@@ -183,6 +228,8 @@ mod tests {
                 "root-cause replay 1\nrules 11\nseed {}\nactions\nw\n",
                 seed::label(n)
             ),
+            daily: n == 3,
+            practice: false,
         }
     }
 
@@ -195,6 +242,31 @@ mod tests {
         let text = history.to_text();
         assert_eq!(text.lines().count(), 5);
         assert_eq!(History::parse(&text), (history, 0));
+    }
+
+    /// Feature p5-daily: the days whose daily was started are kept with
+    /// the runs, and lines from before dailies still read.
+    #[test]
+    fn daily_days_round_trip() {
+        let mut history = History::default();
+        history.push(record(3));
+        history.mark_daily(20_809);
+        assert!(history.daily_started(20_809));
+        assert!(!history.daily_started(20_810));
+        let (back, skipped) = History::parse(&history.to_text());
+        assert_eq!((back, skipped), (history.clone(), 0));
+        let mut old = serde_json::to_value(record(1)).unwrap();
+        old.as_object_mut().unwrap().remove("daily");
+        old.as_object_mut().unwrap().remove("practice");
+        let (read, skipped) = History::parse(&old.to_string());
+        assert_eq!((read.len(), skipped), (1, 0));
+        for day in 0..100 {
+            history.mark_daily(day);
+        }
+        assert!(
+            history.daily_started(20_809) && !history.daily_started(0),
+            "old days go"
+        );
     }
 
     #[test]

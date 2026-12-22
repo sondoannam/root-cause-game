@@ -85,6 +85,8 @@ pub enum Mode {
 pub enum TitleItem {
     /// Start a run: pick a role, then play.
     NewRun,
+    /// Today's daily dungeon, the same for everyone.
+    Daily,
     /// The runs finished so far.
     History,
     /// The keys, where they can be changed.
@@ -101,13 +103,20 @@ impl TitleItem {
         if quit {
             &[
                 Self::NewRun,
+                Self::Daily,
                 Self::History,
                 Self::Keys,
                 Self::Options,
                 Self::Quit,
             ]
         } else {
-            &[Self::NewRun, Self::History, Self::Keys, Self::Options]
+            &[
+                Self::NewRun,
+                Self::Daily,
+                Self::History,
+                Self::Keys,
+                Self::Options,
+            ]
         }
     }
 
@@ -115,6 +124,7 @@ impl TitleItem {
     pub const fn label(self) -> &'static str {
         match self {
             Self::NewRun => "New run",
+            Self::Daily => "Daily",
             Self::History => "History",
             Self::Keys => "Keys",
             Self::Options => "Options",
@@ -126,6 +136,7 @@ impl TitleItem {
     pub const fn key(self) -> char {
         match self {
             Self::NewRun => 'n',
+            Self::Daily => 'd',
             Self::History => 'h',
             Self::Keys => '?',
             Self::Options => 'o',
@@ -286,6 +297,20 @@ pub struct Play {
     history: crate::History,
     /// The history changed since the front end last saved it.
     history_changed: bool,
+    /// The wall clock as the front end last gave it, in seconds since 1970.
+    now_secs: Option<u64>,
+    /// The daily this run is, or is about to be once a role is picked.
+    daily: Option<Daily>,
+}
+
+/// A run of the daily dungeon.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Daily {
+    /// The UTC day, in days since 1970.
+    pub day: u64,
+    /// Whether the day's daily had been started before this run: then it
+    /// does not count.
+    pub practice: bool,
 }
 
 impl Play {
@@ -318,6 +343,8 @@ impl Play {
             run_kept: false,
             history: crate::History::default(),
             history_changed: false,
+            now_secs: None,
+            daily: None,
         }
     }
 
@@ -359,6 +386,7 @@ impl Play {
         let title = Mode::Title { selected, quit };
         match item {
             TitleItem::NewRun => self.mode = Mode::PickRole { selected: 0 },
+            TitleItem::Daily => self.choose_daily(),
             TitleItem::History => {
                 self.back = title;
                 self.mode = Mode::History { selected: 0 };
@@ -487,9 +515,39 @@ impl Play {
         self.seed_note.as_deref()
     }
 
+    /// The front end's wall clock, in seconds since 1970 (UTC). The daily
+    /// dungeon needs the date; the core never reads a clock.
+    pub fn set_now(&mut self, secs: u64) {
+        self.now_secs = Some(secs);
+    }
+
+    /// Today's daily dungeon: its seed, then the role picker. The day's
+    /// first attempt counts; the picker says if this one would not.
+    fn choose_daily(&mut self) {
+        let Some(now) = self.now_secs else {
+            self.note("The daily needs today's date, and this game has no clock.".into());
+            return;
+        };
+        let day = now / seed::DAY_SECS;
+        self.set_seed(seed::daily(day));
+        self.daily = Some(Daily {
+            day,
+            practice: self.history.daily_started(day),
+        });
+        self.seed_note = None;
+        self.mode = Mode::PickRole { selected: 0 };
+    }
+
+    /// The daily this run is, if it is one.
+    pub const fn daily(&self) -> Option<Daily> {
+        self.daily
+    }
+
     /// Makes the run about to start come from `value`; only before a role
-    /// is picked, when nothing has happened in it yet.
+    /// is picked, when nothing has happened in it yet. It is no longer the
+    /// daily, if it was.
     fn set_seed(&mut self, value: u64) {
+        self.daily = None;
         self.game = Game::new_run(value);
         self.effects.reseed(value);
     }
@@ -518,6 +576,18 @@ impl Play {
             ),
             false,
         );
+        // A daily counts from its first move: started is started.
+        if let Some(daily) = &mut self.daily {
+            daily.practice = self.history.daily_started(daily.day);
+            self.history.mark_daily(daily.day);
+            self.history_changed = true;
+            if daily.practice {
+                self.log.push(
+                    "You have played today's daily already: this run is practice.".into(),
+                    false,
+                );
+            }
+        }
     }
 
     /// Starts a new run from `seed`, keeping the effect settings and keys.
@@ -530,10 +600,11 @@ impl Play {
             (self.keymap_changed, self.options, self.options_changed);
         let (picks_role, last) = (self.picks_role, self.game.role());
         let history = std::mem::take(&mut self.history);
-        let history_changed = self.history_changed;
+        let (history_changed, now_secs) = (self.history_changed, self.now_secs);
         *self = Self::new(seed);
         self.history = history;
         self.history_changed = history_changed;
+        self.now_secs = now_secs;
         self.effects = effects;
         self.keymap = keymap;
         self.keymap_changed = keys_changed;
@@ -2436,6 +2507,104 @@ mod tests {
     }
 
     /// Feature p45-title.
+    mod daily {
+        use super::*;
+
+        const DAY: u64 = 20_809; // 2026-12-22
+
+        fn status(play: &Play) -> String {
+            let palette = crate::Palette::new(crate::ColorMode::TrueColor);
+            let mut terminal =
+                ratatui::Terminal::new(ratatui::backend::TestBackend::new(100, 20)).unwrap();
+            terminal
+                .draw(|f| f.render_widget(crate::GameView::of(play, palette), f.area()))
+                .unwrap();
+            let buf = terminal.backend().buffer();
+            (0..100).map(|x| buf[(x, 19)].symbol()).collect()
+        }
+
+        /// Feature p5-daily: Daily on the title starts the day's seed; the
+        /// first attempt counts and the next ones that day are practice,
+        /// marked from the first move; the next day is a new dungeon.
+        #[test]
+        fn one_attempt_a_day_counts() {
+            let mut play = Play::titled(1);
+            play.key(Key::Char('d'), || unreachable!());
+            assert!(
+                matches!(play.mode(), Mode::Title { .. }),
+                "no clock, no daily"
+            );
+
+            play.set_now(DAY * 86_400 + 3_600);
+            play.key(Key::Char('d'), || unreachable!());
+            assert_eq!(play.mode(), Mode::PickRole { selected: 0 });
+            assert_eq!(play.game().seed(), seed::daily(DAY));
+            assert_eq!(
+                play.daily(),
+                Some(Daily {
+                    day: DAY,
+                    practice: false
+                })
+            );
+            assert!(!play.history().daily_started(DAY), "not until it starts");
+            play.key(Key::Char('2'), || unreachable!());
+            assert!(play.history().daily_started(DAY));
+            assert!(play.take_history_change().is_some(), "saved at once");
+            assert!(
+                status(&play).contains("daily 2026-12-22 "),
+                "{}",
+                status(&play)
+            );
+
+            // The run ends: its record says it was the daily that counted.
+            let golden = include_str!("../../sim/golden/0000-0007-none.rcr");
+            play.game = root_cause_core::Replay::parse(golden)
+                .unwrap()
+                .play_out()
+                .unwrap();
+            play.take_finished_run(DAY * 86_400 + 7_200).unwrap();
+            let run = play.history().nth_newest(0).unwrap();
+            assert!(run.daily && !run.practice);
+
+            // Again the same day: practice, and it says so.
+            play.restart(4);
+            play.choose_daily();
+            assert_eq!(play.game().seed(), seed::daily(DAY));
+            assert_eq!(
+                play.daily(),
+                Some(Daily {
+                    day: DAY,
+                    practice: true
+                })
+            );
+            play.key(Key::Char('1'), || unreachable!());
+            assert!(status(&play).contains("daily 2026-12-22 practice"));
+            assert!(play.log().recent(1)[0].text.contains("practice"));
+
+            // A typed seed is not the daily any more.
+            play.restart(4);
+            play.choose_daily();
+            play.key(Key::Char('s'), || unreachable!());
+            for c in "2222-2222".chars() {
+                play.key(Key::Char(c), || unreachable!());
+            }
+            play.key(Key::Enter, || unreachable!());
+            assert_eq!(play.daily(), None);
+
+            // The next day counts again, from another dungeon.
+            play.set_now((DAY + 1) * 86_400);
+            play.choose_daily();
+            assert_eq!(
+                play.daily(),
+                Some(Daily {
+                    day: DAY + 1,
+                    practice: false
+                })
+            );
+            assert_ne!(play.game().seed(), seed::daily(DAY));
+        }
+    }
+
     mod history {
         use super::*;
 
@@ -2571,7 +2740,7 @@ mod tests {
             assert_eq!(
                 play.mode(),
                 Mode::Title {
-                    selected: 4,
+                    selected: 5,
                     quit: true
                 }
             );
@@ -2584,7 +2753,7 @@ mod tests {
             assert_eq!(
                 play.mode(),
                 Mode::Title {
-                    selected: 3,
+                    selected: 4,
                     quit: true
                 }
             );
@@ -2593,7 +2762,7 @@ mod tests {
             assert_eq!(
                 play.mode(),
                 Mode::Title {
-                    selected: 4,
+                    selected: 5,
                     quit: true
                 }
             );
@@ -2603,7 +2772,7 @@ mod tests {
             assert_eq!(
                 play.mode(),
                 Mode::Title {
-                    selected: 2,
+                    selected: 3,
                     quit: true
                 }
             );
@@ -2702,12 +2871,12 @@ mod tests {
                     quit: false
                 }
             );
-            assert_eq!(TitleItem::menu(false).len(), 4);
+            assert_eq!(TitleItem::menu(false).len(), 5);
             play.key(Key::Up, || unreachable!());
             assert_eq!(
                 play.mode(),
                 Mode::Title {
-                    selected: 3,
+                    selected: 4,
                     quit: false
                 }
             );

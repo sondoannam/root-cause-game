@@ -255,8 +255,9 @@ mod browser {
         // and frames where nothing changed write nothing to the page.
         terminal.draw_web(move |f| {
             let mut play = play.borrow_mut();
-            play.tick(now_ms());
             let date = (web_sys::js_sys::Date::now() / 1000.0) as u64;
+            play.set_now(date);
+            play.tick(now_ms());
             play.take_finished_run(date);
             if let Some(text) = play.take_history_change() {
                 let saved = history_kept

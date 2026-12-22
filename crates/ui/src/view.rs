@@ -56,6 +56,8 @@ pub struct GameView<'a> {
     playback: Option<PlaybackState>,
     /// The runs finished so far.
     history: Option<&'a crate::History>,
+    /// The daily this run is, if it is one.
+    daily: Option<crate::Daily>,
 }
 
 impl<'a> GameView<'a> {
@@ -76,6 +78,7 @@ impl<'a> GameView<'a> {
             seed_note: None,
             playback: None,
             history: None,
+            daily: None,
         }
     }
 
@@ -96,6 +99,7 @@ impl<'a> GameView<'a> {
             seed_note: play.seed_note(),
             playback: play.playback(),
             history: Some(play.history()),
+            daily: play.daily(),
             ..Self::new(play.game(), {
                 let mut p = Palette::scheme(palette.mode, play.options().colors);
                 p.crafted &= play.options().look == Look::Crafted;
@@ -254,10 +258,7 @@ impl<'a> GameView<'a> {
         let line = if p.crafted && before_run {
             // No run yet: only the seed it will start from.
             Line::from(vec![
-                Span::styled(
-                    format!(" seed {} ", seed::label(self.game.seed())),
-                    Style::new().fg(p.dim),
-                ),
+                Span::styled(format!(" {} ", self.seed_segment()), Style::new().fg(p.dim)),
                 Span::styled("│", Style::new().fg(p.dim)),
                 hints,
             ])
@@ -277,10 +278,7 @@ impl<'a> GameView<'a> {
                     Style::new().fg(p.status),
                 ),
                 bar(),
-                Span::styled(
-                    format!(" seed {} ", seed::label(self.game.seed())),
-                    Style::new().fg(p.dim),
-                ),
+                Span::styled(format!(" {} ", self.seed_segment()), Style::new().fg(p.dim)),
                 bar(),
             ];
             if !buffs.is_empty() {
@@ -297,10 +295,10 @@ impl<'a> GameView<'a> {
                 Span::styled(format!(" HP {}/{max_hp} ", hp.max(0)), hp_style),
                 Span::styled(
                     format!(
-                        " depth {}  turn {}  seed {} ",
+                        " depth {}  turn {}  {} ",
                         self.game.depth(),
                         self.game.turn(),
-                        seed::label(self.game.seed())
+                        self.seed_segment()
                     ),
                     Style::new().fg(p.status),
                 ),
@@ -720,6 +718,17 @@ impl<'a> GameView<'a> {
             None => {}
         }
         lines.push(Line::default());
+        if let Some(d) = self.daily {
+            let says = if d.practice {
+                "practice: the day's first try is the one that counts"
+            } else {
+                "this was the day's attempt that counts"
+            };
+            lines.push(Line::styled(
+                format!("daily {}: {says}", day_label(d.day)),
+                Style::new().fg(p.item),
+            ));
+        }
         let next = if self.playback.is_some() {
             "q leaves the replay"
         } else if game.is_replayable() {
@@ -791,6 +800,16 @@ impl<'a> GameView<'a> {
             .render(area, buf);
     }
 
+    /// What the status line says about the seed: its code, or that this is
+    /// the daily, and whether it counts.
+    fn seed_segment(&self) -> String {
+        match self.daily {
+            Some(d) if d.practice => format!("daily {} practice", day_label(d.day)),
+            Some(d) => format!("daily {}", day_label(d.day)),
+            None => format!("seed {}", seed::label(self.game.seed())),
+        }
+    }
+
     /// The runs finished so far, newest first, one a line; the selected
     /// one says more under the list.
     fn render_history(&self, selected: usize, area: Rect, buf: &mut Buffer) {
@@ -839,6 +858,13 @@ impl<'a> GameView<'a> {
         let first = selected.saturating_sub(rows - 1);
         for (i, run) in history.newest_first().enumerate().skip(first).take(rows) {
             let result = if run.won { "won " } else { "died" };
+            let seed = if run.daily && run.practice {
+                "daily, practice".to_string()
+            } else if run.daily {
+                "daily".to_string()
+            } else {
+                run.seed.clone()
+            };
             let text = format!(
                 " {}  {result}  depth {}  {:<8} {:>5} turns  {:>7}  {}",
                 run.day(),
@@ -846,7 +872,7 @@ impl<'a> GameView<'a> {
                 run.role.as_deref().unwrap_or("-"),
                 run.turns,
                 thousands(run.score),
-                run.seed,
+                seed,
             );
             let text: String = text.chars().take(width).collect();
             let color = if run.won { p.stairs } else { p.status };
@@ -967,6 +993,23 @@ impl<'a> GameView<'a> {
                     Style::new().fg(p.player).add_modifier(Modifier::BOLD),
                 ),
             ]));
+        } else if let Some(d) = self.daily {
+            let line = if d.practice {
+                format!(
+                    "today's daily ({}), as practice: you have played it today",
+                    day_label(d.day)
+                )
+            } else {
+                format!(
+                    "today's daily ({}): one try counts, the same dungeon for everyone",
+                    day_label(d.day)
+                )
+            };
+            lines.extend(
+                wrap_words(&line, width, 0)
+                    .into_iter()
+                    .map(|l| Line::styled(l, Style::new().fg(p.item))),
+            );
         } else {
             lines.extend(
                 wrap_words(
@@ -1276,6 +1319,12 @@ fn push_frames(lines: &mut Vec<Line<'_>>, game: &Game, area: Rect, text: Style, 
             dim,
         ));
     }
+}
+
+/// A UTC day, in days since 1970, as `YYYY-MM-DD`.
+fn day_label(day: u64) -> String {
+    let (y, m, d) = crate::history::civil_date(day);
+    format!("{y:04}-{m:02}-{d:02}")
 }
 
 /// `n` with a comma between each three digits: 23,456.

@@ -25,7 +25,9 @@ stays marked until your next key), animation speed, and color schemes for
 deuteranopia and high contrast. They are saved beside the keys
 (`options.conf`) and in the browser's storage the same way.
 
-Every run has a seed code (`KQ3M-7XTA`) on the status line; `s` in the role
+Daily on the title screen plays the day's dungeon, the same for everyone (it
+changes at 00:00 UTC, 07:00 in Vietnam); your first try each day counts, and
+later ones that day are practice. Every run has a seed code (`KQ3M-7XTA`) on the status line; `s` in the role
 picker or `--seed CODE` plays that dungeon again. Each finished run is saved
 as a replay in `replays/` beside the keys; `--replay FILE` watches one, and `r`
 on the death or win screen watches the run that just ended (space pauses, `.`

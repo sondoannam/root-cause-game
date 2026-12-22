@@ -148,6 +148,19 @@ One PR per feature, as in phase 4.
   without one in by keyboard-interactive with nothing to type. Tested:
   round trip, the 200 cap, broken lines, the screen, saving after a run
   over SSH, and an SSH session with a key that finds its runs.
+- [x] `p5-daily`: `seed::daily(day)` mixes the UTC day (days since 1970,
+  with a fixed salt) into a seed with a code, so the day's dungeon is the
+  same on every surface and unrelated to the next day's. Daily is a new
+  title item (`d`): it sets the day's seed and goes to the role picker,
+  which says whether this try counts. The attempt counts from the moment a
+  role is picked; the history keeps the days whose daily was started (the
+  last 60), so a later try that day is practice: the picker, the status
+  line, the log and the end screen say so, and its record in the history
+  is marked. Front ends hand the wall clock to `Play::set_now`; the core
+  still reads none. Typing a seed or replaying one from the history ends
+  the daily. Tested: a seed a day for a year, all different; the first
+  try counts and the next is practice; a typed seed is no daily; the next
+  day; Daily over SSH from the server's clock.
 
 ## Decisions
 

@@ -269,6 +269,7 @@ fn run(
     let start = Instant::now();
     let now_ms = || u64::try_from(start.elapsed().as_millis()).unwrap_or(u64::MAX);
     loop {
+        play.set_now(now_secs());
         play.tick(now_ms());
         if let Some(replay) = play.take_finished_run(now_secs()) {
             keep_replay(&mut play, files.replays, &replay);
