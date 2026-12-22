@@ -7,6 +7,7 @@
 //! always precedes the close.
 
 use std::io::{self, Write};
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -19,6 +20,7 @@ use ratatui::{Terminal, TerminalOptions, Viewport};
 use root_cause_ui::{ColorMode, Flow, FrameRate, GameView, Palette, Play, SSH_FRAME_BUDGET};
 use russh::server::{Auth, Handler, Msg, Server, Session};
 use russh::{Channel, ChannelId, Pty};
+use russh::{MethodKind, MethodSet};
 use tokio::sync::mpsc;
 
 use crate::backend::RemoteBackend;
@@ -33,21 +35,66 @@ fn fresh_seed() -> u64 {
 #[derive(Clone, Debug)]
 pub struct GameServer {
     seed: Option<u64>,
+    data: Option<PathBuf>,
 }
 
 impl GameServer {
     /// Every connection plays a run with `seed`, or a fresh random seed each
     /// when `None`.
     pub const fn new(seed: Option<u64>) -> Self {
-        Self { seed }
+        Self { seed, data: None }
     }
+
+    /// Keeps each player's runs in `dir`, by their SSH key: a player who
+    /// connects with a key finds their history again next time. Without
+    /// it, or without a key, runs last for the connection.
+    #[must_use]
+    pub fn with_data(mut self, dir: PathBuf) -> Self {
+        self.data = Some(dir);
+        self
+    }
+}
+
+/// The wall clock, in seconds since 1970.
+fn now_secs() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs())
+}
+
+/// A name for the player with `key`, safe as a folder name: its SHA-256
+/// fingerprint in URL-safe base 64.
+pub fn player_id(key: &russh::keys::PublicKey) -> String {
+    let fingerprint = key.fingerprint(russh::keys::HashAlg::Sha256).to_string();
+    fingerprint
+        .trim_start_matches("SHA256:")
+        .chars()
+        .map(|c| match c {
+            '/' => '_',
+            '+' => '-',
+            c => c,
+        })
+        .collect()
+}
+
+/// Writes `text` to `path` through a file beside it, making its folder.
+fn save(path: &Path, text: &str) -> io::Result<()> {
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    let mut part = path.as_os_str().to_owned();
+    part.push(".part");
+    std::fs::write(&part, text)?;
+    std::fs::rename(&part, path)
 }
 
 impl Server for GameServer {
     type Handler = Connection;
 
     fn new_client(&mut self, _peer: Option<std::net::SocketAddr>) -> Connection {
-        Connection::new(self.seed.unwrap_or_else(fresh_seed))
+        let mut conn = Connection::new(self.seed.unwrap_or_else(fresh_seed));
+        conn.data.clone_from(&self.data);
+        conn
     }
 
     fn handle_session_error(&mut self, error: russh::Error) {
@@ -121,6 +168,8 @@ struct Screen {
     backlog_limit: usize,
     /// The effect clock's zero.
     start: Instant,
+    /// Where this player's runs are kept, once they connected with a key.
+    history_file: Option<PathBuf>,
 }
 
 impl Screen {
@@ -136,6 +185,13 @@ impl Screen {
         };
         let now = u64::try_from(self.start.elapsed().as_millis()).unwrap_or(u64::MAX);
         self.play.tick(now);
+        self.play.take_finished_run(now_secs());
+        if let Some(text) = self.play.take_history_change()
+            && let Some(path) = &self.history_file
+            && let Err(e) = save(path, &text)
+        {
+            eprintln!("{}: {e}", path.display());
+        }
         let (play, palette) = (&self.play, self.palette);
         terminal.draw(|f| {
             let view = GameView::of(play, palette);
@@ -204,6 +260,8 @@ pub struct Connection {
     input: Decoder,
     channel: Option<ChannelId>,
     shell: bool,
+    /// Where players' runs are kept, if anywhere.
+    data: Option<PathBuf>,
 }
 
 impl std::fmt::Debug for Connection {
@@ -229,11 +287,44 @@ impl Connection {
                 queued: Arc::default(),
                 backlog_limit: BACKLOG_LIMIT,
                 start: Instant::now(),
+                history_file: None,
             })),
             input: Decoder::default(),
             channel: None,
             shell: false,
+            data: None,
         }
+    }
+
+    /// Loads the history of the player with `key` and keeps their runs
+    /// from now on, when the server keeps any.
+    fn identify(&self, key: &russh::keys::PublicKey) {
+        let Some(dir) = &self.data else { return };
+        let path = dir
+            .join("players")
+            .join(player_id(key))
+            .join("history.jsonl");
+        let mut s = lock(&self.screen);
+        let text = match std::fs::read_to_string(&path) {
+            Ok(text) => text,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => String::new(),
+            Err(e) => {
+                eprintln!("{}: {e}", path.display());
+                s.play
+                    .note("Your past runs could not be read; runs are not kept this time.".into());
+                return;
+            }
+        };
+        let (history, skipped) = root_cause_ui::History::parse(&text);
+        s.play.set_history(history);
+        if skipped > 0 {
+            eprintln!("{}: {skipped} lines did not read", path.display());
+            s.play.note(format!(
+                "{skipped} of your past runs did not read; runs are not kept this time."
+            ));
+            return;
+        }
+        s.history_file = Some(path);
     }
 
     /// Draws now, and keeps drawing on a timer while effects play.
@@ -308,15 +399,33 @@ impl Connection {
 impl Handler for Connection {
     type Error = russh::Error;
 
-    // A public game server: anyone may connect, no account needed.
+    // A public game server: anyone may play, no account needed. "none" is
+    // turned down only so that a client with a key offers it: the key is
+    // how the server knows a player again. A client without one gets in by
+    // keyboard-interactive with nothing to type.
     async fn auth_none(&mut self, _user: &str) -> Result<Auth, Self::Error> {
-        Ok(Auth::Accept)
+        Ok(Auth::Reject {
+            proceed_with_methods: Some(MethodSet::from(
+                &[MethodKind::PublicKey, MethodKind::KeyboardInteractive][..],
+            )),
+            partial_success: false,
+        })
     }
 
     async fn auth_publickey(
         &mut self,
         _user: &str,
-        _key: russh::server::VerifiedPublicKey<'_>,
+        key: russh::server::VerifiedPublicKey<'_>,
+    ) -> Result<Auth, Self::Error> {
+        self.identify(key.public_key);
+        Ok(Auth::Accept)
+    }
+
+    async fn auth_keyboard_interactive<'a>(
+        &'a mut self,
+        _user: &str,
+        _submethods: &str,
+        _response: Option<russh::server::Response<'a>>,
     ) -> Result<Auth, Self::Error> {
         Ok(Auth::Accept)
     }
@@ -462,6 +571,34 @@ mod tests {
         }
         conn.resize(cols, rows).unwrap();
         (conn, rx)
+    }
+
+    /// Feature p5-history: a finished run goes to the player's history
+    /// file as soon as the run ends.
+    #[test]
+    fn a_finished_run_is_kept_for_the_player() {
+        let (conn, _rx) = started(80, 24);
+        let path = std::env::temp_dir()
+            .join(format!("rc-ssh-history-{}", std::process::id()))
+            .join("history.jsonl");
+        let _ = std::fs::remove_file(&path);
+        lock(&conn.screen).history_file = Some(path.clone());
+        {
+            let mut s = lock(&conn.screen);
+            for _ in 0..20_000 {
+                if s.play.game().is_over() {
+                    break;
+                }
+                s.play.key(root_cause_ui::Key::Char('.'), || 0);
+            }
+            assert!(s.play.game().is_over(), "waiting is fatal");
+            // The next frame hands the run over.
+            s.draw().unwrap();
+        }
+        let text = std::fs::read_to_string(&path).unwrap();
+        let (history, skipped) = root_cause_ui::History::parse(&text);
+        assert_eq!((history.len(), skipped), (1, 0));
+        let _ = std::fs::remove_file(&path);
     }
 
     fn bytes(rx: &mut mpsc::UnboundedReceiver<Out>) -> usize {

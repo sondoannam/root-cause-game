@@ -8,6 +8,7 @@
 
 mod floors;
 mod fx;
+mod history;
 mod input;
 mod keymap;
 mod light;
@@ -20,6 +21,7 @@ mod view;
 mod walls;
 
 pub use fx::{Effect, Effects, FrameRate, Motion, SSH_FRAME_BUDGET, SWEEP_FRAMES};
+pub use history::{HISTORY_LEN, History, RunRecord};
 pub use input::{Command, Key, Mouse, MouseKind, command_for};
 pub use keymap::{Binding, Keymap, key_name};
 pub use log::{LOG_CAPACITY, Message, MessageLog};

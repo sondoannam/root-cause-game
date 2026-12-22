@@ -70,8 +70,18 @@ async fn play_over_ssh() {
         .await
         .unwrap();
     assert!(
-        session.authenticate_none("player").await.unwrap().success(),
-        "anyone may play"
+        !session.authenticate_none("player").await.unwrap().success(),
+        "none is turned down, so that a client with a key offers it"
+    );
+    assert!(
+        matches!(
+            session
+                .authenticate_keyboard_interactive_start("player", None)
+                .await
+                .unwrap(),
+            client::KeyboardInteractiveAuthResponse::Success
+        ),
+        "anyone may play, with nothing to type"
     );
     let mut channel = session.channel_open_session().await.unwrap();
     channel
@@ -144,4 +154,59 @@ async fn play_over_ssh() {
         }
     }
     assert!(closed, "q closes the session");
+}
+
+/// Feature p5-history: a player who connects with a key finds their runs
+/// again; the server keeps them under the key's fingerprint.
+#[tokio::test]
+async fn a_key_brings_your_runs_back() {
+    let dir = std::env::temp_dir().join(format!("rc-ssh-data-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let player = PrivateKey::random(&mut rand::rng(), Algorithm::Ed25519).unwrap();
+    let file = dir
+        .join("players")
+        .join(root_cause_ssh::player_id(player.public_key()))
+        .join("history.jsonl");
+    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+    std::fs::write(
+        &file,
+        concat!(
+            r#"{"date":1766400000,"seed":"KQ3M-7XTA","role":"SRE","severity":"SEV4","#,
+            r#""won":false,"depth":3,"killer":"a Race Condition","turns":412,"#,
+            r#""score":3500,"replay":"root-cause replay 1\nrules 11\nseed KQ3M-7XTA\nactions\nw\n"}"#,
+            "\n"
+        ),
+    )
+    .unwrap();
+
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let key = PrivateKey::random(&mut rand::rng(), Algorithm::Ed25519).unwrap();
+    let mut server = GameServer::new(Some(42)).with_data(dir.clone());
+    tokio::spawn(async move { server.run_on_socket(config(key), &listener).await });
+    let mut session = client::connect(Arc::new(client::Config::default()), addr, TrustAll)
+        .await
+        .unwrap();
+    let auth = session
+        .authenticate_publickey(
+            "player",
+            russh::keys::PrivateKeyWithHashAlg::new(Arc::new(player), None),
+        )
+        .await
+        .unwrap();
+    assert!(auth.success(), "a key is welcome");
+    let mut channel = session.channel_open_session().await.unwrap();
+    channel
+        .request_pty(true, "xterm-256color", 80, 24, 0, 0, &[])
+        .await
+        .unwrap();
+    channel.request_shell(true).await.unwrap();
+    let mut screen = Vec::new();
+    assert!(read_until(&mut channel, &mut screen, |s| s.contains("History")).await);
+    channel.data_bytes(&b"h"[..]).await.unwrap();
+    assert!(
+        read_until(&mut channel, &mut screen, |s| s.contains("KQ3M-7XTA")).await,
+        "the run kept for this key"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
 }

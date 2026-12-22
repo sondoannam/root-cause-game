@@ -54,6 +54,8 @@ pub struct GameView<'a> {
     seed_note: Option<&'a str>,
     /// The replay being watched, if one is.
     playback: Option<PlaybackState>,
+    /// The runs finished so far.
+    history: Option<&'a crate::History>,
 }
 
 impl<'a> GameView<'a> {
@@ -73,6 +75,7 @@ impl<'a> GameView<'a> {
             seed_entry: "",
             seed_note: None,
             playback: None,
+            history: None,
         }
     }
 
@@ -92,6 +95,7 @@ impl<'a> GameView<'a> {
             seed_entry: play.seed_entry(),
             seed_note: play.seed_note(),
             playback: play.playback(),
+            history: Some(play.history()),
             ..Self::new(play.game(), {
                 let mut p = Palette::scheme(palette.mode, play.options().colors);
                 p.crafted &= play.options().look == Look::Crafted;
@@ -202,7 +206,12 @@ impl<'a> GameView<'a> {
             )
         } else if let Mode::PickRole { .. } = self.mode {
             Span::styled(
-                " pick a role: arrows or 1-4, Enter starts, s sets the seed",
+                " pick a role: arrows or 1-4, Enter starts; s seed, h history",
+                Style::new().fg(p.player).add_modifier(Modifier::BOLD),
+            )
+        } else if let Mode::History { .. } = self.mode {
+            Span::styled(
+                " arrows pick a run: Enter watches it, s plays its seed, Esc goes back",
                 Style::new().fg(p.player).add_modifier(Modifier::BOLD),
             )
         } else if let Mode::EnterSeed { .. } = self.mode {
@@ -237,7 +246,10 @@ impl<'a> GameView<'a> {
         // off a 40-column screen.
         let before_run = matches!(
             self.mode,
-            Mode::Title { .. } | Mode::PickRole { .. } | Mode::EnterSeed { .. }
+            Mode::Title { .. }
+                | Mode::PickRole { .. }
+                | Mode::EnterSeed { .. }
+                | Mode::History { .. }
         );
         let line = if p.crafted && before_run {
             // No run yet: only the seed it will start from.
@@ -777,6 +789,93 @@ impl<'a> GameView<'a> {
         Paragraph::new(lines)
             .scroll((u16::try_from(scroll).unwrap_or(u16::MAX), 0))
             .render(area, buf);
+    }
+
+    /// The runs finished so far, newest first, one a line; the selected
+    /// one says more under the list.
+    fn render_history(&self, selected: usize, area: Rect, buf: &mut Buffer) {
+        ratatui::widgets::Clear.render(area, buf);
+        let p = self.palette;
+        let area = if p.crafted && area.width >= 30 && area.height >= 8 {
+            panel::frame(
+                buf,
+                area,
+                style::LineStyle::Round,
+                Style::new().fg(p.dim),
+                Some((
+                    "HISTORY",
+                    Style::new().fg(p.bug).add_modifier(Modifier::BOLD),
+                )),
+            )
+        } else {
+            area
+        };
+        let width = usize::from(area.width);
+        let height = usize::from(area.height);
+        let Some(history) = self.history.filter(|h| !h.is_empty()) else {
+            Paragraph::new(vec![
+                Line::styled(
+                    "No finished runs yet.",
+                    Style::new().fg(p.status).add_modifier(Modifier::BOLD),
+                ),
+                Line::styled(
+                    "Every run you finish is kept here, with its replay.",
+                    Style::new().fg(p.dim),
+                ),
+            ])
+            .render(area, buf);
+            return;
+        };
+        let mut lines = vec![Line::styled(
+            match history.len() {
+                1 => "1 run".to_string(),
+                n => format!("{n} runs, newest first"),
+            },
+            Style::new().fg(p.status).add_modifier(Modifier::BOLD),
+        )];
+        // The list scrolls to keep the selected run in sight, with room
+        // for the header and the two lines about it.
+        let rows = height.saturating_sub(4).max(1);
+        let first = selected.saturating_sub(rows - 1);
+        for (i, run) in history.newest_first().enumerate().skip(first).take(rows) {
+            let result = if run.won { "won " } else { "died" };
+            let text = format!(
+                " {}  {result}  depth {}  {:<8} {:>5} turns  {:>7}  {}",
+                run.day(),
+                run.depth,
+                run.role.as_deref().unwrap_or("-"),
+                run.turns,
+                thousands(run.score),
+                run.seed,
+            );
+            let text: String = text.chars().take(width).collect();
+            let color = if run.won { p.stairs } else { p.status };
+            let style = if i == selected {
+                Style::new()
+                    .fg(color)
+                    .add_modifier(Modifier::BOLD | Modifier::REVERSED)
+            } else {
+                Style::new().fg(color)
+            };
+            lines.push(Line::styled(text, style));
+        }
+        if let Some(run) = history.nth_newest(selected) {
+            lines.push(Line::raw(""));
+            let about = match &run.killer {
+                Some(killer) => format!("killed by {killer} at depth {}", run.depth),
+                None => "the Root Cause fixed".into(),
+            };
+            lines.extend(
+                wrap_words(
+                    &format!("{about}; Enter watches it, s plays seed {}", run.seed),
+                    width,
+                    0,
+                )
+                .into_iter()
+                .map(|l| Line::styled(l, Style::new().fg(p.dim))),
+            );
+        }
+        Paragraph::new(lines).render(area, buf);
     }
 
     /// The picker's lines, wrapped to `width`, and where the selected
@@ -1782,6 +1881,7 @@ impl GameView<'_> {
             Mode::PickRole { selected } | Mode::EnterSeed { selected } => {
                 self.render_roles(selected, screen, buf);
             }
+            Mode::History { selected } => self.render_history(selected, screen, buf),
             Mode::Title { selected, quit } => self.render_title(selected, quit, screen, buf),
             _ => {}
         }

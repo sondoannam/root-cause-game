@@ -6,7 +6,7 @@ mod server;
 
 pub use backend::RemoteBackend;
 pub use input::{Decoder, Input, MOUSE_OFF, MOUSE_ON, decode};
-pub use server::{Connection, GameServer};
+pub use server::{Connection, GameServer, player_id};
 
 use std::path::Path;
 use std::sync::Arc;

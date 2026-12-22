@@ -3,6 +3,13 @@
 One entry per session, newest first, five lines at most: what changed, what was
 verified and how, what is next.
 
+## 2026-12-22: phase 5, history
+
+- `p5-history`: the last 200 runs with replays, `h` on the title or in the
+  picker to list, watch or replay a seed; saved beside `keys.conf`, in the
+  browser's storage, and per SSH key with `root-cause-ssh --data DIR`.
+  Verified: unit, screen and SSH session tests. Next: `p5-daily`.
+
 ## 2026-12-22: phase 5, score
 
 - `p5-score`: wins rank first, then points (depth, kills, fixes, a win

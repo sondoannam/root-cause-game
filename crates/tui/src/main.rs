@@ -5,8 +5,9 @@
 //! back at the next start: `--keys FILE`, else `keys.conf` in
 //! `$XDG_CONFIG_HOME/root-cause`, `~/.config/root-cause` or, on Windows,
 //! `%APPDATA%\root-cause`. Options set on the options screen (`o`) go to
-//! `options.conf` in the same folder as the keys file, and every finished
-//! run's replay to `replays/` there. `--replay FILE` watches one.
+//! `options.conf` in the same folder as the keys file. Finished runs go to
+//! `history.jsonl` there (the last 200, replays inside), and each run's
+//! replay to `replays/` (the newest 200 files). `--replay FILE` watches one.
 
 use std::io;
 use std::path::{Path, PathBuf};
@@ -49,10 +50,13 @@ fn main() -> io::Result<()> {
     // lose whatever in it was still good.
     let keys = keys.filter(|path| load_keys(&mut play, path));
     let options = options.filter(|path| load_options(&mut play, path));
+    let history = keys.as_deref().map(|k| k.with_file_name("history.jsonl"));
+    let history = history.filter(|path| load_history(&mut play, path));
     let files = Files {
         keys: keys.as_deref(),
         options: options.as_deref(),
         replays: replays.as_deref(),
+        history: history.as_deref(),
     };
     ratatui::run(|terminal| {
         execute!(io::stdout(), EnableMouseCapture)?;
@@ -94,6 +98,40 @@ struct Files<'a> {
     keys: Option<&'a Path>,
     options: Option<&'a Path>,
     replays: Option<&'a Path>,
+    history: Option<&'a Path>,
+}
+
+/// Uses the history in `path`. Lines that do not read are skipped and the
+/// log says how many; then the file is not saved over, so they are not
+/// lost. Whether it may be saved over.
+fn load_history(play: &mut Play, path: &Path) -> bool {
+    let text = match std::fs::read_to_string(path) {
+        Ok(text) => text,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return true,
+        Err(e) => {
+            play.note(format!(
+                "{}: {e}; runs are not kept this time.",
+                path.display()
+            ));
+            return false;
+        }
+    };
+    let (history, skipped) = root_cause_ui::History::parse(&text);
+    play.set_history(history);
+    if skipped > 0 {
+        play.note(format!(
+            "{}: {skipped} runs did not read; the file is left as it is.",
+            path.display()
+        ));
+    }
+    skipped == 0
+}
+
+/// The wall clock, in seconds since 1970.
+fn now_secs() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs())
 }
 
 /// A session watching the replay in the file at `path`.
@@ -104,6 +142,34 @@ fn watch(path: &Path) -> Result<Play, String> {
         .map_err(|e| format!("{}: {e}", path.display()))
 }
 
+/// Replay files kept in the replays folder.
+const KEEP_REPLAYS: usize = 200;
+
+/// Deletes the oldest replay files in `dir` beyond `keep`. Only files this
+/// game wrote: names that start with a number and end in `.rcr`.
+fn prune_replays(dir: &Path, keep: usize) {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    let mut ours: Vec<(u64, PathBuf)> = entries
+        .filter_map(Result::ok)
+        .map(|e| e.path())
+        .filter_map(|path| {
+            let name = path.file_name()?.to_str()?;
+            let stem = name.strip_suffix(".rcr")?;
+            let secs = stem.split('-').next()?.parse().ok()?;
+            Some((secs, path))
+        })
+        .collect();
+    if ours.len() <= keep {
+        return;
+    }
+    ours.sort();
+    for (_, path) in &ours[..ours.len() - keep] {
+        let _ = std::fs::remove_file(path);
+    }
+}
+
 /// Saves a finished run's replay in `dir`, named by when it ended, its
 /// seed and its role, and says in the log where.
 fn keep_replay(play: &mut Play, dir: Option<&Path>, replay: &root_cause_core::Replay) {
@@ -111,9 +177,7 @@ fn keep_replay(play: &mut Play, dir: Option<&Path>, replay: &root_cause_core::Re
         play.note("This run's replay is not saved: there is no settings folder.".into());
         return;
     };
-    let secs = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |d| d.as_secs());
+    let secs = now_secs();
     let role = replay.role.map_or("none", |r| r.name()).to_lowercase();
     let name = format!(
         "{secs}-{}-{role}.rcr",
@@ -128,6 +192,7 @@ fn keep_replay(play: &mut Play, dir: Option<&Path>, replay: &root_cause_core::Re
         })
         .find(|p| !p.exists())
         .unwrap_or_else(|| dir.join(&name));
+    prune_replays(dir, KEEP_REPLAYS - 1);
     match save(&path, &replay.to_text()) {
         Ok(()) => play.note(format!(
             "Replay saved: {} (root-cause --replay FILE)",
@@ -205,8 +270,11 @@ fn run(
     let now_ms = || u64::try_from(start.elapsed().as_millis()).unwrap_or(u64::MAX);
     loop {
         play.tick(now_ms());
-        if let Some(replay) = play.take_finished_run() {
+        if let Some(replay) = play.take_finished_run(now_secs()) {
             keep_replay(&mut play, files.replays, &replay);
+        }
+        if let Some(text) = play.take_history_change() {
+            keep(&mut play, files.history, &text, "runs");
         }
         terminal.draw(|frame| {
             let view = GameView::of(&play, palette);

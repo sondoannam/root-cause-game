@@ -25,4 +25,4 @@ expression: picker_screen(&play).backend()
 "│                                                                              │"
 "│                                                                              │"
 "╰──────────────────────────────────────────────────────────────────────────────╯"
-" seed 0000-0007 │ pick a role: arrows or 1-4, Enter starts, s sets the seed     "
+" seed 0000-0007 │ pick a role: arrows or 1-4, Enter starts; s seed, h history   "

@@ -1,4 +1,4 @@
-//! `root-cause-ssh [--listen ADDR] [--host-key PATH] [--seed CODE]`
+//! `root-cause-ssh [--listen ADDR] [--host-key PATH] [--seed CODE] [--data DIR]`
 
 use std::net::SocketAddr;
 use std::path::PathBuf;
@@ -10,6 +10,7 @@ struct Args {
     listen: SocketAddr,
     host_key: PathBuf,
     seed: Option<u64>,
+    data: Option<PathBuf>,
 }
 
 fn parse(mut args: impl Iterator<Item = String>) -> Result<Args, String> {
@@ -17,12 +18,14 @@ fn parse(mut args: impl Iterator<Item = String>) -> Result<Args, String> {
         listen: SocketAddr::from(([127, 0, 0, 1], 2222)),
         host_key: PathBuf::from(".root-cause/ssh_host_ed25519_key"),
         seed: None,
+        data: None,
     };
     while let Some(arg) = args.next() {
         let mut value = || args.next().ok_or(format!("{arg} needs a value"));
         match arg.as_str() {
             "--listen" => out.listen = value()?.parse().map_err(|e| format!("--listen: {e}"))?,
             "--host-key" => out.host_key = PathBuf::from(value()?),
+            "--data" => out.data = Some(PathBuf::from(value()?)),
             "--seed" => {
                 out.seed = Some(
                     root_cause_core::seed::parse(&value()?).map_err(|e| format!("--seed: {e}"))?,
@@ -30,7 +33,7 @@ fn parse(mut args: impl Iterator<Item = String>) -> Result<Args, String> {
             }
             "-h" | "--help" => {
                 return Err("usage: root-cause-ssh [--listen 127.0.0.1:2222] \
-                            [--host-key PATH] [--seed CODE]"
+                            [--host-key PATH] [--seed CODE] [--data DIR]"
                     .into());
             }
             other => return Err(format!("unknown argument: {other} (try --help)")),
@@ -52,7 +55,9 @@ async fn main() -> std::io::Result<()> {
         args.listen.port(),
         args.listen.ip()
     );
-    GameServer::new(args.seed)
-        .run_on_address(config(key), args.listen)
-        .await
+    let mut server = GameServer::new(args.seed);
+    if let Some(dir) = args.data {
+        server = server.with_data(dir);
+    }
+    server.run_on_address(config(key), args.listen).await
 }
