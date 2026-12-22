@@ -13,7 +13,7 @@ use crate::style;
 impl GameView<'_> {
     /// `area` inside a round frame titled `title`, when there is room for
     /// one and the look is crafted.
-    fn board_frame(&self, title: &str, area: Rect, buf: &mut Buffer) -> Rect {
+    pub(super) fn board_frame(&self, title: &str, area: Rect, buf: &mut Buffer) -> Rect {
         ratatui::widgets::Clear.render(area, buf);
         let p = self.palette;
         if p.crafted && area.width >= 30 && area.height >= 8 {

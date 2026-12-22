@@ -1,0 +1,28 @@
+---
+source: crates/ui/src/play/staging.rs
+expression: screen(&play).backend()
+---
+"╭─ STAGING ────────────────────────────────────────────────────────────────────╮"
+"│ First time on call, Frontend?                                                │"
+"│                                                                              │"
+"│ Staging is a quiet floor before the incident: about two minutes that show    │"
+"│ how to move, fight, use a package and throw one. Dying there costs nothing;  │"
+"│ its stairs start your run.                                                   │"
+"│                                                                              │"
+"│ Move with the arrows or hjkl. Walk into a bug to hit it.                     │"
+"│                                                                              │"
+"│  Enter plays staging   s skips to depth 1                                    │"
+"│                                                                              │"
+"│                                                                              │"
+"│                                                                              │"
+"│                                                                              │"
+"│                                                                              │"
+"│                                                                              │"
+"│                                                                              │"
+"│                                                                              │"
+"│                                                                              │"
+"│                                                                              │"
+"│                                                                              │"
+"│                                                                              │"
+"╰──────────────────────────────────────────────────────────────────────────────╯"
+" seed 0000-0007 │ Enter plays staging, s skips it                               "

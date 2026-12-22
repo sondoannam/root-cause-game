@@ -10,6 +10,7 @@ use crate::options::{Options, Setting, Speed};
 
 mod board;
 mod playback;
+pub(crate) mod staging;
 pub use board::Seat;
 pub use playback::{PlaybackState, SPEEDS_MS};
 
@@ -18,6 +19,12 @@ pub use playback::{PlaybackState, SPEEDS_MS};
 pub enum Mode {
     /// Moving and fighting.
     Play,
+    /// Offering staging before a first run, as the role just picked:
+    /// Enter plays it, `s` or Esc skips straight to depth 1.
+    OfferStaging {
+        /// The role picked.
+        role: Role,
+    },
     /// Choosing an inventory slot with a letter.
     Menu(MenuPurpose),
     /// Choosing a direction for the item in a slot.
@@ -111,6 +118,8 @@ pub enum TitleItem {
     History,
     /// What each bug and item seen does.
     Codex,
+    /// Staging: the floor that teaches the basics, then a run.
+    Staging,
     /// The keys, where they can be changed.
     Keys,
     /// The options screen.
@@ -129,6 +138,7 @@ impl TitleItem {
                 Self::Daily,
                 Self::History,
                 Self::Codex,
+                Self::Staging,
                 Self::Keys,
                 Self::Options,
                 Self::Quit,
@@ -138,6 +148,7 @@ impl TitleItem {
                 Self::Daily,
                 Self::History,
                 Self::Codex,
+                Self::Staging,
                 Self::Keys,
                 Self::Options,
             ],
@@ -147,6 +158,7 @@ impl TitleItem {
                 Self::Board,
                 Self::History,
                 Self::Codex,
+                Self::Staging,
                 Self::Keys,
                 Self::Options,
                 Self::Quit,
@@ -157,6 +169,7 @@ impl TitleItem {
                 Self::Board,
                 Self::History,
                 Self::Codex,
+                Self::Staging,
                 Self::Keys,
                 Self::Options,
             ],
@@ -167,6 +180,7 @@ impl TitleItem {
     pub const fn label(self) -> &'static str {
         match self {
             Self::NewRun => "New run",
+            Self::Staging => "Staging",
             Self::Daily => "Daily",
             Self::Board => "Board",
             Self::History => "History",
@@ -181,6 +195,7 @@ impl TitleItem {
     pub const fn key(self) -> char {
         match self {
             Self::NewRun => 'n',
+            Self::Staging => 't',
             Self::Daily => 'd',
             Self::Board => 'b',
             Self::History => 'h',
@@ -364,6 +379,10 @@ pub struct Play {
     name_wanted: Option<String>,
     /// Why the name typed was refused.
     name_note: Option<String>,
+    /// Staging, while the session is in it.
+    staging: Option<staging::Coach>,
+    /// Whether the role picker was opened for staging, from the title.
+    staging_wanted: bool,
 }
 
 /// A run of the daily dungeon.
@@ -416,6 +435,8 @@ impl Play {
             name_entry: String::new(),
             name_wanted: None,
             name_note: None,
+            staging: None,
+            staging_wanted: false,
         }
     }
 
@@ -457,6 +478,10 @@ impl Play {
         let title = Mode::Title { selected, quit };
         match item {
             TitleItem::NewRun => self.mode = Mode::PickRole { selected: 0 },
+            TitleItem::Staging => {
+                self.staging_wanted = true;
+                self.mode = Mode::PickRole { selected: 0 };
+            }
             TitleItem::Daily if self.seat == Some(Seat::Unnamed) => {
                 self.back = title;
                 self.name_entry.clear();
@@ -1168,6 +1193,14 @@ impl Play {
                 Some(command) => self.handle(command, fresh_seed),
                 None => Flow::Continue,
             },
+            Mode::OfferStaging { role } => {
+                match key {
+                    Key::Enter => self.start_staging(role),
+                    Key::Esc | Key::Char('s') => self.start_as(role),
+                    _ => {}
+                }
+                Flow::Continue
+            }
             Mode::Menu(purpose) => {
                 self.mode = Mode::Play;
                 let Key::Char(c) = key else {
@@ -1252,7 +1285,7 @@ impl Play {
                     _ => None,
                 };
                 if let Some(role) = picked.and_then(|i| Role::ALL.get(i)) {
-                    self.start_as(*role);
+                    self.choose_role(*role);
                     return Flow::Continue;
                 }
                 if key == Key::Char('h') {
@@ -1401,6 +1434,28 @@ impl Play {
         self.log.record(&self.game, &events);
         self.effects.record(&self.game, &events);
         self.open_codex_pages();
+        if self.staging.is_some() {
+            self.staging_after(&events);
+        }
+    }
+
+    /// Whether this looks like the player's first time: never welcomed, and
+    /// no run in the history (a player from before the greeting, or over
+    /// SSH with their runs kept, is not new).
+    pub fn first_time(&self) -> bool {
+        !self.options.welcomed && self.history.is_empty()
+    }
+
+    /// Starts what picking `role` leads to: staging if the title asked for
+    /// it, the offer of staging before a first run, or the run.
+    fn choose_role(&mut self, role: Role) {
+        if std::mem::take(&mut self.staging_wanted) {
+            self.start_staging(role);
+        } else if self.first_time() && self.daily.is_none() {
+            self.mode = Mode::OfferStaging { role };
+        } else {
+            self.start_as(role);
+        }
     }
 
     /// Opens the codex pages for what the player sees now, and says so in
@@ -1544,6 +1599,21 @@ impl Play {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A session for a player who has played before: picking a role starts
+    /// the run, with no offer of staging.
+    fn choosing(seed: u64) -> Play {
+        let mut play = Play::choosing(seed);
+        play.options.welcomed = true;
+        play
+    }
+
+    /// The same, from the title screen.
+    fn titled(seed: u64) -> Play {
+        let mut play = Play::titled(seed);
+        play.options.welcomed = true;
+        play
+    }
     use root_cause_core::{Action, Dir, Pos};
 
     fn screen(play: &Play, w: u16, h: u16) -> ratatui::Terminal<ratatui::backend::TestBackend> {
@@ -2730,7 +2800,7 @@ mod tests {
         /// there; the daily is always SEV4.
         #[test]
         fn wins_open_harder_levels() {
-            let mut play = Play::choosing(3);
+            let mut play = choosing(3);
             play.key(Key::Right, || unreachable!());
             assert_eq!(play.severity(), Severity::Sev4, "nothing won yet");
             assert!(play.seed_note().unwrap().contains("SEV3"));
@@ -2773,7 +2843,7 @@ mod tests {
         /// run, and a harder run's end screen keeps its footer.
         #[test]
         fn the_level_shows_where_it_should() {
-            let mut play = Play::choosing(3);
+            let mut play = choosing(3);
             play.history.mark_won(Severity::Sev4);
             play.key(Key::Right, || unreachable!());
             let status = all_text(&play, 100, 24);
@@ -2813,7 +2883,7 @@ mod tests {
         /// them, `???` for the rest; the front end saves the pages once.
         #[test]
         fn the_codex_opens_as_you_see() {
-            let mut play = Play::titled(4);
+            let mut play = titled(4);
             play.key(Key::Char('c'), || unreachable!());
             assert_eq!(play.mode(), Mode::Codex { selected: 0 });
             let text = format!("{:?}", screen(&play, 80, 24).backend());
@@ -2911,7 +2981,7 @@ mod tests {
         /// marked once a role is picked; the next day is a new dungeon.
         #[test]
         fn one_attempt_a_day_counts() {
-            let mut play = Play::titled(1);
+            let mut play = titled(1);
             play.key(Key::Char('d'), || unreachable!());
             assert!(
                 matches!(play.mode(), Mode::Title { .. }),
@@ -3004,7 +3074,7 @@ mod tests {
         /// A session with two finished runs in its history: the golden SRE
         /// run on seed 3, then the one with no role on seed 7.
         fn two_runs() -> Play {
-            let mut play = Play::titled(5);
+            let mut play = titled(5);
             let golden = [
                 include_str!("../../sim/golden/0000-0003-sre.rcr"),
                 include_str!("../../sim/golden/0000-0007-none.rcr"),
@@ -3043,7 +3113,7 @@ mod tests {
         /// runs; Enter watches one, `s` plays its seed again, Esc goes back.
         #[test]
         fn the_history_screen() {
-            let mut fresh = Play::titled(1);
+            let mut fresh = titled(1);
             fresh.key(Key::Char('h'), || unreachable!());
             assert_eq!(fresh.mode(), Mode::History { selected: 0 });
             let text: String = screen(&fresh)
@@ -3104,7 +3174,7 @@ mod tests {
 
         #[test]
         fn the_title_screen_at_80x24_and_40x10() {
-            let play = Play::titled(7);
+            let play = titled(7);
             insta::assert_snapshot!("title_80x24", screen(&play, 80, 24).backend());
             insta::assert_snapshot!("title_40x10", screen(&play, 40, 10).backend());
         }
@@ -3125,6 +3195,8 @@ mod tests {
             assert!(play.take_options_change().is_none(), "nothing to save yet");
             play.key(Key::Enter, || unreachable!());
             play.key(Key::Enter, || unreachable!());
+            assert!(matches!(play.mode(), Mode::OfferStaging { .. }));
+            play.key(Key::Esc, || unreachable!());
             assert_eq!(play.mode(), Mode::Play);
             assert!(play.options().welcomed);
             let saved = play.take_options_change().expect("the greeting is saved");
@@ -3138,7 +3210,7 @@ mod tests {
 
         #[test]
         fn the_menu_works_by_key() {
-            let mut play = Play::titled(7);
+            let mut play = titled(7);
             assert_eq!(
                 play.mode(),
                 Mode::Title {
@@ -3150,20 +3222,20 @@ mod tests {
             assert_eq!(
                 play.mode(),
                 Mode::Title {
-                    selected: 6,
+                    selected: 7,
                     quit: true
                 }
             );
             assert_eq!(play.key(Key::Enter, || unreachable!()), Flow::Quit);
             // The options open from the title and close back to it.
-            let mut play = Play::titled(7);
+            let mut play = titled(7);
             play.key(Key::Char('o'), || unreachable!());
             assert_eq!(play.mode(), Mode::Options { selected: 0 });
             play.key(Key::Esc, || unreachable!());
             assert_eq!(
                 play.mode(),
                 Mode::Title {
-                    selected: 5,
+                    selected: 6,
                     quit: true
                 }
             );
@@ -3172,7 +3244,7 @@ mod tests {
             assert_eq!(
                 play.mode(),
                 Mode::Title {
-                    selected: 6,
+                    selected: 7,
                     quit: true
                 }
             );
@@ -3182,7 +3254,7 @@ mod tests {
             assert_eq!(
                 play.mode(),
                 Mode::Title {
-                    selected: 4,
+                    selected: 5,
                     quit: true
                 }
             );
@@ -3200,7 +3272,7 @@ mod tests {
         #[test]
         fn the_menu_works_by_mouse() {
             let area = Rect::new(0, 0, 80, 24);
-            let mut play = Play::titled(7);
+            let mut play = titled(7);
             let (rows, left, _) = crate::view::title_menu_rows(area);
             let at = |i: usize, kind| Mouse {
                 col: left + 4,
@@ -3218,7 +3290,7 @@ mod tests {
             play.mouse(at(0, MouseKind::Clicked), area);
             assert_eq!(play.mode(), Mode::PickRole { selected: 0 });
             // Off the menu, nothing happens.
-            let mut play = Play::titled(7);
+            let mut play = titled(7);
             play.mouse(
                 Mouse {
                     col: 0,
@@ -3243,9 +3315,9 @@ mod tests {
             for quit in [true, false] {
                 for (w, h) in [(40, 10), (80, 24), (114, 30), (114, 41), (200, 60)] {
                     let play = if quit {
-                        Play::titled(9)
+                        titled(9)
                     } else {
-                        Play::titled(9).without_quit()
+                        titled(9).without_quit()
                     };
                     let term = screen(&play, w, h);
                     let buf = term.backend().buffer();
@@ -3273,7 +3345,7 @@ mod tests {
 
         #[test]
         fn a_browser_tab_has_no_quit() {
-            let mut play = Play::titled(7).without_quit();
+            let mut play = titled(7).without_quit();
             assert_eq!(
                 play.mode(),
                 Mode::Title {
@@ -3281,12 +3353,12 @@ mod tests {
                     quit: false
                 }
             );
-            assert_eq!(TitleItem::menu(false, false).len(), 6);
+            assert_eq!(TitleItem::menu(false, false).len(), 7);
             play.key(Key::Up, || unreachable!());
             assert_eq!(
                 play.mode(),
                 Mode::Title {
-                    selected: 5,
+                    selected: 6,
                     quit: false
                 }
             );
@@ -3378,13 +3450,13 @@ mod tests {
 
         #[test]
         fn the_title_log_scrolls_unless_still() {
-            let mut play = with_motion(Play::titled(5), Motion::Full);
+            let mut play = with_motion(titled(5), Motion::Full);
             assert!(play.is_animating());
             play.tick(0);
             let first = rows(&play)[0].clone();
             play.tick(1600);
             assert_ne!(rows(&play)[0], first, "a line on after 1.6 s");
-            let mut still = with_motion(Play::titled(5), Motion::Still);
+            let mut still = with_motion(titled(5), Motion::Still);
             assert!(!still.is_animating());
             still.tick(0);
             let before = rows(&still);
@@ -3466,7 +3538,7 @@ mod tests {
         /// again after it, with the last pick first.
         #[test]
         fn the_picker_starts_the_run_as_the_chosen_role() {
-            let mut play = Play::choosing(7);
+            let mut play = choosing(7);
             assert_eq!(play.mode(), Mode::PickRole { selected: 0 });
             insta::assert_snapshot!("role_picker", picker_screen(&play).backend());
             play.key(Key::Down, || unreachable!());
@@ -3489,13 +3561,13 @@ mod tests {
         /// with a cursor first.
         #[test]
         fn the_skill_key_uses_the_skill() {
-            let mut play = Play::choosing(7);
+            let mut play = choosing(7);
             play.key(Key::Char('2'), || unreachable!());
             play.key(Key::Char('s'), || unreachable!());
             assert!(play.game().retry_armed());
             assert!(last_row(&play).contains("Retry 29"), "{}", last_row(&play));
 
-            let mut play = Play::choosing(7);
+            let mut play = choosing(7);
             play.key(Key::Char('1'), || unreachable!());
             play.key(Key::Char('s'), || unreachable!());
             assert!(matches!(play.mode(), Mode::Swap { .. }));
@@ -3507,7 +3579,7 @@ mod tests {
         /// A click on the picker leaves it open: only a role starts the run.
         #[test]
         fn a_click_on_the_picker_picks_nothing() {
-            let mut play = Play::choosing(7);
+            let mut play = choosing(7);
             play.mouse(
                 crate::input::Mouse {
                     col: 10,
@@ -3530,7 +3602,7 @@ mod tests {
                     play.key(Key::Char(c), || unreachable!());
                 }
             };
-            let mut play = Play::choosing(7);
+            let mut play = choosing(7);
             assert!(
                 last_row(&play).contains("seed 0000-0007"),
                 "{}",
@@ -3568,7 +3640,7 @@ mod tests {
             assert_eq!(play.game().seed(), want);
             // The same dungeon as a session started from that seed: what a
             // terminal, SSH and the web each do with `--seed` or the picker.
-            let mut direct = Play::choosing(want);
+            let mut direct = choosing(want);
             direct.key(Key::Char('2'), || unreachable!());
             assert_eq!(direct.game().player_pos(), play.game().player_pos());
             let map = |p: &Play| {
@@ -3590,7 +3662,7 @@ mod tests {
         /// read by moving the selection.
         #[test]
         fn the_picker_fits_the_smallest_screen() {
-            let mut play = Play::choosing(7);
+            let mut play = choosing(7);
             for (i, role) in Role::ALL.iter().enumerate() {
                 assert_eq!(play.mode(), Mode::PickRole { selected: i });
                 let palette = crate::Palette::new(crate::ColorMode::TrueColor);
@@ -3618,7 +3690,7 @@ mod tests {
             keymap
                 .bind(Binding::Move(root_cause_core::Dir::E), Key::Char('s'))
                 .unwrap();
-            let mut play = Play::choosing(7);
+            let mut play = choosing(7);
             play.set_keymap(keymap);
             play.key(Key::Char('1'), || unreachable!());
             play.key(Key::Char('z'), || unreachable!());

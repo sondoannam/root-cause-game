@@ -581,7 +581,7 @@
         "skipping goes straight to depth 1",
         "snapshots of each step"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "p6-telemetry",

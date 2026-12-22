@@ -112,6 +112,13 @@ async fn play_over_ssh() {
         "a typed seed code over SSH"
     );
     channel.data_bytes(&b"2"[..]).await.unwrap();
+    // A new guest is offered staging first (feature p6-staging); s skips
+    // straight to depth 1.
+    assert!(
+        read_until(&mut channel, &mut screen, |s| s.contains("skips to depth")).await,
+        "staging offered over SSH"
+    );
+    channel.data_bytes(&b"s"[..]).await.unwrap();
     assert!(
         read_until(&mut channel, &mut screen, |s| s.contains("turn 0")
             && s.contains('@')

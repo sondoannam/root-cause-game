@@ -21,6 +21,7 @@ use crate::{floors, style, walls};
 
 mod board;
 mod panel;
+mod staging;
 mod title;
 
 /// Smallest area the game screen draws into. Smaller areas get a message.
@@ -71,6 +72,8 @@ pub struct GameView<'a> {
     name_entry: &'a str,
     /// Why the name typed was refused.
     name_note: Option<&'a str>,
+    /// The staging hint to show on the status line, while in staging.
+    staging_hint: Option<String>,
 }
 
 impl<'a> GameView<'a> {
@@ -98,6 +101,7 @@ impl<'a> GameView<'a> {
             boards: &[],
             name_entry: "",
             name_note: None,
+            staging_hint: None,
         }
     }
 
@@ -125,6 +129,7 @@ impl<'a> GameView<'a> {
             boards: play.boards(),
             name_entry: play.name_entry(),
             name_note: play.name_note(),
+            staging_hint: play.staging_hint(),
             ..Self::new(play.game(), {
                 let mut p = Palette::scheme(palette.mode, play.options().colors);
                 p.crafted &= play.options().look == Look::Crafted;
@@ -230,6 +235,7 @@ impl<'a> GameView<'a> {
             )
         } else if let Mode::Title { .. } = self.mode
             && self.options.is_some_and(|o| !o.welcomed)
+            && self.history.is_none_or(crate::History::is_empty)
         {
             Span::styled(
                 " new here? Enter starts a run, and ? in it lists the keys",
@@ -280,6 +286,16 @@ impl<'a> GameView<'a> {
                 format!(" {name}: which direction? Esc cancels"),
                 Style::new().fg(p.player).add_modifier(Modifier::BOLD),
             )
+        } else if let Mode::OfferStaging { .. } = self.mode {
+            Span::styled(
+                " Enter plays staging, s skips it",
+                Style::new().fg(p.player).add_modifier(Modifier::BOLD),
+            )
+        } else if let (Mode::Play, Some(hint)) = (self.mode, &self.staging_hint) {
+            Span::styled(
+                format!(" {hint}"),
+                Style::new().fg(p.player).add_modifier(Modifier::BOLD),
+            )
         } else if self.game.is_over() && self.game.is_replayable() {
             Span::styled(
                 " r: replay  any key: new run",
@@ -298,6 +314,7 @@ impl<'a> GameView<'a> {
         let before_run = matches!(
             self.mode,
             Mode::Title { .. }
+                | Mode::OfferStaging { .. }
                 | Mode::PickRole { .. }
                 | Mode::EnterSeed { .. }
                 | Mode::History { .. }
@@ -309,6 +326,13 @@ impl<'a> GameView<'a> {
             // No run yet: only the seed it will start from.
             Line::from(vec![
                 Span::styled(format!(" {} ", self.seed_segment()), Style::new().fg(p.dim)),
+                Span::styled("│", Style::new().fg(p.dim)),
+                hints,
+            ])
+        } else if matches!(self.mode, Mode::Play) && self.staging_hint.is_some() {
+            // A staging hint needs the room more than the turn count does.
+            Line::from(vec![
+                Span::styled(format!(" HP {}/{max_hp} ", hp.max(0)), hp_style),
                 Span::styled("│", Style::new().fg(p.dim)),
                 hints,
             ])
@@ -966,6 +990,10 @@ impl<'a> GameView<'a> {
     /// What the status line says about the seed: its code, or that this is
     /// the daily, and whether it counts.
     fn seed_segment(&self) -> String {
+        // Staging has no seed worth naming.
+        if self.game.is_staging() && matches!(self.mode, Mode::Play) {
+            return "staging".into();
+        }
         let seed = match self.daily {
             Some(d) if d.practice => format!("daily {} practice", day_label(d.day)),
             Some(d) => format!("daily {}", day_label(d.day)),
@@ -1427,7 +1455,11 @@ impl<'a> GameView<'a> {
         bugs.sort_by_key(|(_, e)| e.pos.chebyshev(player));
         let layer = self.game.layer();
         let mut lines = vec![Line::styled(
-            format!("{} {}/{MAX_DEPTH}", layer.name(), layer.depth()),
+            if self.game.is_staging() {
+                "Staging".to_string()
+            } else {
+                format!("{} {}/{MAX_DEPTH}", layer.name(), layer.depth())
+            },
             Style::new().fg(p.player).add_modifier(Modifier::BOLD),
         )];
         if let Some(turns) = self.game.timeout_in() {
@@ -2130,6 +2162,7 @@ impl GameView<'_> {
             Mode::EnterName => self.render_name(screen, buf),
             Mode::Codex { selected } => self.render_codex(selected, screen, buf),
             Mode::Title { selected, quit } => self.render_title(selected, quit, screen, buf),
+            Mode::OfferStaging { role } => self.render_offer(role, screen, buf),
             _ => {}
         }
     }

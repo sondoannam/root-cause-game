@@ -163,7 +163,11 @@ impl GameView<'_> {
         let g = |mask| walls::glyph(mask, lines).to_string();
         let (left, right) = (area.left(), area.right() - 1);
         let bottom = area.bottom() - 1;
-        let title = format!("{} {}/{MAX_DEPTH}", layer.name(), layer.depth());
+        let title = if game.is_staging() {
+            "Staging".to_string()
+        } else {
+            format!("{} {}/{MAX_DEPTH}", layer.name(), layer.depth())
+        };
         let inner = frame(
             buf,
             area,

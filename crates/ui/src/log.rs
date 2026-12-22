@@ -207,6 +207,9 @@ impl MessageLog {
                     self.push(format!("You descend to the {layer}, depth {depth}."), false);
                 }
                 Event::NoStairsHere => self.push("There are no stairs here.".into(), false),
+                Event::LeftStaging => {
+                    self.push("Staging done. The incident is live: depth 1.".into(), false);
+                }
                 Event::DoorShut { at, kind } if seen(at) => self.push(
                     match kind {
                         DoorKind::RateLimit => "429 Too Many Requests: a door slams shut.".into(),

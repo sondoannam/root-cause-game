@@ -77,12 +77,16 @@ fn wide(area: Rect, rows: u16) -> bool {
 }
 
 /// Rows from the top of the name to the first menu item: the logo's three
-/// rows, a line under it and a gap when wide; else the name and a gap, or
-/// on a screen too short for the gap, the name alone.
+/// rows, a line under it and a gap when wide; else the name and a gap; on a
+/// screen too short for the gap, the name alone; and on one too short for
+/// that, no name, so every item of the menu still shows.
 fn lead(area: Rect, rows: u16) -> u16 {
+    let room = area.height.saturating_sub(1);
     if wide(area, rows) {
         6
-    } else if area.height.saturating_sub(1) < rows + 3 {
+    } else if room < rows + 1 {
+        0
+    } else if room < rows + 3 {
         1
     } else {
         3
@@ -160,7 +164,7 @@ impl GameView<'_> {
             clear_row(buf, y0 + 3, center(tw).saturating_sub(1), tw + 2);
             Line::styled(tagline, Style::new().fg(p.dim))
                 .render(Rect::new(center(tw), y0 + 3, tw, 1), buf);
-        } else {
+        } else if lead > 0 {
             let text = "ROOT CAUSE";
             let w = u16::try_from(text.len()).unwrap_or(0);
             let y = first - lead.min(2);
@@ -207,10 +211,10 @@ mod tests {
         for (w, h) in [(40, 10), (80, 10), (80, 11), (80, 14), (80, 24), (120, 40)] {
             let area = Rect::new(0, 0, w, h);
             let (rows, left, right) = menu_rows(area, true, false);
-            assert_eq!(rows.len(), 7);
+            assert_eq!(rows.len(), 8);
             assert!(rows.iter().all(|y| *y < h - 1), "{w}x{h}");
             let (rows, _, _) = menu_rows(area, true, true);
-            assert_eq!(rows.len(), 8, "with the board");
+            assert_eq!(rows.len(), 9, "with the board");
             assert!(rows.iter().all(|y| *y < h - 1), "{w}x{h} with the board");
             assert!(rows.iter().all(|y| *y < h - 1), "{w}x{h}");
             assert!(right <= w && left < right);

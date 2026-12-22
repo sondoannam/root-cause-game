@@ -657,6 +657,34 @@ mod tests {
     }
 
     #[test]
+    fn the_bot_clears_staging_on_every_role() {
+        for role in Role::ALL {
+            for explore in [false, true] {
+                let mut game = Game::staging(role);
+                let mut left = false;
+                for _ in 0..1_000 {
+                    if game.is_over() {
+                        break;
+                    }
+                    let events = game.apply(choose(&game, explore));
+                    if events.contains(&root_cause_core::Event::LeftStaging) {
+                        left = true;
+                        break;
+                    }
+                }
+                assert!(
+                    left,
+                    "{} (explore {explore}) did not clear staging: {:?} at {:?}, turn {}",
+                    role.name(),
+                    game.outcome(),
+                    game.player_pos(),
+                    game.turn()
+                );
+            }
+        }
+    }
+
+    #[test]
     fn runs_are_reproducible() {
         let a = play(3, 2_000, false, None);
         let b = play(3, 2_000, false, None);

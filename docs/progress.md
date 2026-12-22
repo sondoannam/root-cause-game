@@ -3,6 +3,14 @@
 One entry per session, newest first, five lines at most: what changed, what was
 verified and how, what is next.
 
+## 2026-12-22: phase 6, staging
+
+- `p6-staging`: depth 0, a fixed floor offered after the first role pick
+  (`t` on the title any time): walk, a NullPointer, a Hotfix, a Malware to
+  throw, the stairs. Hints after five turns without progress; a death restarts
+  it. Verified: bot clears it on every role, a scripted new player using only
+  hinted keys reaches depth 1. Next: `p6-telemetry`.
+
 ## 2026-12-22: phase 6, first run
 
 - `p6-first-run`: `--help` and `--version` on every binary print and exit 0;

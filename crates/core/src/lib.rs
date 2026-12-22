@@ -26,6 +26,7 @@ pub mod role;
 pub mod score;
 pub mod seed;
 pub mod severity;
+pub mod staging;
 pub mod travel;
 
 pub use door::{Door, DoorKind};

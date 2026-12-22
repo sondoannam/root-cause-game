@@ -481,6 +481,9 @@ pub enum Event {
     },
     /// The player tried to descend away from the stairs. Costs no turn.
     NoStairsHere,
+    /// The player took staging's stairs: staging is done, and the front end
+    /// starts the run at depth 1.
+    LeftStaging,
     /// A player turn finished.
     TurnEnded {
         /// Turns completed so far.
@@ -946,6 +949,59 @@ impl Game {
     /// A new run as `role` at `severity`.
     pub fn new_run_as_at(seed: u64, role: Role, severity: Severity) -> Self {
         let mut game = Self::new_run_at(seed, severity);
+        game.give_kit(role);
+        game
+    }
+
+    /// Staging as `role`: depth 0, the hand-built floor of
+    /// [`crate::staging`], with the role's kit. Its stairs do not descend:
+    /// they end staging with [`Event::LeftStaging`], and the front end
+    /// starts the run. Never replayable.
+    pub fn staging(role: Role) -> Self {
+        let (map, start) = Map::parse(crate::staging::MAP).unwrap_or_else(|_| {
+            // The map is a constant that a test parses; this cannot happen.
+            (Map::filled(3, 3, Tile::Floor), Pos::new(1, 1))
+        });
+        let mut game = Self::new(0, map, start);
+        game.depth = 0;
+        game.give_kit(role);
+        game.entities.insert(Entity::new(
+            Kind::NullPointer,
+            crate::staging::POINTER,
+            Ai::Blink {
+                charge: 0,
+                target: None,
+            },
+        ));
+        let mut sleeper = Entity::new(
+            Kind::NullPointer,
+            crate::staging::SLEEPER,
+            Ai::Blink {
+                charge: 0,
+                target: None,
+            },
+        );
+        sleeper.asleep = true;
+        game.entities.insert(sleeper);
+        for (at, package) in [
+            (crate::staging::HOTFIX, PackageKind::Hotfix),
+            (crate::staging::MALWARE, PackageKind::Malware),
+        ] {
+            game.items.insert(at, ItemKind::Package(package));
+            game.identified[package.index()] = true;
+        }
+        game.update_sight();
+        game
+    }
+
+    /// Whether this is staging, depth 0.
+    pub const fn is_staging(&self) -> bool {
+        self.depth == 0
+    }
+
+    /// Gives the player `role` and its kit.
+    fn give_kit(&mut self, role: Role) {
+        let game = self;
         game.role = Some(role);
         match role {
             Role::Frontend => {
@@ -978,7 +1034,6 @@ impl Game {
                 }
             }
         }
-        game
     }
 
     /// The run's role, if it has one.
@@ -2656,6 +2711,11 @@ impl Game {
     }
 
     fn descend(&mut self, events: &mut Vec<Event>) {
+        // Staging's stairs end staging; the front end starts the run.
+        if self.is_staging() {
+            events.push(Event::LeftStaging);
+            return;
+        }
         // The last depth has no stairs, only the Root Cause; this is for
         // hand-made maps.
         if self.depth >= MAX_DEPTH {
@@ -4475,6 +4535,66 @@ mod tests {
 
     fn add(game: &mut Game, kind: Kind, pos: Pos, ai: Ai) -> EntityId {
         game.entities.insert(Entity::new(kind, pos, ai))
+    }
+
+    #[test]
+    fn staging_is_a_fixed_floor_whose_stairs_end_it() {
+        for role in Role::ALL {
+            let game = Game::staging(role);
+            assert!(game.is_staging());
+            assert_eq!(game.depth(), 0);
+            assert_eq!(game.role(), Some(role));
+            assert!(!game.is_replayable(), "staging is never replayed");
+            assert_eq!(game.player_pos(), Pos::new(1, 4));
+            assert_eq!(
+                game.map().tile(Pos::new(43, 4)),
+                Tile::StairsDown,
+                "the stairs at the far end"
+            );
+            // The same floor every time, and the same as itself.
+            assert_eq!(
+                Game::staging(role).items().collect::<Vec<_>>(),
+                game.items().collect::<Vec<_>>()
+            );
+            let items: Vec<_> = game.items().collect();
+            assert!(items.contains(&(
+                crate::staging::HOTFIX,
+                ItemKind::Package(PackageKind::Hotfix)
+            )));
+            assert!(
+                game.item_name(ItemKind::Package(PackageKind::Hotfix))
+                    .contains("(hotfix)")
+            );
+            assert!(
+                game.item_name(ItemKind::Package(PackageKind::Malware))
+                    .contains("(malware)")
+            );
+            let bugs: Vec<_> = game
+                .entities
+                .values()
+                .filter(|e| e.kind == Kind::NullPointer)
+                .map(|e| (e.pos, e.asleep))
+                .collect();
+            assert_eq!(
+                bugs,
+                vec![
+                    (crate::staging::POINTER, false),
+                    (crate::staging::SLEEPER, true)
+                ]
+            );
+        }
+        // Walk the corridor and the rooms to the stairs with nobody about.
+        let mut game = Game::staging(Role::Backend);
+        let player = game.player;
+        game.entities.retain(|id, _| id == player);
+        for _ in 0..42 {
+            game.apply(Action::Move(Dir::E));
+        }
+        assert_eq!(game.player_pos(), Pos::new(43, 4));
+        let events = game.apply(Action::Descend);
+        assert!(events.contains(&Event::LeftStaging));
+        assert_eq!(game.depth(), 0, "the front end starts the run");
+        assert!(!game.is_over());
     }
 
     #[test]
