@@ -15,4 +15,4 @@ expression: draw(&play).backend()
 " 02:14:15 ERROR connection p     q  Quit                                        "
 " 02:14:16 WARN  queue depth                                                     "
 " 02:14:20 ERROR deadlock detected on table orders                               "
-" seed 0000-0005 │ arrows and Enter, or the key beside each item                 "
+" seed 0000-0005 │ new here? Enter starts a run, and ? in it lists the keys      "

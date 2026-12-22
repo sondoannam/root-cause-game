@@ -71,6 +71,9 @@ pub struct Options {
     pub colors: Scheme,
     /// How much craft goes into the look.
     pub look: Look,
+    /// Whether the player has started a run before. Not on the screen: the
+    /// title greets a first-time player until their first run starts.
+    pub welcomed: bool,
 }
 
 /// One line of the options screen.
@@ -180,6 +183,9 @@ impl Options {
         for s in Setting::ALL {
             text.push_str(&format!("{} = {}\n", s.name(), self.value(s)));
         }
+        if self.welcomed {
+            text.push_str("welcomed = yes\n");
+        }
         text
     }
 
@@ -197,6 +203,14 @@ impl Options {
                 .split_once('=')
                 .ok_or_else(|| at("expected `setting = choice`".into()))?;
             let (name, value) = (name.trim(), value.trim());
+            if name == "welcomed" {
+                options.welcomed = match value {
+                    "yes" => true,
+                    "no" => false,
+                    _ => return Err(at("welcomed is yes or no".into())),
+                };
+                continue;
+            }
             let setting = Setting::ALL
                 .into_iter()
                 .find(|s| s.name() == name)
@@ -226,6 +240,11 @@ mod tests {
         o.look = Look::Plain;
         assert_eq!(Options::parse(&o.to_text()), Ok(o));
         assert_eq!(Options::parse(""), Ok(Options::default()));
+        o.welcomed = true;
+        assert!(o.to_text().contains("welcomed = yes"));
+        assert_eq!(Options::parse(&o.to_text()), Ok(o));
+        assert!(!Options::default().to_text().contains("welcomed"));
+        assert!(Options::parse("welcomed = maybe").is_err());
     }
 
     #[test]

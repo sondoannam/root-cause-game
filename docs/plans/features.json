@@ -568,7 +568,7 @@
         "--version prints the workspace version",
         "help text snapshots"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "p6-staging",

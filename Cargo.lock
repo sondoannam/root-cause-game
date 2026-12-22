@@ -2062,6 +2062,7 @@ dependencies = [
 name = "root-cause-gallery"
 version = "0.0.0"
 dependencies = [
+ "insta",
  "ratatui",
  "root-cause-core",
  "root-cause-ui",
@@ -2071,6 +2072,7 @@ dependencies = [
 name = "root-cause-sim"
 version = "0.0.0"
 dependencies = [
+ "insta",
  "root-cause-core",
 ]
 
@@ -2078,6 +2080,7 @@ dependencies = [
 name = "root-cause-ssh"
 version = "0.0.0"
 dependencies = [
+ "insta",
  "rand 0.10.5",
  "ratatui",
  "root-cause-core",
@@ -2090,6 +2093,7 @@ dependencies = [
 name = "root-cause-tui"
 version = "0.0.0"
 dependencies = [
+ "insta",
  "ratatui",
  "root-cause-core",
  "root-cause-ui",

@@ -15,3 +15,6 @@ ratatui = { version = "0.30", default-features = false, features = ["std"] }
 
 [lints]
 workspace = true
+
+[dev-dependencies]
+insta = "1"

@@ -18,6 +18,7 @@ use std::process::ExitCode;
 use ratatui::Terminal;
 use ratatui::backend::TestBackend;
 use ratatui::style::{Color, Modifier};
+use root_cause_core::cli::{Parsed, version_line};
 use root_cause_core::{Action, Dir, Game, Kind, MAX_DEPTH, Outcome, Pos};
 use root_cause_ui::{ColorMode, Command, GameView, Key, Motion, Options, Palette, Play};
 
@@ -28,14 +29,29 @@ struct Args {
     mode: ColorMode,
 }
 
-fn parse_args() -> Result<Args, String> {
+/// What `--help` prints.
+const HELP: &str = "\
+The Root Cause screenshot gallery: draws every screen to cell files.
+
+usage: root-cause-gallery [--out DIR] [--size WxH] [--mode truecolor|256|16]
+
+  --out DIR       where the files go (default target/gallery)
+  --size WxH      the screen size (default 100x30)
+  --mode MODE     the color mode: truecolor, 256 or 16
+  -h, --help      print this and stop
+  -V, --version   print the version and stop";
+
+fn parse_args() -> Result<Parsed<Args>, String> {
+    parse(std::env::args().skip(1))
+}
+
+fn parse(mut it: impl Iterator<Item = String>) -> Result<Parsed<Args>, String> {
     let mut args = Args {
         out: PathBuf::from("target/gallery"),
         width: 100,
         height: 30,
         mode: ColorMode::TrueColor,
     };
-    let mut it = std::env::args().skip(1);
     while let Some(arg) = it.next() {
         match arg.as_str() {
             "--out" => args.out = it.next().ok_or("--out needs a directory")?.into(),
@@ -53,21 +69,21 @@ fn parse_args() -> Result<Args, String> {
                     _ => return Err("--mode: truecolor, 256 or 16".into()),
                 }
             }
-            "-h" | "--help" => {
-                return Err(
-                    "usage: root-cause-gallery [--out DIR] [--size WxH] [--mode truecolor|256|16]"
-                        .into(),
-                );
-            }
-            other => return Err(format!("unknown argument: {other}")),
+            "-h" | "--help" => return Ok(Parsed::Print(HELP.into())),
+            "-V" | "--version" => return Ok(Parsed::Print(version_line("root-cause-gallery"))),
+            other => return Err(format!("unknown argument: {other} (try --help)")),
         }
     }
-    Ok(args)
+    Ok(Parsed::Run(args))
 }
 
 fn main() -> ExitCode {
     let args = match parse_args() {
-        Ok(args) => args,
+        Ok(Parsed::Run(args)) => args,
+        Ok(Parsed::Print(text)) => {
+            println!("{text}");
+            return ExitCode::SUCCESS;
+        }
         Err(message) => {
             eprintln!("{message}");
             return ExitCode::from(2);
@@ -404,4 +420,22 @@ fn dump(play: &Play, args: &Args) -> String {
         }
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn help_and_version_print_and_stop() {
+        let parse_list = |list: &[&str]| parse(list.iter().map(|s| (*s).to_string()));
+        assert!(matches!(parse_list(&["--help"]), Ok(Parsed::Print(text)) if text == HELP));
+        assert!(matches!(
+            parse_list(&["-V"]),
+            Ok(Parsed::Print(text))
+                if text == format!("root-cause-gallery {}", env!("CARGO_PKG_VERSION"))
+        ));
+        assert!(matches!(parse_list(&["--size", "80x24"]), Ok(Parsed::Run(a)) if a.width == 80));
+        insta::assert_snapshot!("help", HELP);
+    }
 }

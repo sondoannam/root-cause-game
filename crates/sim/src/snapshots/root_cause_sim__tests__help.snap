@@ -1,0 +1,21 @@
+---
+source: crates/sim/src/main.rs
+expression: HELP
+---
+The Root Cause bot: plays many runs and reports how they went.
+
+usage: root-cause-sim [--runs N] [--first-seed S] [--max-turns T] [--explore]
+                      [--role frontend|backend|sre|data|all]
+                      [--severity SEV4|SEV3|SEV2|SEV1] [--record DIR] [-v]
+
+  --runs N          how many runs, on seeds S, S+1, ... (default 100)
+  --first-seed S    the first seed (default 0)
+  --max-turns T     stop a run after T turns (default 5000)
+  --explore         see only what a player would, and auto-explore;
+                    without it the bot sees the whole map
+  --role ROLE       play one role, or all four in turn
+  --severity LEVEL  play at this severity
+  --record DIR      save each run's replay in DIR
+  -v, --verbose     a line for every run
+  -h, --help        print this and stop
+  -V, --version     print the version and stop
