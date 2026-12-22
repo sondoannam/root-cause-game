@@ -1,4 +1,4 @@
-//! `root-cause-ssh [--listen ADDR] [--host-key PATH] [--seed N]`
+//! `root-cause-ssh [--listen ADDR] [--host-key PATH] [--seed CODE]`
 
 use std::net::SocketAddr;
 use std::path::PathBuf;
@@ -23,10 +23,14 @@ fn parse(mut args: impl Iterator<Item = String>) -> Result<Args, String> {
         match arg.as_str() {
             "--listen" => out.listen = value()?.parse().map_err(|e| format!("--listen: {e}"))?,
             "--host-key" => out.host_key = PathBuf::from(value()?),
-            "--seed" => out.seed = Some(value()?.parse().map_err(|e| format!("--seed: {e}"))?),
+            "--seed" => {
+                out.seed = Some(
+                    root_cause_core::seed::parse(&value()?).map_err(|e| format!("--seed: {e}"))?,
+                );
+            }
             "-h" | "--help" => {
                 return Err("usage: root-cause-ssh [--listen 127.0.0.1:2222] \
-                            [--host-key PATH] [--seed N]"
+                            [--host-key PATH] [--seed CODE]"
                     .into());
             }
             other => return Err(format!("unknown argument: {other} (try --help)")),

@@ -35,6 +35,7 @@ mod browser {
             "ArrowRight" => Key::Right,
             "Escape" => Key::Esc,
             "Enter" => Key::Enter,
+            "Backspace" => Key::Backspace,
             _ => {
                 let mut chars = key.chars();
                 match (chars.next(), chars.next()) {
@@ -115,9 +116,15 @@ mod browser {
         move |e| io::Error::other(format!("{context}: {e:?}"))
     }
 
+    /// A seed with a code for a new run, from the clock; the core itself
+    /// never reads one.
+    fn fresh_seed() -> u64 {
+        root_cause_core::seed::from_entropy(web_sys::js_sys::Date::now().to_bits())
+    }
+
     pub fn run() -> io::Result<()> {
-        // A fresh seed per page load; the core itself never reads a clock.
-        let seed = web_sys::js_sys::Date::now().to_bits();
+        // A fresh seed per page load.
+        let seed = fresh_seed();
         let play = Rc::new(RefCell::new(Play::titled(seed).without_quit()));
         // Keys changed on the help screen are kept in the browser's storage.
         let storage = web_sys::window().and_then(|w| w.local_storage().ok().flatten());
@@ -171,7 +178,7 @@ mod browser {
                     return;
                 }
                 event.prevent_default();
-                play.key(key, || web_sys::js_sys::Date::now().to_bits());
+                play.key(key, fresh_seed);
                 if let Some(text) = play.take_keymap_change() {
                     let saved = keys_kept
                         && storage

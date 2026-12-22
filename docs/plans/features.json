@@ -474,7 +474,7 @@
         "Picker test for the seed prompt",
         "The same code gives the same depth 1 on all three surfaces"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "p5-replay",

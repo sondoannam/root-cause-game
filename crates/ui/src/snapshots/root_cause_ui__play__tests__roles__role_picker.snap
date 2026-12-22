@@ -4,6 +4,7 @@ expression: picker_screen(&play).backend()
 ---
 "╭─ ROOT CAUSE ─────────────────────────────────────────────────────────────────╮"
 "│ Who are you on this incident?                                                │"
+"│ seed 0000-0007  (s types another)                                            │"
 "│                                                                              │"
 "│  1 Frontend   starts with a log file and a rubber duck                       │"
 "│       skill Hot Reload: swap places with a bug in sight                      │"
@@ -23,6 +24,5 @@ expression: picker_screen(&play).backend()
 "│                                                                              │"
 "│                                                                              │"
 "│                                                                              │"
-"│                                                                              │"
 "╰──────────────────────────────────────────────────────────────────────────────╯"
-" seed 7 │ pick a role: arrows or 1-4, Enter starts                              "
+" seed 0000-0007 │ pick a role: arrows or 1-4, Enter starts, s sets the seed     "

@@ -21,6 +21,7 @@ pub mod map;
 pub mod mapgen;
 pub mod rng;
 pub mod role;
+pub mod seed;
 pub mod travel;
 
 pub use door::{Door, DoorKind};

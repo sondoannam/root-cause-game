@@ -3,6 +3,13 @@
 One entry per session, newest first, five lines at most: what changed, what was
 verified and how, what is next.
 
+## 2026-12-22: phase 5, seeds
+
+- `p5-seeds`: seeds show as codes (`KQ3M-7XTA`, Crockford base 32, look-alikes
+  read the same); `--seed CODE`; `s` in the role picker types one. Verified:
+  round trips, picker test, SSH session test and web smoke type a code.
+  Next: `p5-replay`.
+
 ## 2026-12-22: phase 5 approved
 
 - The owner looked at the phase 4.5 gallery and approved phase 5 (PR #43),

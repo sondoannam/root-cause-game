@@ -1,0 +1,28 @@
+---
+source: crates/ui/src/play.rs
+expression: picker_screen(&play).backend()
+---
+"╭─ ROOT CAUSE ─────────────────────────────────────────────────────────────────╮"
+"│ Who are you on this incident?                                                │"
+"│ seed: kq3m-7xtu_                                                             │"
+"│ 'u' is not in any seed code.                                                 │"
+"│                                                                              │"
+"│  1 Frontend   starts with a log file and a rubber duck                       │"
+"│       skill Hot Reload: swap places with a bug in sight                      │"
+"│  2 Backend    starts with 23 HP and a mechanical keyboard                    │"
+"│       skill Retry: your next blow lands twice                                │"
+"│  3 SRE        starts with a fire extinguisher and a runbook                  │"
+"│       skill Rollback: back to where you stood 3 turns ago, with the HP you   │"
+"│       had                                                                    │"
+"│  4 Data       starts with two packages, already identified                   │"
+"│       skill Query: see every bug on the depth for a turn                     │"
+"│                                                                              │"
+"│ Skills come back 30 turns after you use them.                                │"
+"│                                                                              │"
+"│                                                                              │"
+"│                                                                              │"
+"│                                                                              │"
+"│                                                                              │"
+"│                                                                              │"
+"╰──────────────────────────────────────────────────────────────────────────────╯"
+" seed 0000-0007 │ type a seed code: Enter sets it, Esc goes back                "

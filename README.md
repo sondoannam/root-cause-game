@@ -12,7 +12,7 @@ mouse, changeable keys and accessibility options. Waiting for playtests.
 ## Play
 
 ```sh
-cargo run -p root-cause-tui            # or: cargo run -p root-cause-tui -- --seed 7
+cargo run -p root-cause-tui            # or: cargo run -p root-cause-tui -- --seed KQ3M-7XTA
 ```
 
 Keys you change on the `?` screen are saved to `~/.config/root-cause/keys.conf`

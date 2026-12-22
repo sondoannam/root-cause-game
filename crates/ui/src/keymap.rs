@@ -162,6 +162,7 @@ pub fn key_name(key: Key) -> String {
         Key::Esc => "esc".into(),
         Key::Enter => "enter".into(),
         Key::CtrlC => "ctrl-c".into(),
+        Key::Backspace => "backspace".into(),
     }
 }
 
@@ -175,6 +176,7 @@ fn parse_key(word: &str) -> Option<Key> {
         "esc" => Key::Esc,
         "enter" => Key::Enter,
         "ctrl-c" => Key::CtrlC,
+        "backspace" => Key::Backspace,
         _ => {
             let mut chars = word.chars();
             match (chars.next(), chars.next()) {

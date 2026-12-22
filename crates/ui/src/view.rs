@@ -7,7 +7,7 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Paragraph, Widget, Wrap};
 use root_cause_core::{
     Cause, Dir, Door, DoorKind, FrameKind, Game, Intent, IntentKind, ItemKind, Kind, MAX_DEPTH,
-    Outcome, Pos, Tile,
+    Outcome, Pos, Tile, seed,
 };
 
 use crate::fx::{Effect, Effects, FrameRate, Tone};
@@ -48,6 +48,10 @@ pub struct GameView<'a> {
     mode: Mode,
     palette: Palette,
     quit_hint: bool,
+    /// The seed code being typed in the role picker.
+    seed_entry: &'a str,
+    /// What the role picker says about the seed.
+    seed_note: Option<&'a str>,
 }
 
 impl<'a> GameView<'a> {
@@ -64,6 +68,8 @@ impl<'a> GameView<'a> {
             mode: Mode::Play,
             palette,
             quit_hint: true,
+            seed_entry: "",
+            seed_note: None,
         }
     }
 
@@ -80,6 +86,8 @@ impl<'a> GameView<'a> {
             help_note: play.help_note(),
             mode: play.mode(),
             options: Some(play.options()),
+            seed_entry: play.seed_entry(),
+            seed_note: play.seed_note(),
             ..Self::new(play.game(), {
                 let mut p = Palette::scheme(palette.mode, play.options().colors);
                 p.crafted &= play.options().look == Look::Crafted;
@@ -175,7 +183,12 @@ impl<'a> GameView<'a> {
             )
         } else if let Mode::PickRole { .. } = self.mode {
             Span::styled(
-                " pick a role: arrows or 1-4, Enter starts",
+                " pick a role: arrows or 1-4, Enter starts, s sets the seed",
+                Style::new().fg(p.player).add_modifier(Modifier::BOLD),
+            )
+        } else if let Mode::EnterSeed { .. } = self.mode {
+            Span::styled(
+                " type a seed code: Enter sets it, Esc goes back",
                 Style::new().fg(p.player).add_modifier(Modifier::BOLD),
             )
         } else if let Mode::Aim { slot } = self.mode {
@@ -198,12 +211,15 @@ impl<'a> GameView<'a> {
         };
         // Health and the turn come first: a 20-digit seed must not push them
         // off a 40-column screen.
-        let before_run = matches!(self.mode, Mode::Title { .. } | Mode::PickRole { .. });
+        let before_run = matches!(
+            self.mode,
+            Mode::Title { .. } | Mode::PickRole { .. } | Mode::EnterSeed { .. }
+        );
         let line = if p.crafted && before_run {
             // No run yet: only the seed it will start from.
             Line::from(vec![
                 Span::styled(
-                    format!(" seed {} ", self.game.seed()),
+                    format!(" seed {} ", seed::label(self.game.seed())),
                     Style::new().fg(p.dim),
                 ),
                 Span::styled("│", Style::new().fg(p.dim)),
@@ -226,7 +242,7 @@ impl<'a> GameView<'a> {
                 ),
                 bar(),
                 Span::styled(
-                    format!(" seed {} ", self.game.seed()),
+                    format!(" seed {} ", seed::label(self.game.seed())),
                     Style::new().fg(p.dim),
                 ),
                 bar(),
@@ -248,7 +264,7 @@ impl<'a> GameView<'a> {
                         " depth {}  turn {}  seed {} ",
                         self.game.depth(),
                         self.game.turn(),
-                        self.game.seed()
+                        seed::label(self.game.seed())
                     ),
                     Style::new().fg(p.status),
                 ),
@@ -661,7 +677,7 @@ impl<'a> GameView<'a> {
         }
         lines.push(Line::default());
         lines.push(Line::styled(
-            format!("seed {}  any key: new run", game.seed()),
+            format!("seed {}  any key: new run", seed::label(game.seed())),
             Style::new().fg(p.player).add_modifier(Modifier::BOLD),
         ));
         if framed {
@@ -737,6 +753,7 @@ impl<'a> GameView<'a> {
             "Who are you on this incident?",
             Style::new().fg(p.status).add_modifier(Modifier::BOLD),
         )];
+        lines.extend(self.seed_lines(width));
         if !compact {
             lines.push(Line::raw(""));
         }
@@ -797,6 +814,40 @@ impl<'a> GameView<'a> {
             );
         }
         (lines, at)
+    }
+
+    /// The picker's seed: the code the run will start from, or the code
+    /// being typed, and the note on the last one typed.
+    fn seed_lines(&self, width: usize) -> Vec<Line<'static>> {
+        let p = self.palette;
+        let mut lines = Vec::new();
+        if let Mode::EnterSeed { .. } = self.mode {
+            lines.push(Line::from(vec![
+                Span::styled("seed: ", Style::new().fg(p.status)),
+                Span::styled(
+                    format!("{}_", self.seed_entry),
+                    Style::new().fg(p.player).add_modifier(Modifier::BOLD),
+                ),
+            ]));
+        } else {
+            lines.extend(
+                wrap_words(
+                    &format!("seed {}  (s types another)", seed::label(self.game.seed())),
+                    width,
+                    0,
+                )
+                .into_iter()
+                .map(|l| Line::styled(l, Style::new().fg(p.dim))),
+            );
+        }
+        if let Some(note) = self.seed_note {
+            lines.extend(
+                wrap_words(note, width, 0)
+                    .into_iter()
+                    .map(|l| Line::styled(l, Style::new().fg(p.item))),
+            );
+        }
+        lines
     }
 
     /// The inventory, drawn over the map while choosing a slot.
@@ -1140,7 +1191,10 @@ fn trace(game: &Game) -> Vec<(String, String)> {
             }
             FrameKind::Boot => {
                 flush(&mut frames, &mut fold);
-                frames.push((format!("main::boot(seed {})", game.seed()), "turn 0".into()));
+                frames.push((
+                    format!("main::boot(seed {})", seed::label(game.seed())),
+                    "turn 0".into(),
+                ));
             }
         }
     }
@@ -1673,7 +1727,9 @@ impl GameView<'_> {
                 rebinding,
             } => self.render_help(selected, rebinding, screen, buf),
             Mode::Options { selected } => self.render_options(selected, screen, buf),
-            Mode::PickRole { selected } => self.render_roles(selected, screen, buf),
+            Mode::PickRole { selected } | Mode::EnterSeed { selected } => {
+                self.render_roles(selected, screen, buf);
+            }
             Mode::Title { selected, quit } => self.render_title(selected, quit, screen, buf),
             _ => {}
         }
@@ -1980,13 +2036,14 @@ mod tests {
     #[test]
     fn quit_hint_can_be_left_out() {
         let game = Game::sandbox(1).unwrap();
-        let mut terminal = Terminal::new(TestBackend::new(80, 12)).unwrap();
+        // Wide enough for every hint after the seed code.
+        let mut terminal = Terminal::new(TestBackend::new(120, 12)).unwrap();
         let palette = Palette::new(ColorMode::TrueColor);
         terminal
             .draw(|f| f.render_widget(GameView::new(&game, palette).without_quit_hint(), f.area()))
             .unwrap();
         let buf = terminal.backend().buffer();
-        let last: String = (0..80).map(|x| buf[(x, 11)].symbol()).collect();
+        let last: String = (0..120).map(|x| buf[(x, 11)].symbol()).collect();
         assert!(
             last.contains(". wait") && !last.contains("quit"),
             "{last:?}"
