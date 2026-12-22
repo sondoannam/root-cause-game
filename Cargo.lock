@@ -2074,6 +2074,8 @@ version = "0.0.0"
 dependencies = [
  "insta",
  "root-cause-core",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

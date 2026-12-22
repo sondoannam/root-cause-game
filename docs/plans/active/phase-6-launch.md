@@ -105,7 +105,7 @@ and watching other players live stay in phase 7.
 - [x] `p6-first-run`
 - [x] `p6-staging`
 - [x] `p6-telemetry`
-- [ ] `p6-balance`
+- [x] `p6-balance`
 - [ ] `p6-release`
 - [ ] `p6-packages`
 - [ ] `p6-web-deploy`

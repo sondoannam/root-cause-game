@@ -605,7 +605,7 @@
         "Report from a fixture file matches hand-counted numbers",
         "bot and human reports share one format"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "p6-release",
