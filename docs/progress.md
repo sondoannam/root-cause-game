@@ -7,8 +7,9 @@ verified and how, what is next.
 
 - `p6-release`: a tag `vX.Y.Z` builds both binaries for five targets into a
   draft release with `SHA256SUMS`; a dry run on PRs that touch it. Version
-  0.1.0; license files added. Verified: local package of Linux x86_64, the
-  dry run on its PR. No tag pushed (owner's call). Next: `p6-packages`.
+  0.1.0; license files added. Verified: the PR dry run on all five targets.
+  The test-tag run (`vX.Y.Z-test.1`) waits for the owner, so `passes` stays
+  false. Next: `p6-packages`.
 
 ## 2026-12-22: phase 6, balance
 

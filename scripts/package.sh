@@ -3,8 +3,9 @@
 #   scripts/package.sh TARGET OUT_DIR
 # Puts root-cause and root-cause-ssh with the README and licenses in
 # root-cause-vVERSION-TARGET.tar.gz (.zip on Windows), writes its SHA-256 to
-# a .sha256 file beside it, and checks that each binary starts and prints
-# its version. Run after `cargo build --release --target TARGET`.
+# a .sha256 file beside it, then unpacks the archive and checks that each
+# binary in it starts and prints its version. Run after
+# `cargo build --release --target TARGET`.
 set -euo pipefail
 
 target=${1:?usage: package.sh TARGET OUT_DIR}
@@ -21,12 +22,6 @@ mkdir -p "$stage/$name" "$out"
 for bin in root-cause root-cause-ssh; do
   path="$root/target/$target/release/$bin$exe"
   test -f "$path" || { echo "missing $path: build it first" >&2; exit 1; }
-  got=$("$path" --version)
-  if [ "$got" != "$bin $version" ]; then
-    echo "$bin --version printed '$got', not '$bin $version'" >&2
-    exit 1
-  fi
-  echo "ok: $got ($target)"
   cp "$path" "$stage/$name/"
 done
 cp "$root/README.md" "$root/LICENSE-MIT" "$root/LICENSE-APACHE" "$stage/$name/"
@@ -42,5 +37,20 @@ case "$target" in
     tar -C "$stage" -czf "$out/$archive" "$name"
     ;;
 esac
+# The binaries as a player gets them: out of the archive.
+check="$stage/check"
+mkdir -p "$check"
+case "$archive" in
+  *.zip) (cd "$check" && 7z x -bso0 "$out/$archive") ;;
+  *) tar -C "$check" -xzf "$out/$archive" ;;
+esac
+for bin in root-cause root-cause-ssh; do
+  got=$("$check/$name/$bin$exe" --version)
+  if [ "$got" != "$bin $version" ]; then
+    echo "$bin --version printed '$got', not '$bin $version'" >&2
+    exit 1
+  fi
+  echo "ok: $got, from $archive"
+done
 (cd "$out" && if command -v sha256sum >/dev/null; then sha256sum "$archive"; else shasum -a 256 "$archive"; fi) > "$out/$archive.sha256"
 cat "$out/$archive.sha256"

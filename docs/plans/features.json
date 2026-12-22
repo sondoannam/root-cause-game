@@ -616,7 +616,7 @@
         "The workflow runs on a test tag in a dry-run mode and produces every archive",
         "each archive's binary starts and prints its version"
       ],
-      "passes": true
+      "passes": false
     },
     {
       "id": "p6-packages",

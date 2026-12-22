@@ -5,8 +5,9 @@ name: Release
 # pushes the tag and publishes the draft; nothing here publishes on its own.
 #
 # A dry run builds and checks every archive without making a release: by
-# hand (Run workflow) and on any pull request that changes this file or the
-# packaging script.
+# hand (Run workflow, on any branch or tag), on any pull request that
+# changes this file or the packaging scripts, and on a test tag such as
+# v0.1.0-test.1, which proves the tag path without a release.
 
 on:
   push:
@@ -41,11 +42,12 @@ jobs:
         with:
           targets: ${{ matrix.target }}
       - name: The tag is the workspace version
-        if: startsWith(github.ref, 'refs/tags/')
+        if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')
         shell: bash
         run: |
           version=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -1)
-          test "${GITHUB_REF_NAME}" = "v${version}" || {
+          tag="${GITHUB_REF_NAME%%-test*}"
+          test "${tag}" = "v${version}" || {
             echo "tag ${GITHUB_REF_NAME} is not v${version}, the workspace version"; exit 1; }
       - name: Build
         run: cargo build --release --locked --target ${{ matrix.target }} -p root-cause-tui -p root-cause-ssh
@@ -61,7 +63,10 @@ jobs:
   release:
     name: draft release
     needs: build
-    if: startsWith(github.ref, 'refs/tags/')
+    # Only a pushed release tag: never a hand-started run, never a test tag.
+    if: >-
+      github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')
+      && !contains(github.ref_name, '-test')
     runs-on: ubuntu-latest
     permissions:
       contents: write
