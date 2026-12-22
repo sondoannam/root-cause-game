@@ -70,12 +70,18 @@ const INCIDENT: [&str; 12] = [
     "02:14:42 INFO  on-call engineer acknowledged",
 ];
 
+/// Whether the screen has room for the big name: wide enough, and tall
+/// enough for it over all `rows` of the menu.
+fn wide(area: Rect, rows: u16) -> bool {
+    area.width >= 60 && area.height.saturating_sub(1) >= rows + 6
+}
+
 /// Where the title screen puts each menu item on a screen of `area`: the
 /// row of each, and the columns they span.
 pub(super) fn menu_rows(area: Rect, quit: bool) -> (Vec<u16>, u16, u16) {
     let menu = TitleItem::menu(quit);
     let rows = u16::try_from(menu.len()).unwrap_or(0);
-    let wide = area.width >= 60;
+    let wide = wide(area, rows);
     // The logo's three rows and a line under it, then a gap, then the menu.
     let logo = if wide { 5 } else { 2 };
     let block = logo + 1 + rows;
@@ -111,12 +117,15 @@ impl GameView<'_> {
         let width = right - left;
         let center = |text_width: u16| area.x + area.width.saturating_sub(text_width) / 2;
         let clear_row = |buf: &mut Buffer, y: u16, x: u16, w: u16| {
+            if y >= area.bottom() {
+                return;
+            }
             for cx in x..(x + w).min(area.right()) {
                 buf[(cx, y)].reset();
             }
         };
         // A quiet box round the name and the menu, so the log stays behind.
-        let wide = area.width >= 60;
+        let wide = wide(area, u16::try_from(rows.len()).unwrap_or(0));
         let box_w: u16 = if wide { 60 } else { 24 };
         let box_top = first.saturating_sub(if wide { 6 } else { 3 }).max(area.y);
         let box_bottom = (rows.last().copied().unwrap_or(first) + 1).min(area.bottom() - 1);
@@ -125,7 +134,7 @@ impl GameView<'_> {
         }
         let name = Style::new().fg(p.bug).add_modifier(Modifier::BOLD);
         let tagline = "find it before it finds you";
-        if area.width >= 60 {
+        if wide {
             let lines = logo("ROOT CAUSE");
             let w = u16::try_from(lines[0].chars().count()).unwrap_or(0);
             let x = center(w);
@@ -145,6 +154,10 @@ impl GameView<'_> {
             Line::styled(text, name).render(Rect::new(center(w), first - 2, w, 1), buf);
         }
         for ((y, item), i) in rows.iter().zip(TitleItem::menu(quit)).zip(0..) {
+            // A screen too short for the whole menu shows what fits.
+            if *y >= area.bottom() {
+                continue;
+            }
             clear_row(buf, *y, left.saturating_sub(1), width + 2);
             let here = i == selected;
             let style = if here {
@@ -177,12 +190,35 @@ mod tests {
 
     #[test]
     fn menu_rows_fit_small_screens() {
-        for (w, h) in [(40, 10), (80, 24), (120, 40)] {
+        for (w, h) in [(40, 10), (80, 10), (80, 11), (80, 24), (120, 40)] {
             let area = Rect::new(0, 0, w, h);
             let (rows, left, right) = menu_rows(area, true);
-            assert_eq!(rows.len(), 5);
+            assert_eq!(rows.len(), 6);
             assert!(rows.iter().all(|y| *y < h - 1), "{w}x{h}");
             assert!(right <= w && left < right);
+        }
+    }
+
+    /// Every small size the game allows draws the title, with Quit and
+    /// without (the browser), without running off the screen.
+    #[test]
+    fn the_title_draws_on_every_small_screen() {
+        let palette = crate::Palette::new(crate::ColorMode::TrueColor);
+        for quit in [true, false] {
+            let play = if quit {
+                crate::Play::titled(1)
+            } else {
+                crate::Play::titled(1).without_quit()
+            };
+            for h in crate::MIN_HEIGHT..=14 {
+                for w in [crate::MIN_WIDTH, 59, 60, 80] {
+                    let mut terminal =
+                        ratatui::Terminal::new(ratatui::backend::TestBackend::new(w, h)).unwrap();
+                    terminal
+                        .draw(|f| f.render_widget(GameView::of(&play, palette), f.area()))
+                        .unwrap();
+                }
+            }
         }
     }
 }

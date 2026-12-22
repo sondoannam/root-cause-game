@@ -184,6 +184,7 @@ impl Screen {
             return Ok(0);
         };
         let now = u64::try_from(self.start.elapsed().as_millis()).unwrap_or(u64::MAX);
+        self.play.set_now(now_secs());
         self.play.tick(now);
         self.play.take_finished_run(now_secs());
         if let Some(text) = self.play.take_history_change()
@@ -275,6 +276,7 @@ impl std::fmt::Debug for Connection {
 impl Connection {
     fn new(seed: u64) -> Self {
         let mut play = Play::titled(seed);
+        play.set_now(now_secs());
         play.effects_mut().set_rate(FrameRate::SSH);
         Self {
             screen: Arc::new(Mutex::new(Screen {
@@ -527,6 +529,9 @@ impl Handler for Connection {
     ) -> Result<(), Self::Error> {
         for input in self.input.feed(data) {
             let mut s = lock(&self.screen);
+            // The date may have changed since the last frame: a Daily
+            // picked just after midnight is the new day's.
+            s.play.set_now(now_secs());
             let flow = match input {
                 Input::Key(key) => s.play.key(key, fresh_seed),
                 Input::Mouse(mouse) => {
@@ -571,6 +576,18 @@ mod tests {
         }
         conn.resize(cols, rows).unwrap();
         (conn, rx)
+    }
+
+    /// Feature p5-daily: Daily over SSH starts the same dungeon as
+    /// everywhere else that day, from the server's clock.
+    #[test]
+    fn the_daily_over_ssh() {
+        let conn = Connection::new(42);
+        let mut s = lock(&conn.screen);
+        s.play.key(root_cause_ui::Key::Char('d'), || 0);
+        let day = now_secs() / root_cause_core::seed::DAY_SECS;
+        assert_eq!(s.play.game().seed(), root_cause_core::seed::daily(day));
+        assert!(s.play.daily().is_some());
     }
 
     /// Feature p5-history: a finished run goes to the player's history

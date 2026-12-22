@@ -98,7 +98,11 @@ impl Play {
             return None;
         }
         self.run_kept = true;
-        if let Some(run) = crate::RunRecord::of(&self.game, date) {
+        if let Some(mut run) = crate::RunRecord::of(&self.game, date) {
+            if let Some(daily) = self.daily {
+                run.daily = true;
+                run.practice = daily.practice;
+            }
             self.history.push(run);
             self.history_changed = true;
         }

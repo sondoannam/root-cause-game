@@ -125,6 +125,17 @@ pub const fn from_entropy(bits: u64) -> u64 {
     (z ^ (z >> 31)) & (CODE_LIMIT - 1)
 }
 
+/// Seconds in a day.
+pub const DAY_SECS: u64 = 86_400;
+
+/// The daily dungeon's seed for the UTC day `day` (days since 1970-01-01),
+/// the same for everyone: the day itself, mixed, so neighbouring days give
+/// unrelated dungeons.
+pub const fn daily(day: u64) -> u64 {
+    // A fixed salt, so the daily is not simply the seed numbered `day`.
+    from_entropy(day ^ 0x5eed_da11_7000_0000)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -181,6 +192,19 @@ mod tests {
         assert_eq!(parse("KQ3M-7XTU"), Err(SeedError::Char('U')));
         assert_eq!(parse("KQ3M-7X!A"), Err(SeedError::Char('!')));
         assert!(SeedError::Length(4).to_string().contains("8 characters"));
+    }
+
+    /// Feature p5-daily: one seed per UTC day, the same wherever it is
+    /// asked for, and a different one the next day.
+    #[test]
+    fn a_seed_a_day() {
+        let today = 20_809; // 2026-12-22
+        assert_eq!(daily(today), daily(today));
+        assert_ne!(daily(today), daily(today + 1));
+        let codes: std::collections::BTreeSet<u64> = (0..365).map(|d| daily(today + d)).collect();
+        assert_eq!(codes.len(), 365, "a year of different dailies");
+        assert!(code(daily(today)).is_some());
+        assert_ne!(daily(today), today, "not the plain day number");
     }
 
     #[test]

@@ -201,6 +201,9 @@ mod browser {
                     return;
                 }
                 event.prevent_default();
+                // The date as of this key, so a Daily picked just after
+                // midnight is the new day's.
+                play.set_now((web_sys::js_sys::Date::now() / 1000.0) as u64);
                 play.key(key, fresh_seed);
                 if let Some(text) = play.take_keymap_change() {
                     let saved = keys_kept
@@ -238,7 +241,9 @@ mod browser {
                 let Some(mouse) = decode_mouse(&event, (cols, rows)) else {
                     return;
                 };
-                play.borrow_mut().mouse(mouse, Rect::new(0, 0, cols, rows));
+                let mut play = play.borrow_mut();
+                play.set_now((web_sys::js_sys::Date::now() / 1000.0) as u64);
+                play.mouse(mouse, Rect::new(0, 0, cols, rows));
             }
         });
         for kind in ["mousemove", "mousedown"] {
@@ -255,8 +260,9 @@ mod browser {
         // and frames where nothing changed write nothing to the page.
         terminal.draw_web(move |f| {
             let mut play = play.borrow_mut();
-            play.tick(now_ms());
             let date = (web_sys::js_sys::Date::now() / 1000.0) as u64;
+            play.set_now(date);
+            play.tick(now_ms());
             play.take_finished_run(date);
             if let Some(text) = play.take_history_change() {
                 let saved = history_kept

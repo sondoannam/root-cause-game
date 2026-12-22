@@ -269,6 +269,7 @@ fn run(
     let start = Instant::now();
     let now_ms = || u64::try_from(start.elapsed().as_millis()).unwrap_or(u64::MAX);
     loop {
+        play.set_now(now_secs());
         play.tick(now_ms());
         if let Some(replay) = play.take_finished_run(now_secs()) {
             keep_replay(&mut play, files.replays, &replay);
@@ -286,7 +287,11 @@ fn run(
         if play.is_animating() && !event::poll(interval)? {
             continue;
         }
-        let key = match event::read()? {
+        let input = event::read()?;
+        // The date may have changed while waiting: a Daily picked just
+        // after midnight is the new day's.
+        play.set_now(now_secs());
+        let key = match input {
             Event::Key(key) => key,
             Event::Mouse(mouse) => {
                 if let Some(mouse) = decode_mouse(mouse) {
