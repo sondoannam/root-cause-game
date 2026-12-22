@@ -4,8 +4,8 @@ Date: 2026-12-21
 
 ## Status
 
-Proposed. Waiting for the owner's approval of the features and defaults
-below; `features.json` gets the entries once approved.
+Approved by the owner on 2026-12-22 (all eight features, with the defaults
+below), after phase 4.5 closed. In progress.
 
 ## Outcome
 
@@ -99,11 +99,13 @@ One PR per feature, as in phase 4.
 
 ## Progress
 
-- [ ] Owner approval.
+- [x] Owner approval (2026-12-22).
 
 ## Decisions
 
 - 2026-12-21: hosting kept out of scope; it is an owner decision.
+- 2026-12-22: the title menu built in phase 4.5 gets Daily, History and
+  Codex items as those features land.
 
 ## Validation
 

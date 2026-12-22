@@ -173,4 +173,8 @@ One PR per feature; each PR body carries gallery pictures, before and after.
 
 ## Result
 
-Not started.
+Done 2026-12-21: all nine features in `main` (PR #45 to #53). The owner
+looked at the before and after gallery and moved on to phase 5 on
+2026-12-22. Rules unchanged (`RULES_VERSION` 11), so the bot numbers from
+phase 4 stand. SSH frames stay under the 8192 byte budget: one move 2630,
+shake 5117, depth sweep 2408, title scroll 2478.

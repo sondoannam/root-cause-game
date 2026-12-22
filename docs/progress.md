@@ -3,6 +3,13 @@
 One entry per session, newest first, five lines at most: what changed, what was
 verified and how, what is next.
 
+## 2026-12-22: phase 5 approved
+
+- The owner looked at the phase 4.5 gallery and approved phase 5 (PR #43),
+  all eight features with the plan's defaults; they join `features.json`
+  as `p5-*`. Phase 4.5's Result is filled in. Next: `p5-seeds`, then
+  `p5-replay`.
+
 ## 2026-12-21: phase 4.5, gallery
 
 - The owner chose a crafted ASCII look after seeing mockups, and approved

@@ -463,6 +463,100 @@
         "Frame bytes over SSH within decision 0007"
       ],
       "passes": true
+    },
+    {
+      "id": "p5-seeds",
+      "phase": 5,
+      "priority": 1,
+      "description": "A seed as a short code (8 letters from a 32-letter alphabet, e.g. KQ3M-7XTA) on the status line and end screens; --seed CODE and a seed prompt in the role picker start that dungeon.",
+      "verify": [
+        "Round trip code to seed and back for many seeds",
+        "Picker test for the seed prompt",
+        "The same code gives the same depth 1 on all three surfaces"
+      ],
+      "passes": false
+    },
+    {
+      "id": "p5-replay",
+      "phase": 5,
+      "priority": 2,
+      "description": "Every run is saved as a replay (rules version, seed, role, severity, actions); --replay FILE plays it back with pause, step and speed; the web and SSH can play one too.",
+      "verify": [
+        "Golden test: a recorded bot run replays to the same outcome and turn",
+        "A replay from another rules version is refused with a clear message"
+      ],
+      "passes": false
+    },
+    {
+      "id": "p5-score",
+      "phase": 5,
+      "priority": 3,
+      "description": "A score for comparing runs (depth, kills, fixes, win bonus, fewer turns better among wins), shown on the death and win screens.",
+      "verify": [
+        "Score tests from scripted outcomes",
+        "The formula is written down in docs/product/"
+      ],
+      "passes": false
+    },
+    {
+      "id": "p5-daily",
+      "phase": 5,
+      "priority": 4,
+      "description": "The daily dungeon: a seed from the UTC date, the same for everyone; the first attempt of the day counts and later ones say they are practice.",
+      "verify": [
+        "Two days give different seeds",
+        "The same day gives the same seed on all surfaces",
+        "First-attempt rule tested"
+      ],
+      "passes": false
+    },
+    {
+      "id": "p5-history",
+      "phase": 5,
+      "priority": 5,
+      "description": "Run history: the last 200 runs with date, seed, role, severity, outcome, depth, killer, turns, score and replay; listed with h, watchable or replayable from its seed.",
+      "verify": [
+        "History file round trip",
+        "List snapshot",
+        "Stored beside keys.conf, in localStorage on the web, per SSH key on the server"
+      ],
+      "passes": false
+    },
+    {
+      "id": "p5-codex",
+      "phase": 5,
+      "priority": 6,
+      "description": "A codex page per bug and item, opened the first time you see one, with what it does and how to deal with it; c in the picker and in a run.",
+      "verify": [
+        "One page per kind",
+        "Unseen kinds show as ???",
+        "Opened pages are saved like the history"
+      ],
+      "passes": false
+    },
+    {
+      "id": "p5-severity",
+      "phase": 5,
+      "priority": 7,
+      "description": "Severity levels SEV4 to SEV1: winning a level opens the next, and each adds one rule on top of those below.",
+      "verify": [
+        "A rule test per level",
+        "The bot's win rate falls with each level",
+        "The level shows on the status line, end screens, replay and history"
+      ],
+      "passes": false
+    },
+    {
+      "id": "p5-leaderboard",
+      "phase": 5,
+      "priority": 8,
+      "description": "The SSH server ranks each daily: players known by SSH key and a chosen name, only the first daily attempt counts, every run is replayed before it is ranked, and top runs can be watched.",
+      "verify": [
+        "Server tests with two fake keys",
+        "A forged result fails the replay check",
+        "Output to a slow client is bounded"
+      ],
+      "passes": false
     }
   ]
 }
