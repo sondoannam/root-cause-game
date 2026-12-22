@@ -132,6 +132,22 @@ One PR per feature, as in phase 4.
   keeps only the last 64 frames and counted the Root Cause too. The death
   and win screens show the score. Tested on the golden runs and on
   ordering.
+- [x] `p5-history`: `ui::history` keeps the last 200 finished runs (date,
+  seed code, role, severity, won, depth, killer, turns, score and the
+  replay text), one JSON line each; a line that does not read is skipped
+  and counted, and then the file is not saved over. `Play` records a run
+  when the front end takes it (`take_finished_run(date)`, with the wall
+  clock the core never reads) and hands the text to save once. `h` on
+  the title (a new History item) or in the picker lists them newest
+  first; Enter watches one, `s` plays its seed again, Esc goes back. The
+  terminal keeps `history.jsonl` beside `keys.conf`, and its `replays/`
+  folder now keeps the newest 200 files. The browser keeps it in local
+  storage. The SSH server keeps it per key with `--data DIR`
+  (`players/<key fingerprint>/history.jsonl`): it now turns down the
+  "none" login so that a client with a key offers it, and lets a client
+  without one in by keyboard-interactive with nothing to type. Tested:
+  round trip, the 200 cap, broken lines, the screen, saving after a run
+  over SSH, and an SSH session with a key that finds its runs.
 
 ## Decisions
 

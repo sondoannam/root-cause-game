@@ -180,7 +180,7 @@ mod tests {
         for (w, h) in [(40, 10), (80, 24), (120, 40)] {
             let area = Rect::new(0, 0, w, h);
             let (rows, left, right) = menu_rows(area, true);
-            assert_eq!(rows.len(), 4);
+            assert_eq!(rows.len(), 5);
             assert!(rows.iter().all(|y| *y < h - 1), "{w}x{h}");
             assert!(right <= w && left < right);
         }

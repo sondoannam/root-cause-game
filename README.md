@@ -29,7 +29,10 @@ Every run has a seed code (`KQ3M-7XTA`) on the status line; `s` in the role
 picker or `--seed CODE` plays that dungeon again. Each finished run is saved
 as a replay in `replays/` beside the keys; `--replay FILE` watches one, and `r`
 on the death or win screen watches the run that just ended (space pauses, `.`
-steps, `+` and `-` change the speed, `q` leaves).
+steps, `+` and `-` change the speed, `q` leaves). `h` on the title screen lists
+your last 200 runs (`history.jsonl` beside the keys, or the browser's storage)
+to watch one or play its seed again. The SSH server keeps each player's runs
+by their SSH key when started with `--data DIR`.
 
 Move with `hjkl` (`yubn` diagonals), the arrow keys or the number row; `.`
 waits, `>` takes the stairs (or walks to stairs you have seen), `x` explores

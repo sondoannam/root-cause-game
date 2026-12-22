@@ -520,7 +520,7 @@
         "List snapshot",
         "Stored beside keys.conf, in localStorage on the web, per SSH key on the server"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "p5-codex",

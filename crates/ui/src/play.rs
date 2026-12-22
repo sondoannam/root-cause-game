@@ -55,6 +55,11 @@ pub enum Mode {
         /// The role the cursor is on, an index into [`Role::ALL`].
         selected: usize,
     },
+    /// The runs finished so far, newest first.
+    History {
+        /// The run the cursor is on, 0 being the newest.
+        selected: usize,
+    },
     /// Typing a seed code in the role picker; the text is
     /// [`Play::seed_entry`].
     EnterSeed {
@@ -80,6 +85,8 @@ pub enum Mode {
 pub enum TitleItem {
     /// Start a run: pick a role, then play.
     NewRun,
+    /// The runs finished so far.
+    History,
     /// The keys, where they can be changed.
     Keys,
     /// The options screen.
@@ -92,9 +99,15 @@ impl TitleItem {
     /// The menu, with Quit or without it.
     pub const fn menu(quit: bool) -> &'static [TitleItem] {
         if quit {
-            &[Self::NewRun, Self::Keys, Self::Options, Self::Quit]
+            &[
+                Self::NewRun,
+                Self::History,
+                Self::Keys,
+                Self::Options,
+                Self::Quit,
+            ]
         } else {
-            &[Self::NewRun, Self::Keys, Self::Options]
+            &[Self::NewRun, Self::History, Self::Keys, Self::Options]
         }
     }
 
@@ -102,6 +115,7 @@ impl TitleItem {
     pub const fn label(self) -> &'static str {
         match self {
             Self::NewRun => "New run",
+            Self::History => "History",
             Self::Keys => "Keys",
             Self::Options => "Options",
             Self::Quit => "Quit",
@@ -112,6 +126,7 @@ impl TitleItem {
     pub const fn key(self) -> char {
         match self {
             Self::NewRun => 'n',
+            Self::History => 'h',
             Self::Keys => '?',
             Self::Options => 'o',
             Self::Quit => 'q',
@@ -267,6 +282,10 @@ pub struct Play {
     playback: Option<playback::Playback>,
     /// Whether the front end has had this run's replay.
     run_kept: bool,
+    /// The runs finished so far.
+    history: crate::History,
+    /// The history changed since the front end last saved it.
+    history_changed: bool,
 }
 
 impl Play {
@@ -297,6 +316,8 @@ impl Play {
             seed_note: None,
             playback: None,
             run_kept: false,
+            history: crate::History::default(),
+            history_changed: false,
         }
     }
 
@@ -338,6 +359,10 @@ impl Play {
         let title = Mode::Title { selected, quit };
         match item {
             TitleItem::NewRun => self.mode = Mode::PickRole { selected: 0 },
+            TitleItem::History => {
+                self.back = title;
+                self.mode = Mode::History { selected: 0 };
+            }
             TitleItem::Keys => {
                 self.help_note = None;
                 self.back = title;
@@ -382,6 +407,74 @@ impl Play {
             }
             _ => {}
         }
+    }
+
+    /// A key on the history screen: arrows move, Enter or w watches the
+    /// run, s plays its seed again, Esc goes back.
+    fn history_key(&mut self, key: Key, selected: usize) {
+        let len = self.history.len();
+        let command = self.keymap.command(key);
+        match key {
+            Key::Esc | Key::Char('q' | 'h') => self.close_screen(),
+            Key::Up => {
+                self.mode = Mode::History {
+                    selected: selected.saturating_sub(1),
+                }
+            }
+            Key::Down => {
+                self.mode = Mode::History {
+                    selected: (selected + 1).min(len.saturating_sub(1)),
+                };
+            }
+            Key::Enter | Key::Char('w') => {
+                if let Some(replay) = self.history.nth_newest(selected).and_then(|r| r.replay())
+                    && let Err(e) = self.start_playback(replay, false)
+                {
+                    self.mode = Mode::History { selected };
+                    self.note(format!("Can't watch that run: {e}."));
+                }
+            }
+            Key::Char('s') => {
+                if let Some(value) = self
+                    .history
+                    .nth_newest(selected)
+                    .and_then(|r| r.seed_value())
+                {
+                    self.back = Mode::Play;
+                    self.set_seed(value);
+                    self.seed_note = Some(format!("Seed set: {}.", seed::label(value)));
+                    self.mode = Mode::PickRole { selected: 0 };
+                }
+            }
+            _ => match command {
+                Some(Command::Act(Action::Move(Dir::N))) => {
+                    self.mode = Mode::History {
+                        selected: selected.saturating_sub(1),
+                    };
+                }
+                Some(Command::Act(Action::Move(Dir::S))) => {
+                    self.mode = Mode::History {
+                        selected: (selected + 1).min(len.saturating_sub(1)),
+                    };
+                }
+                _ => {}
+            },
+        }
+    }
+
+    /// The runs finished so far.
+    pub const fn history(&self) -> &crate::History {
+        &self.history
+    }
+
+    /// Uses `history` from now on, as loaded by the front end.
+    pub fn set_history(&mut self, history: crate::History) {
+        self.history = history;
+    }
+
+    /// The history to save, once after each run that ends.
+    pub fn take_history_change(&mut self) -> Option<String> {
+        std::mem::take(&mut self.history_changed).then(|| self.history.to_text())
     }
 
     /// The seed being typed in the role picker.
@@ -436,7 +529,11 @@ impl Play {
         let (keys_changed, options, options_changed) =
             (self.keymap_changed, self.options, self.options_changed);
         let (picks_role, last) = (self.picks_role, self.game.role());
+        let history = std::mem::take(&mut self.history);
+        let history_changed = self.history_changed;
         *self = Self::new(seed);
+        self.history = history;
+        self.history_changed = history_changed;
         self.effects = effects;
         self.keymap = keymap;
         self.keymap_changed = keys_changed;
@@ -949,6 +1046,11 @@ impl Play {
                     self.start_as(*role);
                     return Flow::Continue;
                 }
+                if key == Key::Char('h') {
+                    self.back = Mode::PickRole { selected };
+                    self.mode = Mode::History { selected: 0 };
+                    return Flow::Continue;
+                }
                 if key == Key::Char('s') {
                     self.seed_entry.clear();
                     self.seed_note = None;
@@ -973,6 +1075,10 @@ impl Play {
             }
             Mode::EnterSeed { selected } => {
                 self.seed_key(key, selected);
+                Flow::Continue
+            }
+            Mode::History { selected } => {
+                self.history_key(key, selected);
                 Flow::Continue
             }
             Mode::Swap { cursor } => {
@@ -2330,6 +2436,105 @@ mod tests {
     }
 
     /// Feature p45-title.
+    mod history {
+        use super::*;
+
+        fn screen(play: &Play) -> ratatui::Terminal<ratatui::backend::TestBackend> {
+            let palette = crate::Palette::new(crate::ColorMode::TrueColor);
+            let mut terminal =
+                ratatui::Terminal::new(ratatui::backend::TestBackend::new(80, 16)).unwrap();
+            terminal
+                .draw(|f| f.render_widget(crate::GameView::of(play, palette), f.area()))
+                .unwrap();
+            terminal
+        }
+
+        /// A session with two finished runs in its history: the golden SRE
+        /// run on seed 3, then the one with no role on seed 7.
+        fn two_runs() -> Play {
+            let mut play = Play::titled(5);
+            let golden = [
+                include_str!("../../sim/golden/0000-0003-sre.rcr"),
+                include_str!("../../sim/golden/0000-0007-none.rcr"),
+            ];
+            for (n, text) in (0_u64..).zip(golden) {
+                let replay = root_cause_core::Replay::parse(text).unwrap();
+                play.restart(replay.seed);
+                play.game = replay.play_out().unwrap();
+                assert!(play.take_finished_run(1_766_400_000 + n * 86_400).is_some());
+            }
+            play
+        }
+
+        /// Feature p5-history: every finished run is kept, newest first,
+        /// with its replay; the front end gets the text to save once.
+        #[test]
+        fn finished_runs_are_kept() {
+            let mut play = two_runs();
+            assert_eq!(play.history().len(), 2);
+            let newest = play.history().nth_newest(0).unwrap();
+            assert_eq!(
+                (
+                    newest.seed.as_str(),
+                    newest.role.as_deref(),
+                    newest.day().as_str()
+                ),
+                ("0000-0007", None, "2025-12-23")
+            );
+            let text = play.take_history_change().unwrap();
+            assert_eq!(text.lines().count(), 2);
+            assert_eq!(play.take_history_change(), None, "once");
+            assert_eq!(crate::History::parse(&text).0, *play.history());
+        }
+
+        /// Feature p5-history: `h` on the title or in the picker lists the
+        /// runs; Enter watches one, `s` plays its seed again, Esc goes back.
+        #[test]
+        fn the_history_screen() {
+            let mut fresh = Play::titled(1);
+            fresh.key(Key::Char('h'), || unreachable!());
+            assert_eq!(fresh.mode(), Mode::History { selected: 0 });
+            let text: String = screen(&fresh)
+                .backend()
+                .buffer()
+                .content()
+                .iter()
+                .map(ratatui::buffer::Cell::symbol)
+                .collect();
+            assert!(text.contains("No finished runs yet."));
+            fresh.key(Key::Esc, || unreachable!());
+            assert!(matches!(fresh.mode(), Mode::Title { .. }));
+
+            let mut play = two_runs();
+            play.restart(9);
+            assert_eq!(play.mode(), Mode::PickRole { selected: 0 });
+            play.key(Key::Char('h'), || unreachable!());
+            play.key(Key::Down, || unreachable!());
+            play.key(Key::Down, || unreachable!());
+            assert_eq!(
+                play.mode(),
+                Mode::History { selected: 1 },
+                "stops at the oldest"
+            );
+            insta::assert_snapshot!("history_screen", screen(&play).backend());
+            play.key(Key::Esc, || unreachable!());
+            assert_eq!(play.mode(), Mode::PickRole { selected: 0 });
+            // s: the oldest run's seed, back in the picker.
+            play.key(Key::Char('h'), || unreachable!());
+            play.key(Key::Down, || unreachable!());
+            play.key(Key::Char('s'), || unreachable!());
+            assert!(matches!(play.mode(), Mode::PickRole { .. }));
+            assert_eq!(play.game().seed(), 3);
+            // Enter: the newest run, watched from the start.
+            play.key(Key::Char('h'), || unreachable!());
+            play.key(Key::Enter, || unreachable!());
+            assert_eq!(play.game().seed(), 7);
+            assert_eq!(play.game().turn(), 0);
+            assert_eq!(play.playback().unwrap().played, 0);
+            assert_eq!(play.history().len(), 2, "the history stays");
+        }
+    }
+
     mod title {
         use super::*;
         use crate::input::{Mouse, MouseKind};
@@ -2366,7 +2571,7 @@ mod tests {
             assert_eq!(
                 play.mode(),
                 Mode::Title {
-                    selected: 3,
+                    selected: 4,
                     quit: true
                 }
             );
@@ -2379,7 +2584,7 @@ mod tests {
             assert_eq!(
                 play.mode(),
                 Mode::Title {
-                    selected: 2,
+                    selected: 3,
                     quit: true
                 }
             );
@@ -2388,7 +2593,7 @@ mod tests {
             assert_eq!(
                 play.mode(),
                 Mode::Title {
-                    selected: 3,
+                    selected: 4,
                     quit: true
                 }
             );
@@ -2398,7 +2603,7 @@ mod tests {
             assert_eq!(
                 play.mode(),
                 Mode::Title {
-                    selected: 1,
+                    selected: 2,
                     quit: true
                 }
             );
@@ -2497,12 +2702,12 @@ mod tests {
                     quit: false
                 }
             );
-            assert_eq!(TitleItem::menu(false).len(), 3);
+            assert_eq!(TitleItem::menu(false).len(), 4);
             play.key(Key::Up, || unreachable!());
             assert_eq!(
                 play.mode(),
                 Mode::Title {
-                    selected: 2,
+                    selected: 3,
                     quit: false
                 }
             );

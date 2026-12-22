@@ -53,7 +53,11 @@ impl Play {
     }
 
     /// Starts watching `replay` from its first action.
-    fn start_playback(&mut self, replay: Replay, alone: bool) -> Result<(), ReplayError> {
+    pub(super) fn start_playback(
+        &mut self,
+        replay: Replay,
+        alone: bool,
+    ) -> Result<(), ReplayError> {
         let game = replay.start()?;
         let seed = replay.seed;
         self.restart(seed);
@@ -86,13 +90,18 @@ impl Play {
         }
     }
 
-    /// The replay of the run just finished, once: for the front end to
-    /// keep. Never for a replay being watched.
-    pub fn take_finished_run(&mut self) -> Option<Replay> {
+    /// The replay of the run just finished, once, after adding it to the
+    /// history as ended at `date` (seconds since 1970, UTC): for the front
+    /// end to keep. Never for a replay being watched.
+    pub fn take_finished_run(&mut self, date: u64) -> Option<Replay> {
         if self.playback.is_some() || self.run_kept || !self.game.is_over() {
             return None;
         }
         self.run_kept = true;
+        if let Some(run) = crate::RunRecord::of(&self.game, date) {
+            self.history.push(run);
+            self.history_changed = true;
+        }
         self.game.replay()
     }
 
@@ -279,12 +288,12 @@ mod tests {
         let mut play = Play::new(replay.seed);
         play.game = replay.play_out().unwrap();
         assert!(matches!(play.game.outcome(), Some(Outcome::Died { .. })));
-        assert_eq!(play.take_finished_run(), Some(replay.clone()));
-        assert_eq!(play.take_finished_run(), None, "once");
+        assert_eq!(play.take_finished_run(0), Some(replay.clone()));
+        assert_eq!(play.take_finished_run(0), None, "once");
         play.key(Key::Char('r'), no_seed);
         assert_eq!(play.game.turn(), 0, "from the start");
         assert_eq!(play.playback().unwrap().total, replay.actions.len());
-        assert_eq!(play.take_finished_run(), None);
+        assert_eq!(play.take_finished_run(0), None);
         // Fast to the end: the same death on the same turn.
         for _ in 0..4 {
             play.key(Key::Char('+'), no_seed);
@@ -297,7 +306,7 @@ mod tests {
         }
         assert_eq!(play.game.turn(), 507);
         assert_eq!(
-            play.take_finished_run(),
+            play.take_finished_run(0),
             None,
             "a watched run is not kept again"
         );

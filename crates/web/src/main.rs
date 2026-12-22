@@ -21,6 +21,8 @@ mod browser {
     const KEYS_ITEM: &str = "root-cause.keys";
     /// Where the options file lives in the browser's local storage.
     const OPTIONS_ITEM: &str = "root-cause.options";
+    /// Where finished runs live in the browser's local storage.
+    const HISTORY_ITEM: &str = "root-cause.history";
 
     /// A DOM `keydown`, as the shared [`Key`].
     fn decode(event: &KeyboardEvent) -> Option<Key> {
@@ -159,6 +161,25 @@ mod browser {
             }
         }
 
+        // Finished runs, with their replays, are kept in storage too; a
+        // saved history that does not read is left as it is.
+        let mut history_kept = true;
+        if let Some(text) = storage
+            .as_ref()
+            .and_then(|s| s.get_item(HISTORY_ITEM).ok().flatten())
+        {
+            let mut play = play.borrow_mut();
+            let (history, skipped) = root_cause_ui::History::parse(&text);
+            play.set_history(history);
+            if skipped > 0 {
+                history_kept = false;
+                play.note(format!(
+                    "Saved runs: {skipped} did not read; the rest are shown and none are saved."
+                ));
+            }
+        }
+        let history_storage = storage.clone();
+
         // Keys are read on the whole window rather than through Ratzilla's
         // grid handler: Ratzilla 0.3.1 rebuilds the grid element after a
         // window resize and the handler attached to the old one is lost, and
@@ -235,6 +256,17 @@ mod browser {
         terminal.draw_web(move |f| {
             let mut play = play.borrow_mut();
             play.tick(now_ms());
+            let date = (web_sys::js_sys::Date::now() / 1000.0) as u64;
+            play.take_finished_run(date);
+            if let Some(text) = play.take_history_change() {
+                let saved = history_kept
+                    && history_storage
+                        .as_ref()
+                        .is_some_and(|s| s.set_item(HISTORY_ITEM, &text).is_ok());
+                if !saved {
+                    play.note("Runs are not saved; they last until you leave.".into());
+                }
+            }
             size.set((f.area().width, f.area().height));
             let view = GameView::of(&play, palette).without_quit_hint();
             f.render_widget(view, f.area());

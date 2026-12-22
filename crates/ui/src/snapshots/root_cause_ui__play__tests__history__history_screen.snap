@@ -1,0 +1,20 @@
+---
+source: crates/ui/src/play.rs
+expression: screen(&play).backend()
+---
+"╭─ HISTORY ────────────────────────────────────────────────────────────────────╮"
+"│ 2 runs, newest first                                                         │"
+"│  2025-12-23  died  depth 8  -          507 turns   11,300  0000-0007         │"
+"│  2025-12-22  died  depth 8  SRE        568 turns   10,600  0000-0003         │"
+"│                                                                              │"
+"│ killed by Heisenbug at depth 8; Enter watches it, s plays seed 0000-0003     │"
+"│                                                                              │"
+"│                                                                              │"
+"│                                                                              │"
+"│                                                                              │"
+"│                                                                              │"
+"│                                                                              │"
+"│                                                                              │"
+"│                                                                              │"
+"╰──────────────────────────────────────────────────────────────────────────────╯"
+" seed 0000-0009 │ arrows pick a run: Enter watches it, s plays its seed, Esc goe"
