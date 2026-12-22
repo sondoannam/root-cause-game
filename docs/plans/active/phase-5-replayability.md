@@ -58,8 +58,9 @@ live (phase 7).
   Vietnam. The role is free, and the leaderboard shows it beside each run.
   One counted attempt per day; dying early is part of the day.
 - **Score:** 1,000 per depth reached, 100 per kill, 2,000 per Root Cause fix,
-  a 10,000 bonus for a win, then minus one per turn on a win only, so a slow
-  win still beats any loss.
+  a 10,000 bonus for a win, then minus one per turn on a win only. Runs rank
+  wins first and points second, so a slow win still beats any loss, however
+  many kills the loss had.
 - **Severity levels**, each on top of the ones below:
   - SEV4: the game as it is now.
   - SEV3: the threat budget is a quarter larger.

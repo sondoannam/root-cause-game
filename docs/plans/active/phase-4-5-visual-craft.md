@@ -5,8 +5,8 @@ Date: 2026-12-21
 ## Status
 
 Approved by the owner on 2026-12-21 (all nine features, with the defaults
-below), after choosing this direction from mockups. In progress. Phase 5
-(replayability, PR #43) waits until this phase is done.
+below), after choosing this direction from mockups. Done on 2026-12-21; the
+owner saw the gallery and moved on to phase 5 on 2026-12-22.
 
 ## Outcome
 
