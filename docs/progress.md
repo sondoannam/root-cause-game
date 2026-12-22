@@ -3,6 +3,13 @@
 One entry per session, newest first, five lines at most: what changed, what was
 verified and how, what is next.
 
+## 2026-12-22: phase 5, leaderboard
+
+- `p5-leaderboard`: the SSH server with `--data` keeps a daily board; a name
+  per key, the first daily counts, every run replayed before it is ranked,
+  Board on the title to watch them. Verified: forged results refused, two
+  keys through the server. Next: owner check of phase 5.
+
 ## 2026-12-22: phase 5, severity
 
 - `p5-severity`: SEV4 to SEV1, each a rule on top of the last; a win opens

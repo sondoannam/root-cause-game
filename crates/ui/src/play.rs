@@ -8,7 +8,9 @@ use crate::keymap::{Binding, Keymap, key_name};
 use crate::log::MessageLog;
 use crate::options::{Options, Setting, Speed};
 
+mod board;
 mod playback;
+pub use board::Seat;
 pub use playback::{PlaybackState, SPEEDS_MS};
 
 /// What keys mean right now.
@@ -61,6 +63,16 @@ pub enum Mode {
         /// [`Page::all`](crate::Page::all).
         selected: usize,
     },
+    /// The daily board: a day's ranking, newest day first.
+    Board {
+        /// The day shown, an index into [`Play::boards`], 0 being today.
+        day: usize,
+        /// The run the cursor is on, 0 being the best.
+        selected: usize,
+    },
+    /// Typing a name for the daily board; the text is
+    /// [`Play::name_entry`].
+    EnterName,
     /// The runs finished so far, newest first.
     History {
         /// The run the cursor is on, 0 being the newest.
@@ -93,6 +105,8 @@ pub enum TitleItem {
     NewRun,
     /// Today's daily dungeon, the same for everyone.
     Daily,
+    /// The daily board, where the server keeps one.
+    Board,
     /// The runs finished so far.
     History,
     /// What each bug and item seen does.
@@ -106,10 +120,11 @@ pub enum TitleItem {
 }
 
 impl TitleItem {
-    /// The menu, with Quit or without it.
-    pub const fn menu(quit: bool) -> &'static [TitleItem] {
-        if quit {
-            &[
+    /// The menu, with Quit or without it, and with the board where the
+    /// front end keeps one.
+    pub const fn menu(quit: bool, board: bool) -> &'static [TitleItem] {
+        match (quit, board) {
+            (true, false) => &[
                 Self::NewRun,
                 Self::Daily,
                 Self::History,
@@ -117,16 +132,34 @@ impl TitleItem {
                 Self::Keys,
                 Self::Options,
                 Self::Quit,
-            ]
-        } else {
-            &[
+            ],
+            (false, false) => &[
                 Self::NewRun,
                 Self::Daily,
                 Self::History,
                 Self::Codex,
                 Self::Keys,
                 Self::Options,
-            ]
+            ],
+            (true, true) => &[
+                Self::NewRun,
+                Self::Daily,
+                Self::Board,
+                Self::History,
+                Self::Codex,
+                Self::Keys,
+                Self::Options,
+                Self::Quit,
+            ],
+            (false, true) => &[
+                Self::NewRun,
+                Self::Daily,
+                Self::Board,
+                Self::History,
+                Self::Codex,
+                Self::Keys,
+                Self::Options,
+            ],
         }
     }
 
@@ -135,6 +168,7 @@ impl TitleItem {
         match self {
             Self::NewRun => "New run",
             Self::Daily => "Daily",
+            Self::Board => "Board",
             Self::History => "History",
             Self::Codex => "Codex",
             Self::Keys => "Keys",
@@ -148,6 +182,7 @@ impl TitleItem {
         match self {
             Self::NewRun => 'n',
             Self::Daily => 'd',
+            Self::Board => 'b',
             Self::History => 'h',
             Self::Codex => 'c',
             Self::Keys => '?',
@@ -319,6 +354,16 @@ pub struct Play {
     severity: Severity,
     /// The daily this run is, or is about to be once a role is picked.
     daily: Option<Daily>,
+    /// How the daily board knows the player, where there is a board.
+    seat: Option<Seat>,
+    /// The daily boards, newest day first.
+    boards: Vec<crate::DayBoard>,
+    /// The board name being typed.
+    name_entry: String,
+    /// A name typed and read, for the front end to check.
+    name_wanted: Option<String>,
+    /// Why the name typed was refused.
+    name_note: Option<String>,
 }
 
 /// A run of the daily dungeon.
@@ -366,6 +411,11 @@ impl Play {
             codex: crate::Codex::default(),
             codex_changed: false,
             severity: Severity::Sev4,
+            seat: None,
+            boards: Vec::new(),
+            name_entry: String::new(),
+            name_wanted: None,
+            name_note: None,
         }
     }
 
@@ -407,7 +457,14 @@ impl Play {
         let title = Mode::Title { selected, quit };
         match item {
             TitleItem::NewRun => self.mode = Mode::PickRole { selected: 0 },
+            TitleItem::Daily if self.seat == Some(Seat::Unnamed) => {
+                self.back = title;
+                self.name_entry.clear();
+                self.name_note = None;
+                self.mode = Mode::EnterName;
+            }
             TitleItem::Daily => self.choose_daily(),
+            TitleItem::Board => self.open_board(title),
             TitleItem::History => {
                 self.back = title;
                 self.mode = Mode::History { selected: 0 };
@@ -585,7 +642,13 @@ impl Play {
             day,
             practice: self.history.daily_started(day),
         });
-        self.seed_note = None;
+        self.seed_note = match &self.seat {
+            Some(Seat::Guest) => Some("Connect with an SSH key to be on the daily board.".into()),
+            Some(Seat::Named(name)) if !self.history.daily_started(day) => {
+                Some(format!("This try counts on the board as {name}."))
+            }
+            _ => None,
+        };
         self.mode = Mode::PickRole { selected: 0 };
     }
 
@@ -659,6 +722,7 @@ impl Play {
         let (picks_role, last) = (self.picks_role, self.game.role());
         let history = std::mem::take(&mut self.history);
         let codex = std::mem::take(&mut self.codex);
+        let (seat, boards) = (self.seat.take(), std::mem::take(&mut self.boards));
         let (history_changed, now_secs, codex_changed, severity) = (
             self.history_changed,
             self.now_secs,
@@ -672,6 +736,8 @@ impl Play {
         self.codex = codex;
         self.codex_changed = codex_changed;
         self.severity = severity;
+        self.seat = seat;
+        self.boards = boards;
         self.effects = effects;
         self.keymap = keymap;
         self.keymap_changed = keys_changed;
@@ -910,8 +976,9 @@ impl Play {
             return Flow::Continue;
         }
         if let Mode::Title { quit, .. } = self.mode {
-            let item = crate::view::title_item_at(area, mouse.col, mouse.row, quit);
-            let menu = TitleItem::menu(quit);
+            let board = self.seat.is_some();
+            let item = crate::view::title_item_at(area, mouse.col, mouse.row, quit, board);
+            let menu = TitleItem::menu(quit, board);
             match (mouse.kind, item) {
                 (MouseKind::Moved, Some(at)) => self.mode = Mode::Title { selected: at, quit },
                 (MouseKind::Clicked, Some(at)) => {
@@ -1153,7 +1220,7 @@ impl Play {
                 Flow::Continue
             }
             Mode::Title { selected, quit } => {
-                let menu = TitleItem::menu(quit);
+                let menu = TitleItem::menu(quit, self.seat.is_some());
                 let picked = match key {
                     Key::Enter => menu.get(selected).copied(),
                     Key::Char(c) => menu.iter().copied().find(|i| i.key() == c),
@@ -1231,6 +1298,14 @@ impl Play {
             }
             Mode::History { selected } => {
                 self.history_key(key, selected);
+                Flow::Continue
+            }
+            Mode::Board { day, selected } => {
+                self.board_key(key, day, selected);
+                Flow::Continue
+            }
+            Mode::EnterName => {
+                self.name_key(key);
                 Flow::Continue
             }
             Mode::Codex { selected } => {
@@ -3175,7 +3250,7 @@ mod tests {
                     quit: false
                 }
             );
-            assert_eq!(TitleItem::menu(false).len(), 6);
+            assert_eq!(TitleItem::menu(false, false).len(), 6);
             play.key(Key::Up, || unreachable!());
             assert_eq!(
                 play.mode(),

@@ -6,6 +6,7 @@
 //! here touches a real terminal, so the same code runs over crossterm, an SSH
 //! channel, or Ratzilla in a browser.
 
+mod board;
 mod codex;
 mod floors;
 mod fx;
@@ -21,6 +22,7 @@ pub mod style;
 mod view;
 mod walls;
 
+pub use board::{DayBoard, Entry, NAME_MAX, NAME_MIN, Refused, check_name, daily_seed};
 pub use codex::{Codex, Page};
 pub use fx::{Effect, Effects, FrameRate, Motion, SSH_FRAME_BUDGET, SWEEP_FRAMES};
 pub use history::{HISTORY_LEN, History, RunRecord};
@@ -30,7 +32,8 @@ pub use log::{LOG_CAPACITY, Message, MessageLog};
 pub use options::{Look, Options, Scheme, Setting, Speed};
 pub use palette::{ColorMode, Palette};
 pub use play::{
-    Daily, Flow, Goal, MenuPurpose, Mode, Play, PlaybackState, SPEEDS_MS, TitleItem, slot_letter,
+    Daily, Flow, Goal, MenuPurpose, Mode, Play, PlaybackState, SPEEDS_MS, Seat, TitleItem,
+    slot_letter,
 };
 pub use view::{
     GameView, LOG_ROWS, MIN_HEIGHT, MIN_WIDTH, SIDEBAR_MIN_WIDTH, SIDEBAR_WIDTH, describe_tile,

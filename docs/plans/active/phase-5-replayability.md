@@ -5,7 +5,7 @@ Date: 2026-12-21
 ## Status
 
 Approved by the owner on 2026-12-22 (all eight features, with the defaults
-below), after phase 4.5 closed. In progress.
+below), after phase 4.5 closed. Built; waiting on the owner's check.
 
 ## Outcome
 
@@ -95,6 +95,10 @@ One PR per feature, as in phase 4.
 - **Replays break when rules change:** each replay carries the rules version
   and is refused, with a clear message, under another one. Old replays stay
   watchable only with the build that made them.
+- **Many keys, many first tries:** a key is free to make, so the board's
+  "first try counts" holds per key, not per person. Fine for friends on a
+  local server; a public one would want more (an owner decision with
+  hosting).
 - **Saved files in a bad state:** history and codex files are read leniently;
   a broken line is skipped and reported, never a crash.
 
@@ -189,6 +193,23 @@ One PR per feature, as in phase 4.
   of 4,000): SEV4 216 (5.4%), SEV3 65 (1.6%), SEV2 9 (0.2%), SEV1 1
   (0.03%). Tested: a rule test per level; the golden replays, all SEV4,
   still end the same; wins open the next level; the daily stays SEV4.
+- [x] `p5-leaderboard`: with `--data DIR` (or `--leaderboard DIR`) the SSH
+  server keeps a board a day in `daily/<day>.jsonl`. A player known by
+  their key picks a name the first time they choose Daily (letters and
+  digits, 3 to 16, one per key, no two alike in any case; kept in
+  `players/<id>/name.txt`). When their first daily of the day ends, the
+  server plays the run again from its replay and ranks it only if the
+  replay is that day's seed at SEV4 and ends exactly as the run says; it
+  checks every entry again when it reads a day's file back. Later tries
+  that day are practice, and a player without a key is told up front that
+  their daily will not count. Board on the title (only where there is one)
+  shows today and the last week's days with runs, wins first, then points,
+  then whoever finished first; Enter watches a run. The output bound for a
+  client that stops reading (4 MiB, phase 0's open risk) was already in
+  place and tested. Tested: a forged score, a forged win, a cut replay,
+  another day's seed, practice and a second entry are all refused; the
+  file is checked again on reading; two keys over the server, a name taken
+  in another case, a second try, a guest.
 
 ## Decisions
 
@@ -215,4 +236,7 @@ One PR per feature, as in phase 4.
 
 ## Result
 
-Not started.
+All eight features are in. Left for the owner: the check above (two
+terminals, two keys, both on the board) and whether to host the server in
+public. Known limits of the board as built: anyone can make another key for
+another first try, and a board only ranks dailies played on that server.

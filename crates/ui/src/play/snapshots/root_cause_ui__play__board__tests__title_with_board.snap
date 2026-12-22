@@ -1,0 +1,18 @@
+---
+source: crates/ui/src/play/board.rs
+expression: draw(&play).backend()
+---
+" 02:14:20 ERROR deadlock det                                                    "
+" 02:14:22 INFO  rolling back       ROOT CAUSE                                   "
+" 02:14:31 ERROR rollback fai                        versible                    "
+" 02:14:33 WARN  kernel: out      n  New run         ss 4412                     "
+" 02:14:40 ERROR legacy modul     d  Daily           1                           "
+" 02:14:41 INFO  paging on-ca     b  Board                                       "
+" 02:14:42 INFO  on-call engi     h  History                                     "
+" 02:14:07 WARN  p99 latency      c  Codex                                       "
+" 02:14:09 ERROR NullPointerE     ?  Keys            java:212                    "
+" 02:14:11 INFO  retrying req     o  Options                                     "
+" 02:14:15 ERROR connection p     q  Quit                                        "
+" 02:14:16 WARN  queue depth                                                     "
+" 02:14:20 ERROR deadlock detected on table orders                               "
+" seed 0000-0005 │ arrows and Enter, or the key beside each item                 "

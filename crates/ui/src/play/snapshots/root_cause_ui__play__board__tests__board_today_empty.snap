@@ -1,0 +1,18 @@
+---
+source: crates/ui/src/play/board.rs
+expression: draw(&play).backend()
+---
+"╭─ DAILY BOARD ────────────────────────────────────────────────────────────────╮"
+"│ 2024-10-04 (today): 0 runs                                                   │"
+"│ Nobody has finished today's daily yet. Each player's first try counts.       │"
+"│                                                                              │"
+"│                                                                              │"
+"│                                                                              │"
+"│                                                                              │"
+"│                                                                              │"
+"│                                                                              │"
+"│                                                                              │"
+"│                                                                              │"
+"│                                                                              │"
+"╰──────────────────────────────────────────────────────────────────────────────╯"
+" seed 0000-0005 │ arrows pick a run and a day: Enter watches it, Esc goes back  "
