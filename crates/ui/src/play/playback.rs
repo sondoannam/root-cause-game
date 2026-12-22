@@ -9,6 +9,9 @@ use crate::input::Key;
 /// Milliseconds between actions at each speed, slowest first.
 pub const SPEEDS_MS: [u64; 5] = [400, 200, 100, 50, 25];
 
+/// Most actions one frame plays to catch up.
+const MAX_CATCH_UP: u64 = 8;
+
 /// The speed a replay starts at, an index into [`SPEEDS_MS`].
 const START_SPEED: usize = 2;
 
@@ -161,10 +164,17 @@ impl Play {
             None => p.next_at = Some(now_ms.saturating_add(interval)),
             Some(at) if now_ms >= at => {
                 // Late frames catch up, a few actions at most, so a slow
-                // client sees the run move at the speed it asked for.
-                let due = ((now_ms - at) / interval + 1).min(8);
-                p.next_at = Some(now_ms.saturating_add(interval));
-                for _ in 0..due {
+                // client sees the run move at the speed it asked for. The
+                // next deadline keeps the time left over, so frames that do
+                // not line up with the speed do not slow it down; a backlog
+                // past the catch-up is dropped rather than rushed.
+                let due = (now_ms - at) / interval + 1;
+                p.next_at = Some(if due > MAX_CATCH_UP {
+                    now_ms.saturating_add(interval)
+                } else {
+                    at.saturating_add(due * interval)
+                });
+                for _ in 0..due.min(MAX_CATCH_UP) {
                     self.play_next();
                 }
             }
@@ -193,6 +203,23 @@ mod tests {
             play.act(Action::Wait);
         }
         play
+    }
+
+    /// Frames that do not line up with the speed keep its pace: at 25 ms
+    /// an action, four actions are due by 100 ms with 34 ms frames.
+    #[test]
+    fn playback_keeps_its_pace_between_frames() {
+        let replay = Replay::parse(include_str!("../../../sim/golden/0000-0007-none.rcr")).unwrap();
+        let mut play = Play::watching(replay).unwrap();
+        play.key(Key::Char('+'), no_seed);
+        play.key(Key::Char('+'), no_seed);
+        for now in [0, 34, 68, 102] {
+            play.tick(now);
+        }
+        assert_eq!(play.playback().unwrap().played, 4);
+        // A long stall catches up a few actions, not all of them.
+        play.tick(10_000);
+        assert_eq!(play.playback().unwrap().played, 4 + 8);
     }
 
     /// Feature p5-replay: watching steps through the same run, by key or

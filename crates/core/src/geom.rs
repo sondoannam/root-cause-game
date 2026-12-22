@@ -45,10 +45,17 @@ impl Pos {
     }
 
     /// Steps between two cells when diagonal steps count as one (king moves).
+    /// Saturates rather than overflows for cells far off any map, as a
+    /// replay file can name.
     pub const fn chebyshev(self, other: Pos) -> i32 {
-        let dx = (self.x - other.x).abs();
-        let dy = (self.y - other.y).abs();
-        if dx > dy { dx } else { dy }
+        let dx = self.x.abs_diff(other.x);
+        let dy = self.y.abs_diff(other.y);
+        let d = if dx > dy { dx } else { dy };
+        if d > i32::MAX as u32 {
+            i32::MAX
+        } else {
+            d as i32
+        }
     }
 }
 
@@ -121,6 +128,16 @@ impl Dir {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn chebyshev_saturates_far_off() {
+        assert_eq!(Pos::new(1, 2).chebyshev(Pos::new(4, -1)), 3);
+        assert_eq!(Pos::new(0, 0).chebyshev(Pos::new(i32::MIN, 0)), i32::MAX);
+        assert_eq!(
+            Pos::new(i32::MAX, 0).chebyshev(Pos::new(i32::MIN, 0)),
+            i32::MAX
+        );
+    }
 
     #[test]
     fn lines_step_one_cell_at_a_time_and_end_on_target() {

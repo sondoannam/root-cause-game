@@ -152,7 +152,8 @@ impl Replay {
                             .ok_or_else(|| bad(n, &format!("no role called '{value}'")))?,
                     );
                 }
-                "actions" => in_actions = true,
+                "actions" if value.is_empty() => in_actions = true,
+                "actions" => return Err(bad(n, "nothing may follow 'actions' on its line")),
                 // Unknown lines would change the game in a way this build
                 // cannot know, so they are refused rather than skipped.
                 _ => return Err(bad(n, &format!("unknown line '{key}'"))),
@@ -352,7 +353,22 @@ mod tests {
         assert!(matches!(
             err("root-cause replay 1\nrules 11\nseed nope\nactions\n"),
             ReplayError::Format(3, _)
-        ));
+        )); // Nothing may ride on the actions line: it would be dropped.
+        assert!(
+            matches!(err(&format!("{head}actions w\nw\n")), ReplayError::Format(4, w) if w.contains("follow"))
+        );
+    }
+
+    /// A throw at a cell far off any map, as a hand-made file can ask for,
+    /// is played without a panic.
+    #[test]
+    fn a_throw_far_off_the_map_is_harmless() {
+        let replay = Replay::parse(
+            "root-cause replay 1\nrules 11\nseed 0000-0007\nrole Frontend\nactions\nt0@-2147483648,0\nt0@2147483647,-2147483648\n",
+        )
+        .unwrap();
+        let game = replay.play_out().unwrap();
+        assert!(game.turn() <= 2);
     }
 
     #[test]

@@ -119,7 +119,15 @@ fn keep_replay(play: &mut Play, dir: Option<&Path>, replay: &root_cause_core::Re
         "{secs}-{}-{role}.rcr",
         root_cause_core::seed::label(replay.seed)
     );
-    let path = dir.join(name);
+    // Two sessions can finish the same seed and role in the same second:
+    // the second takes the next free name rather than replace the first.
+    let path = (1..)
+        .map(|n| match n {
+            1 => dir.join(&name),
+            n => dir.join(name.replace(".rcr", &format!("-{n}.rcr"))),
+        })
+        .find(|p| !p.exists())
+        .unwrap_or_else(|| dir.join(&name));
     match save(&path, &replay.to_text()) {
         Ok(()) => play.note(format!(
             "Replay saved: {} (root-cause --replay FILE)",
@@ -179,8 +187,10 @@ fn save(path: &Path, text: &str) -> io::Result<()> {
     if let Some(dir) = path.parent().filter(|d| !d.as_os_str().is_empty()) {
         std::fs::create_dir_all(dir)?;
     }
+    // A part file of this process's own, so two sessions saving at once
+    // do not write into each other's.
     let mut part = path.as_os_str().to_owned();
-    part.push(".part");
+    part.push(format!(".{}.part", std::process::id()));
     std::fs::write(&part, text)?;
     std::fs::rename(&part, path)
 }

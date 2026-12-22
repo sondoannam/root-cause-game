@@ -172,7 +172,9 @@ mod browser {
                 let Some(key) = decode(&event) else { return };
                 // A browser tab has nothing to quit to: q is ignored, and Esc
                 // only closes menus.
+                // A replay being watched takes q and Esc to leave it.
                 let quits = play.mode() == Mode::Play
+                    && play.playback().is_none()
                     && matches!(play.keymap().command(key), Some(Command::Quit));
                 if quits {
                     return;

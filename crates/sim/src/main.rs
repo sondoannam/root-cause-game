@@ -472,30 +472,40 @@ fn main() -> ExitCode {
             return ExitCode::from(2);
         }
     };
+    let mut saved = true;
     for role in options.roles.clone() {
-        summarize(&options, role);
+        saved &= summarize(&options, role);
     }
-    ExitCode::SUCCESS
+    if saved {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::FAILURE
+    }
 }
 
-/// Saves each run's replay in `dir`, named by its seed code and role.
-fn record(dir: &std::path::Path, role: Option<Role>, reports: &[Report]) {
+/// Saves each run's replay in `dir`, named by its seed code and role;
+/// false if any could not be saved.
+fn record(dir: &std::path::Path, role: Option<Role>, reports: &[Report]) -> bool {
     if let Err(e) = std::fs::create_dir_all(dir) {
         eprintln!("--record: {}: {e}", dir.display());
-        return;
+        return false;
     }
+    let mut saved = true;
     let role = role.map_or("none", |r| r.name()).to_lowercase();
     for r in reports {
         let name = format!("{}-{role}.rcr", root_cause_core::seed::label(r.seed));
         let path = dir.join(name);
         if let Err(e) = std::fs::write(&path, r.replay.to_text()) {
             eprintln!("--record: {}: {e}", path.display());
+            saved = false;
         }
     }
+    saved
 }
 
-/// Plays the runs as `role` and prints what came of them.
-fn summarize(options: &Options, role: Option<Role>) {
+/// Plays the runs as `role` and prints what came of them; false if
+/// replays asked for could not all be saved.
+fn summarize(options: &Options, role: Option<Role>) -> bool {
     let reports: Vec<Report> = (0..options.runs)
         .map(|i| {
             play(
@@ -506,9 +516,10 @@ fn summarize(options: &Options, role: Option<Role>) {
             )
         })
         .collect();
-    if let Some(dir) = &options.record {
-        record(dir, role, &reports);
-    }
+    let saved = options
+        .record
+        .as_ref()
+        .is_none_or(|dir| record(dir, role, &reports));
     if options.verbose {
         for r in &reports {
             println!(
@@ -569,6 +580,7 @@ fn summarize(options: &Options, role: Option<Role>) {
     for (cause, deaths) in causes {
         println!("  killed by {}: {deaths}", cause.name());
     }
+    saved
 }
 
 #[cfg(test)]
