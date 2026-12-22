@@ -9,6 +9,7 @@
 pub const RULES_VERSION: u32 = 11;
 
 pub mod actor;
+pub mod cli;
 pub mod dijkstra;
 pub mod door;
 pub mod field;

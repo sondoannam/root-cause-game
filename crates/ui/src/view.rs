@@ -228,6 +228,13 @@ impl<'a> GameView<'a> {
                 " Hot Reload: move the cursor onto a bug, Enter swaps, Esc cancels",
                 Style::new().fg(p.player).add_modifier(Modifier::BOLD),
             )
+        } else if let Mode::Title { .. } = self.mode
+            && self.options.is_some_and(|o| !o.welcomed)
+        {
+            Span::styled(
+                " new here? Enter starts a run, and ? in it lists the keys",
+                Style::new().fg(p.player).add_modifier(Modifier::BOLD),
+            )
         } else if let Mode::Title { .. } = self.mode {
             Span::styled(
                 " arrows and Enter, or the key beside each item",

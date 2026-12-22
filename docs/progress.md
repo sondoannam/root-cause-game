@@ -3,6 +3,13 @@
 One entry per session, newest first, five lines at most: what changed, what was
 verified and how, what is next.
 
+## 2026-12-22: phase 6, first run
+
+- `p6-first-run`: `--help` and `--version` on every binary print and exit 0;
+  the title greets a first-time player on the status line until their first
+  run starts, saved as `welcomed` in the options file. Verified: help
+  snapshots, version tests, a greeting test. Next: `p6-staging`.
+
 ## 2026-12-22: phase 5, leaderboard
 
 - `p5-leaderboard`: the SSH server with `--data` keeps a daily board; a name

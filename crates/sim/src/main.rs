@@ -13,6 +13,8 @@
 use std::collections::VecDeque;
 use std::process::ExitCode;
 
+use root_cause_core::cli::{Parsed, version_line};
+
 use root_cause_core::{
     Action, BossState, Cause, Dir, Game, ItemKind, Kind, Outcome, Pos, Role, Severity, Tile,
 };
@@ -429,7 +431,27 @@ struct Options {
     severity: Severity,
 }
 
-fn parse(mut args: impl Iterator<Item = String>) -> Result<Options, String> {
+/// What `--help` prints.
+const HELP: &str = "\
+The Root Cause bot: plays many runs and reports how they went.
+
+usage: root-cause-sim [--runs N] [--first-seed S] [--max-turns T] [--explore]
+                      [--role frontend|backend|sre|data|all]
+                      [--severity SEV4|SEV3|SEV2|SEV1] [--record DIR] [-v]
+
+  --runs N          how many runs, on seeds S, S+1, ... (default 100)
+  --first-seed S    the first seed (default 0)
+  --max-turns T     stop a run after T turns (default 5000)
+  --explore         see only what a player would, and auto-explore;
+                    without it the bot sees the whole map
+  --role ROLE       play one role, or all four in turn
+  --severity LEVEL  play at this severity
+  --record DIR      save each run's replay in DIR
+  -v, --verbose     a line for every run
+  -h, --help        print this and stop
+  -V, --version     print the version and stop";
+
+fn parse(mut args: impl Iterator<Item = String>) -> Result<Parsed<Options>, String> {
     let mut o = Options {
         runs: 100,
         first_seed: 0,
@@ -474,21 +496,21 @@ fn parse(mut args: impl Iterator<Item = String>) -> Result<Options, String> {
                     vec![Some(role)]
                 };
             }
-            "-h" | "--help" => {
-                return Err(
-                    "usage: root-cause-sim [--runs N] [--first-seed S] [--max-turns T] [--explore] [--role frontend|backend|sre|data|all] [--severity SEV4|SEV3|SEV2|SEV1] [--record DIR] [-v]"
-                        .into(),
-                );
-            }
+            "-h" | "--help" => return Ok(Parsed::Print(HELP.into())),
+            "-V" | "--version" => return Ok(Parsed::Print(version_line("root-cause-sim"))),
             other => return Err(format!("unknown argument: {other} (try --help)")),
         }
     }
-    Ok(o)
+    Ok(Parsed::Run(o))
 }
 
 fn main() -> ExitCode {
     let options = match parse(std::env::args().skip(1)) {
-        Ok(o) => o,
+        Ok(Parsed::Run(o)) => o,
+        Ok(Parsed::Print(text)) => {
+            println!("{text}");
+            return ExitCode::SUCCESS;
+        }
         Err(message) => {
             eprintln!("{message}");
             return ExitCode::from(2);
@@ -610,6 +632,29 @@ fn summarize(options: &Options, role: Option<Role>) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn help_and_version_print_and_stop() {
+        let parse_list = |list: &[&str]| parse(list.iter().map(|s| (*s).to_string()));
+        for flag in ["-h", "--help"] {
+            assert!(matches!(
+                parse_list(&["--runs", "5", flag]),
+                Ok(Parsed::Print(text)) if text == HELP
+            ));
+        }
+        for flag in ["-V", "--version"] {
+            assert!(matches!(
+                parse_list(&[flag]),
+                Ok(Parsed::Print(text))
+                    if text == format!("root-cause-sim {}", env!("CARGO_PKG_VERSION"))
+            ));
+        }
+        assert!(matches!(
+            parse_list(&["--runs", "5"]),
+            Ok(Parsed::Run(o)) if o.runs == 5
+        ));
+        insta::assert_snapshot!("help", HELP);
+    }
 
     #[test]
     fn runs_are_reproducible() {

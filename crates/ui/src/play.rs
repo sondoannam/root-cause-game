@@ -682,6 +682,10 @@ impl Play {
         };
         self.game = Game::new_run_as_at(seed, role, severity);
         self.mode = Mode::Play;
+        if !self.options.welcomed {
+            self.options.welcomed = true;
+            self.options_changed = true;
+        }
         self.log.push(
             format!(
                 "You are {}: {}. {} ({}): {}.",
@@ -3103,6 +3107,33 @@ mod tests {
             let play = Play::titled(7);
             insta::assert_snapshot!("title_80x24", screen(&play, 80, 24).backend());
             insta::assert_snapshot!("title_40x10", screen(&play, 40, 10).backend());
+        }
+
+        #[test]
+        fn a_first_time_player_is_greeted_until_their_first_run() {
+            let status = |play: &Play| {
+                let terminal = screen(play, 80, 24);
+                let buffer = terminal.backend().buffer();
+                (0..80)
+                    .map(|x| buffer[(x, 23)].symbol())
+                    .collect::<String>()
+            };
+            let mut play = Play::titled(7);
+            assert_eq!(TitleItem::menu(true, false)[0], TitleItem::NewRun);
+            assert!(matches!(play.mode(), Mode::Title { selected: 0, .. }));
+            assert!(status(&play).contains("new here? Enter starts a run"));
+            assert!(play.take_options_change().is_none(), "nothing to save yet");
+            play.key(Key::Enter, || unreachable!());
+            play.key(Key::Enter, || unreachable!());
+            assert_eq!(play.mode(), Mode::Play);
+            assert!(play.options().welcomed);
+            let saved = play.take_options_change().expect("the greeting is saved");
+            assert!(saved.contains("welcomed = yes"));
+            // Back on the title, a returning player sees the usual line.
+            let mut again = Play::titled(8);
+            again.set_options(Options::parse(&saved).unwrap());
+            assert!(status(&again).contains("arrows and Enter"));
+            assert!(!status(&again).contains("new here"));
         }
 
         #[test]

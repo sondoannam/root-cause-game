@@ -15,6 +15,9 @@ mouse, changeable keys and accessibility options. Waiting for playtests.
 cargo run -p root-cause-tui            # or: cargo run -p root-cause-tui -- --seed KQ3M-7XTA
 ```
 
+The first time, the title says which key starts a run. Every binary takes
+`--help` and `--version`.
+
 Keys you change on the `?` screen are saved to `~/.config/root-cause/keys.conf`
 (or `$XDG_CONFIG_HOME`, or `%APPDATA%` on Windows; `--keys FILE` picks
 another), one binding a line, for example `explore = x`. The browser keeps them

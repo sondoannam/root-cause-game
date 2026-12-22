@@ -1,0 +1,13 @@
+---
+source: crates/gallery/src/main.rs
+expression: HELP
+---
+The Root Cause screenshot gallery: draws every screen to cell files.
+
+usage: root-cause-gallery [--out DIR] [--size WxH] [--mode truecolor|256|16]
+
+  --out DIR       where the files go (default target/gallery)
+  --size WxH      the screen size (default 100x30)
+  --mode MODE     the color mode: truecolor, 256 or 16
+  -h, --help      print this and stop
+  -V, --version   print the version and stop

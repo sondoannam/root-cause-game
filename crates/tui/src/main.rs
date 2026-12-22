@@ -21,15 +21,23 @@ use ratatui::crossterm::event::{
 };
 use ratatui::crossterm::execute;
 use ratatui::layout::{Position, Rect};
+use root_cause_core::cli::{Parsed, version_line};
 use root_cause_ui::{
     ColorMode, Flow, GameView, Key, Keymap, Mouse, MouseKind, Options, Palette, Play,
 };
 
 fn main() -> io::Result<()> {
-    let args = parse_args(std::env::args().skip(1)).unwrap_or_else(|message| {
-        eprintln!("{message}");
-        std::process::exit(2);
-    });
+    let args = match parse_args(std::env::args().skip(1)) {
+        Ok(Parsed::Run(args)) => args,
+        Ok(Parsed::Print(text)) => {
+            println!("{text}");
+            return Ok(());
+        }
+        Err(message) => {
+            eprintln!("{message}");
+            std::process::exit(2);
+        }
+    };
     let mode = ColorMode::detect(
         std::env::var("COLORTERM").ok().as_deref(),
         std::env::var("TERM").ok().as_deref(),
@@ -394,7 +402,24 @@ struct Args {
     replay: Option<PathBuf>,
 }
 
-fn parse_args(mut args: impl Iterator<Item = String>) -> Result<Args, String> {
+/// What `--help` prints.
+const HELP: &str = "\
+Root Cause: a roguelike about finding the bug before it finds you.
+
+usage: root-cause [--seed CODE] [--keys FILE] [--replay FILE]
+
+  --seed CODE     play the dungeon with this seed code, like KQ3M-7XTA
+  --keys FILE     read and save keys here (options and runs go beside it)
+  --replay FILE   watch a saved run
+  -h, --help      print this and stop
+  -V, --version   print the version and stop
+
+In the game, Enter starts a run and ? lists every key. Move with hjkl,
+yubn or the arrows; > takes the stairs, x explores, ; looks, q quits.
+While watching a replay: space pauses, . steps, + and - change the speed,
+q leaves.";
+
+fn parse_args(mut args: impl Iterator<Item = String>) -> Result<Parsed<Args>, String> {
     parse_args_or(args.by_ref(), fresh_seed)
 }
 
@@ -413,7 +438,7 @@ fn fresh_seed() -> u64 {
 fn parse_args_or(
     mut args: impl Iterator<Item = String>,
     default: impl FnOnce() -> u64,
-) -> Result<Args, String> {
+) -> Result<Parsed<Args>, String> {
     let mut seed = None;
     let mut keys = None;
     let mut replay = None;
@@ -428,17 +453,16 @@ fn parse_args_or(
             "--replay" => {
                 replay = Some(PathBuf::from(args.next().ok_or("--replay needs a file")?));
             }
-            "-h" | "--help" => {
-                return Err("usage: root-cause [--seed CODE] [--keys FILE] [--replay FILE]\nreplays: space pauses, . steps, + and - change the speed, q leaves\nkeys: ? lists them all and changes them, o sets motion, speed and colors; hjkl/yubn or arrows move, > descends, x explores, ; looks, . waits, q quits; the mouse shows what is under it and a click walks there".into());
-            }
+            "-h" | "--help" => return Ok(Parsed::Print(HELP.into())),
+            "-V" | "--version" => return Ok(Parsed::Print(version_line("root-cause"))),
             other => return Err(format!("unknown argument: {other} (try --help)")),
         }
     }
-    Ok(Args {
+    Ok(Parsed::Run(Args {
         seed: seed.unwrap_or_else(default),
         keys,
         replay,
-    })
+    }))
 }
 
 #[cfg(test)]
@@ -454,8 +478,12 @@ mod tests {
 
     #[test]
     fn arguments() {
-        let seed = |list: &[&str]| parse_args(args(list)).map(|a| a.seed);
-        assert_eq!(parse_args_or(args(&[]), || 42).map(|a| a.seed), Ok(42));
+        let seed = |list: &[&str]| parse_args(args(list)).map(|p| p.run().map(|a| a.seed));
+        let seed = |list: &[&str]| seed(list).map(|s| s.expect("a run"));
+        assert_eq!(
+            parse_args_or(args(&[]), || 42).map(|p| p.run().map(|a| a.seed)),
+            Ok(Some(42))
+        );
         assert_eq!(seed(&["--seed", "7"]), Ok(7));
         assert_eq!(
             seed(&["--seed", "KQ3M-7XTA"]),
@@ -471,13 +499,33 @@ mod tests {
         assert!(seed(&["--nope"]).is_err());
         assert_eq!(
             parse_args_or(args(&["--keys", "k.conf"]), || 1),
-            Ok(Args {
+            Ok(Parsed::Run(Args {
                 seed: 1,
                 keys: Some(PathBuf::from("k.conf")),
                 replay: None,
-            })
+            }))
         );
         assert!(seed(&["--keys"]).is_err());
+    }
+
+    #[test]
+    fn help_and_version_print_and_stop() {
+        for flag in ["-h", "--help"] {
+            assert_eq!(
+                parse_args(args(&["--seed", "7", flag])),
+                Ok(Parsed::Print(HELP.into()))
+            );
+        }
+        for flag in ["-V", "--version"] {
+            assert_eq!(
+                parse_args(args(&[flag])),
+                Ok(Parsed::Print(format!(
+                    "root-cause {}",
+                    env!("CARGO_PKG_VERSION")
+                )))
+            );
+        }
+        insta::assert_snapshot!("help", HELP);
     }
 
     #[test]

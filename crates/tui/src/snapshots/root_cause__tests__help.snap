@@ -1,0 +1,18 @@
+---
+source: crates/tui/src/main.rs
+expression: HELP
+---
+Root Cause: a roguelike about finding the bug before it finds you.
+
+usage: root-cause [--seed CODE] [--keys FILE] [--replay FILE]
+
+  --seed CODE     play the dungeon with this seed code, like KQ3M-7XTA
+  --keys FILE     read and save keys here (options and runs go beside it)
+  --replay FILE   watch a saved run
+  -h, --help      print this and stop
+  -V, --version   print the version and stop
+
+In the game, Enter starts a run and ? lists every key. Move with hjkl,
+yubn or the arrows; > takes the stairs, x explores, ; looks, q quits.
+While watching a replay: space pauses, . steps, + and - change the speed,
+q leaves.

@@ -1,0 +1,17 @@
+---
+source: crates/ssh/src/main.rs
+expression: HELP
+---
+Root Cause over SSH: anyone with an SSH client plays in their terminal.
+
+usage: root-cause-ssh [--listen ADDR] [--host-key PATH] [--seed CODE] [--data DIR]
+
+  --listen ADDR     address to listen on (default 127.0.0.1:2222)
+  --host-key PATH   the server's key, made on first start
+                    (default .root-cause/ssh_host_ed25519_key)
+  --seed CODE       start every run on this seed code
+  --data DIR        keep each player's runs by SSH key, and the daily board
+  -h, --help        print this and stop
+  -V, --version     print the version and stop
+
+Players connect with: ssh -p 2222 HOST
