@@ -335,12 +335,19 @@ impl<'a> GameView<'a> {
                 hints,
             ])
         } else if matches!(self.mode, Mode::Play) && self.staging_hint.is_some() {
-            // A staging hint needs the room more than the turn count does.
-            Line::from(vec![
-                Span::styled(format!(" HP {}/{max_hp} ", hp.max(0)), hp_style),
-                Span::styled("│", Style::new().fg(p.dim)),
-                hints,
-            ])
+            // A staging hint needs the room more than the turn count does,
+            // and more than health too when a long key name would clip it.
+            let health = format!(" HP {}/{max_hp} ", hp.max(0));
+            let room = usize::from(area.width);
+            if health.chars().count() + 1 + hints.width() > room {
+                Line::from(vec![hints])
+            } else {
+                Line::from(vec![
+                    Span::styled(health, hp_style),
+                    Span::styled("│", Style::new().fg(p.dim)),
+                    hints,
+                ])
+            }
         } else if p.crafted {
             // Segments, split by thin bars.
             let bar = || Span::styled("│", Style::new().fg(p.dim));
