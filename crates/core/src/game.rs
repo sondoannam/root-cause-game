@@ -2705,7 +2705,12 @@ impl Game {
         self.replayable = false;
         let mut events = Vec::new();
         while self.depth < depth.min(MAX_DEPTH) && !self.is_over() {
+            let before = self.depth;
             self.descend(&mut events);
+            // Staging's stairs lead out of the game, not down.
+            if self.depth == before {
+                break;
+            }
         }
         events
     }
@@ -4595,6 +4600,10 @@ mod tests {
         assert!(events.contains(&Event::LeftStaging));
         assert_eq!(game.depth(), 0, "the front end starts the run");
         assert!(!game.is_over());
+        // Skipping ahead from staging stops at its stairs.
+        let mut skipping = Game::staging(Role::Sre);
+        assert!(skipping.skip_to(3).contains(&Event::LeftStaging));
+        assert_eq!(skipping.depth(), 0);
     }
 
     #[test]

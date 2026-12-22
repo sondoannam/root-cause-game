@@ -14,10 +14,17 @@ impl GameView<'_> {
         let area = self.board_frame("STAGING", area, buf);
         let p = self.palette;
         let width = usize::from(area.width);
-        let mut lines = vec![Line::styled(
-            format!("First time on call, {}?", role.name()),
-            Style::new().fg(p.status).add_modifier(Modifier::BOLD),
-        )];
+        // The keys come first, so even the smallest screen shows them.
+        let mut lines = vec![
+            Line::styled(
+                format!("First time on call, {}?", role.name()),
+                Style::new().fg(p.status).add_modifier(Modifier::BOLD),
+            ),
+            Line::styled(
+                " Enter plays staging   s skips to depth 1",
+                Style::new().fg(p.player).add_modifier(Modifier::BOLD),
+            ),
+        ];
         for text in [
             "Staging is a quiet floor before the incident: about two minutes that \
              show how to move, fight, use a package and throw one. Dying there costs \
@@ -31,11 +38,6 @@ impl GameView<'_> {
                     .map(|l| Line::styled(l, Style::new().fg(p.dim))),
             );
         }
-        lines.push(Line::raw(""));
-        lines.push(Line::styled(
-            " Enter plays staging   s skips to depth 1",
-            Style::new().fg(p.player).add_modifier(Modifier::BOLD),
-        ));
         Paragraph::new(lines).render(area, buf);
     }
 }

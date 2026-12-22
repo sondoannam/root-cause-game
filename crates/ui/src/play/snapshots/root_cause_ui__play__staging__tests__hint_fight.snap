@@ -25,4 +25,4 @@ expression: screen(&play).backend()
 "                                                      ╰────────────────────────╯"
 "▌ The NullPointer blinks.                                                       "
 "▌ The NullPointer hits you for 4. x2                                            "
-" HP 12/20 │ hint: walk into the NullPointer to hit it                           "
+" HP 12/20 │ walk into the bug to hit it                                         "

@@ -25,4 +25,4 @@ expression: screen(&play).backend()
 "                                                      ╰────────────────────────╯"
 "▌ The NullPointer burns.                                                        "
 "▌ The NullPointer is terminated.                                                "
-" HP 20/20 │ hint: > walks to the stairs, > again leaves                         "
+" HP 20/20 │ press > twice to leave                                              "

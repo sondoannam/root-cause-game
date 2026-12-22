@@ -288,7 +288,7 @@ impl<'a> GameView<'a> {
             )
         } else if let Mode::OfferStaging { .. } = self.mode {
             Span::styled(
-                " Enter plays staging, s skips it",
+                " Enter plays it, s skips",
                 Style::new().fg(p.player).add_modifier(Modifier::BOLD),
             )
         } else if let (Mode::Play, Some(hint)) = (self.mode, &self.staging_hint) {

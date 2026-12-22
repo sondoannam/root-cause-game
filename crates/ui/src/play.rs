@@ -1028,9 +1028,12 @@ impl Play {
                     self.log.push("You stop.".into(), false);
                     return Flow::Continue;
                 }
-                // The picker waits for a role: a click would start a run
-                // without one.
-                if matches!(self.mode, Mode::PickRole { .. } | Mode::EnterSeed { .. }) {
+                // The picker and the staging offer wait for a key: a click
+                // would start a run without the role picked.
+                if matches!(
+                    self.mode,
+                    Mode::PickRole { .. } | Mode::EnterSeed { .. } | Mode::OfferStaging { .. }
+                ) {
                     return Flow::Continue;
                 }
                 if self.mode != Mode::Play {
@@ -1430,12 +1433,14 @@ impl Play {
     }
 
     fn act(&mut self, action: Action) {
+        let turn = self.game.turn();
         let events = self.game.apply(action);
         self.log.record(&self.game, &events);
         self.effects.record(&self.game, &events);
         self.open_codex_pages();
         if self.staging.is_some() {
-            self.staging_after(&events);
+            let took_a_turn = self.game.turn() != turn;
+            self.staging_after(&events, took_a_turn);
         }
     }
 

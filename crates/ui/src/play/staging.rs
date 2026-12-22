@@ -89,6 +89,8 @@ impl Lesson {
 pub struct Coach {
     /// The role staging is played as, and the run after it.
     role: Role,
+    /// The seed of the run the stairs start.
+    seed: u64,
     /// The lesson now.
     lesson: Lesson,
     /// Turns since the last useful one.
@@ -100,9 +102,10 @@ pub struct Coach {
 }
 
 impl Coach {
-    fn new(role: Role) -> Self {
+    fn new(role: Role, seed: u64) -> Self {
         Self {
             role,
+            seed,
             lesson: Lesson::Walk,
             turns: 0,
             best: i32::MIN,
@@ -153,11 +156,20 @@ impl Play {
         self.staging.as_ref().map(|c| c.lesson)
     }
 
-    /// Starts staging as `role`.
+    /// Starts staging as `role`: the first time from the run about to
+    /// start, whose seed the stairs then start; again after a death.
     pub(super) fn start_staging(&mut self, role: Role) {
+        let seed = self.game.seed();
+        let mut coach = self
+            .staging
+            .take()
+            .unwrap_or_else(|| Coach::new(role, seed));
+        // A hint showing when the player went down has been seen.
+        if coach.hinting() {
+            coach.hinted[coach.lesson.index()] = true;
+        }
         self.game = Game::staging(role);
         self.mode = Mode::Play;
-        let coach = self.staging.take().unwrap_or_else(|| Coach::new(role));
         self.staging = Some(Coach {
             lesson: Lesson::Walk,
             turns: 0,
@@ -172,15 +184,19 @@ impl Play {
         self.open_codex_pages();
     }
 
-    /// After a turn in staging: the stairs start the run, a death starts
-    /// staging again.
-    pub(super) fn staging_after(&mut self, events: &[Event]) {
+    /// After an action in staging: the stairs start the run, a death
+    /// starts staging again, and only an action that `took_a_turn` counts
+    /// toward a hint (bumping a wall takes none).
+    pub(super) fn staging_after(&mut self, events: &[Event], took_a_turn: bool) {
         let Some(coach) = &mut self.staging else {
             return;
         };
-        let role = coach.role;
+        let (role, seed) = (coach.role, coach.seed);
         if events.contains(&Event::LeftStaging) {
             self.staging = None;
+            // The run the player was about to start, from its own seed.
+            self.game = Game::new_run(seed);
+            self.effects.reseed(seed);
             self.start_as(role);
             return;
         }
@@ -192,7 +208,9 @@ impl Play {
             );
             return;
         }
-        coach.after_turn(&self.game);
+        if took_a_turn {
+            coach.after_turn(&self.game);
+        }
     }
 
     /// The staging hint to show now: one line, once the player has spent a
@@ -214,7 +232,7 @@ impl Play {
         };
         Some(match coach.lesson {
             Lesson::Walk => format!(
-                "hint: {} or the right arrow walks east",
+                "{} or \u{2192} walks east",
                 key(Binding::Move(root_cause_core::Dir::E))
             ),
             Lesson::Fight => {
@@ -223,27 +241,20 @@ impl Play {
                     e.kind == Kind::NullPointer && !e.asleep && e.pos.chebyshev(me) == 1
                 });
                 if next_to_one {
-                    "hint: walk into the NullPointer to hit it".into()
+                    "walk into the bug to hit it".into()
                 } else {
-                    "hint: it blinks to its marked tile: step off it, then hit it".into()
+                    "step off its mark, then hit".into()
                 }
             }
             Lesson::Package => match letter(PackageKind::Hotfix) {
-                Some(l) => format!("hint: {} then {l} uses the hotfix", key(Binding::Use)),
-                None => format!("hint: on the hotfix, {} picks it up", key(Binding::PickUp)),
+                Some(l) => format!("{} then {l} uses the hotfix", key(Binding::Use)),
+                None => format!("{} on the hotfix picks it up", key(Binding::PickUp)),
             },
             Lesson::Throw => match letter(PackageKind::Malware) {
-                Some(l) => format!(
-                    "hint: {} then {l} then Enter throws the malware",
-                    key(Binding::Throw)
-                ),
-                None => format!("hint: on the malware, {} picks it up", key(Binding::PickUp)),
+                Some(l) => format!("{}, {l}, Enter throws it", key(Binding::Throw)),
+                None => format!("{} on malware picks it up", key(Binding::PickUp)),
             },
-            Lesson::Stairs => format!(
-                "hint: {} walks to the stairs, {} again leaves",
-                key(Binding::Descend),
-                key(Binding::Descend)
-            ),
+            Lesson::Stairs => format!("press {} twice to leave", key(Binding::Descend)),
         })
     }
 }
@@ -262,6 +273,18 @@ mod tests {
             .draw(|f| f.render_widget(crate::GameView::of(play, palette), f.area()))
             .unwrap();
         terminal
+    }
+
+    /// The bottom line of a 40x10 screen.
+    fn narrow_screen(play: &Play) -> String {
+        let palette = crate::Palette::new(crate::ColorMode::TrueColor);
+        let mut terminal =
+            ratatui::Terminal::new(ratatui::backend::TestBackend::new(40, 10)).unwrap();
+        terminal
+            .draw(|f| f.render_widget(crate::GameView::of(play, palette), f.area()))
+            .unwrap();
+        let buffer = terminal.backend().buffer();
+        (0..40).map(|x| buffer[(x, 9)].symbol()).collect()
     }
 
     fn press(play: &mut Play, key: Key) {
@@ -383,7 +406,9 @@ mod tests {
             press(&mut play, Key::Char('.'));
         }
         let hint = play.staging_hint().expect("after a few idle turns");
-        assert!(hint.contains("l or the right arrow walks east"), "{hint}");
+        assert_eq!(hint, "l or \u{2192} walks east");
+        insta::assert_snapshot!("hint_walk", screen(&play).backend());
+        assert!(narrow_screen(&play).contains(&hint), "fits at 40 columns");
         // Walking on clears it, and a restart does not bring it back.
         press(&mut play, Key::Char('l'));
         for _ in 0..9 {
@@ -399,9 +424,49 @@ mod tests {
         assert_eq!(play.staging_hint(), None, "never twice");
     }
 
+    /// Bumping a wall takes no turn and brings no hint; a click on the
+    /// offer picks nothing; the hint showing at a death has been seen; the
+    /// stairs start the run the title set up, from its seed.
+    #[test]
+    fn staging_keeps_the_run_and_counts_only_real_turns() {
+        let mut play = offered();
+        let area = ratatui::layout::Rect::new(0, 0, 80, 24);
+        let click = crate::Mouse {
+            col: 10,
+            row: 10,
+            kind: crate::MouseKind::Clicked,
+        };
+        play.mouse(click, area);
+        assert!(
+            matches!(play.mode(), Mode::OfferStaging { .. }),
+            "a click waits"
+        );
+        press(&mut play, Key::Enter);
+        for _ in 0..STALL_TURNS * 3 {
+            press(&mut play, Key::Char('k'));
+        }
+        assert_eq!(play.game().turn(), 0, "the wall took no turn");
+        assert_eq!(play.staging_hint(), None, "and brought no hint");
+        // A hint showing when the player goes down is spent.
+        for _ in 0..STALL_TURNS {
+            press(&mut play, Key::Char('.'));
+        }
+        assert!(play.staging_hint().is_some());
+        play.start_staging(Role::Frontend);
+        for _ in 0..STALL_TURNS + 2 {
+            press(&mut play, Key::Char('.'));
+        }
+        assert_eq!(play.staging_hint(), None, "seen once already");
+        // Staging's game has a seed of its own; the run keeps the title's.
+        play.staging_after(&[Event::LeftStaging], true);
+        assert!(!play.in_staging());
+        assert_eq!((play.game().seed(), play.game().depth()), (7, 1));
+        assert_eq!(play.game().role(), Some(Role::Frontend));
+    }
+
     /// The key for the first step of a shortest walk from `from` to `to` on
     /// staging's floor, as a new player would find it with the keys the
-    /// offer named: hjkl and yubn.
+    /// offer named: hjkl and the arrows, so never a diagonal.
     fn toward(from: Pos, to: Pos) -> Key {
         let (map, _) = root_cause_core::Map::parse(staging::MAP).unwrap();
         let mut came = std::collections::BTreeMap::new();
@@ -411,7 +476,7 @@ mod tests {
             if p == from {
                 break;
             }
-            for d in Dir::ALL {
+            for d in Dir::ORTHOGONAL {
                 let n = p.step(d);
                 if map.contains(n) && map.tile(n).is_walkable() && !came.contains_key(&n) {
                     came.insert(n, p);
@@ -455,6 +520,7 @@ mod tests {
         let mut said = offer.clone();
         let mut pressed: Vec<char> = Vec::new();
         let mut snapped = Vec::new();
+        let mut hints: Vec<String> = Vec::new();
         // Keys only once a hint (or the offer) has named them; meanwhile,
         // pace with the move keys the offer named.
         for step in 0..2_000 {
@@ -465,6 +531,13 @@ mod tests {
                 && !said.contains(&hint)
             {
                 said.push_str(&hint);
+                // The whole hint fits beside HP on the narrowest screen.
+                let narrow = narrow_screen(&play);
+                assert!(
+                    narrow.contains(&hint),
+                    "{hint:?} cut at 40 columns:\n{narrow}"
+                );
+                hints.push(hint.clone());
                 let lesson = play.staging_lesson().unwrap();
                 snapped.push(lesson);
                 insta::assert_snapshot!(
@@ -537,9 +610,13 @@ mod tests {
         assert_eq!(play.game().role(), Some(Role::Frontend));
         assert!(play.options().welcomed);
         for c in pressed {
-            let named = "hjklyubn".contains(c)
-                || said.contains(&format!(" {c} "))
-                || said.contains(&format!(" {c},"));
+            let named = "hjkl".contains(c)
+                || hints.iter().any(|h| {
+                    h.starts_with(&format!("{c} "))
+                        || h.starts_with(&format!("{c},"))
+                        || h.contains(&format!(" {c} "))
+                        || h.contains(&format!(" {c},"))
+                });
             assert!(named, "pressed {c:?}, which no hint named");
         }
         assert!(snapped.len() >= 3, "hints showed on the way: {snapped:?}");

@@ -25,4 +25,4 @@ expression: screen(&play).backend()
 "                                                      ╰────────────────────────╯"
 "▌ You hit the NullPointer for 5.                                                "
 "▌ The NullPointer is terminated.                                                "
-" HP 16/20 │ hint: on the hotfix, g picks it up                                  "
+" HP 16/20 │ g on the hotfix picks it up                                         "
