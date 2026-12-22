@@ -92,6 +92,15 @@ async fn play_over_ssh() {
         read_until(&mut channel, &mut screen, |s| s.contains("Who are you")).await,
         "the role picker over SSH"
     );
+    // A seed code typed in the picker (feature p5-seeds), with a slip
+    // taken back by Backspace (DEL, as most terminals send it).
+    channel.data_bytes(&b"skq3m-7xtx\x7fa\r"[..]).await.unwrap();
+    assert!(
+        read_until(&mut channel, &mut screen, |s| s
+            .contains("Seed set: KQ3M-7XTA"))
+        .await,
+        "a typed seed code over SSH"
+    );
     channel.data_bytes(&b"2"[..]).await.unwrap();
     assert!(
         read_until(&mut channel, &mut screen, |s| s.contains("turn 0")

@@ -21,6 +21,8 @@ pub enum Key {
     CtrlC,
     /// Enter or Return.
     Enter,
+    /// Backspace, to take back a typed character.
+    Backspace,
 }
 
 /// What the mouse did.

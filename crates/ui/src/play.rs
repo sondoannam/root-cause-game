@@ -1,6 +1,6 @@
 //! A session: the run, its log, and what keys do when the run is over.
 
-use root_cause_core::{Action, Dir, Game, ItemKind, Kind, Pos, Role, Tile};
+use root_cause_core::{Action, Dir, Game, ItemKind, Kind, Pos, Role, Tile, seed};
 
 use crate::fx::Effects;
 use crate::input::{Command, Key, Mouse, MouseKind};
@@ -50,6 +50,12 @@ pub enum Mode {
     /// Choosing a role before the run starts.
     PickRole {
         /// The role the cursor is on, an index into [`Role::ALL`].
+        selected: usize,
+    },
+    /// Typing a seed code in the role picker; the text is
+    /// [`Play::seed_entry`].
+    EnterSeed {
+        /// The role the picker's cursor was on, to go back to.
         selected: usize,
     },
     /// Moving a cursor to pick the bug Hot Reload swaps with.
@@ -249,6 +255,11 @@ pub struct Play {
     picks_role: bool,
     /// Where the help and options screens go back to when they close.
     back: Mode,
+    /// The seed code being typed in the role picker.
+    seed_entry: String,
+    /// What the picker says about the seed: the one set, or why a typed
+    /// one was refused.
+    seed_note: Option<String>,
 }
 
 impl Play {
@@ -275,6 +286,8 @@ impl Play {
             options_changed: false,
             picks_role: false,
             back: Mode::Play,
+            seed_entry: String::new(),
+            seed_note: None,
         }
     }
 
@@ -331,6 +344,52 @@ impl Play {
             TitleItem::Quit => return Flow::Quit,
         }
         Flow::Continue
+    }
+
+    /// A key while typing a seed: characters go in, Backspace takes one
+    /// out, Enter sets the seed if it reads, Esc goes back unchanged.
+    fn seed_key(&mut self, key: Key, selected: usize) {
+        match key {
+            Key::Esc => {
+                self.seed_note = None;
+                self.mode = Mode::PickRole { selected };
+            }
+            Key::Backspace => {
+                self.seed_entry.pop();
+                self.seed_note = None;
+            }
+            Key::Enter => match seed::parse(&self.seed_entry) {
+                Ok(value) => {
+                    self.set_seed(value);
+                    self.seed_note = Some(format!("Seed set: {}.", seed::label(value)));
+                    self.mode = Mode::PickRole { selected };
+                }
+                Err(e) => self.seed_note = Some(format!("{e}.")),
+            },
+            // Room for a 20-digit number, the longest a seed can be typed.
+            Key::Char(c) if !c.is_control() && self.seed_entry.chars().count() < 20 => {
+                self.seed_entry.push(c);
+                self.seed_note = None;
+            }
+            _ => {}
+        }
+    }
+
+    /// The seed being typed in the role picker.
+    pub fn seed_entry(&self) -> &str {
+        &self.seed_entry
+    }
+
+    /// What the role picker says about the seed, if anything.
+    pub fn seed_note(&self) -> Option<&str> {
+        self.seed_note.as_deref()
+    }
+
+    /// Makes the run about to start come from `value`; only before a role
+    /// is picked, when nothing has happened in it yet.
+    fn set_seed(&mut self, value: u64) {
+        self.game = Game::new_run(value);
+        self.effects.reseed(value);
     }
 
     /// Closes the help or options screen, back to where it opened from.
@@ -626,7 +685,7 @@ impl Play {
                 }
                 // The picker waits for a role: a click would start a run
                 // without one.
-                if matches!(self.mode, Mode::PickRole { .. }) {
+                if matches!(self.mode, Mode::PickRole { .. } | Mode::EnterSeed { .. }) {
                     return Flow::Continue;
                 }
                 if self.mode != Mode::Play {
@@ -868,6 +927,12 @@ impl Play {
                     self.start_as(*role);
                     return Flow::Continue;
                 }
+                if key == Key::Char('s') {
+                    self.seed_entry.clear();
+                    self.seed_note = None;
+                    self.mode = Mode::EnterSeed { selected };
+                    return Flow::Continue;
+                }
                 match self.keymap.command(key) {
                     Some(Command::Quit) => return Flow::Quit,
                     Some(Command::Act(Action::Move(Dir::N))) => {
@@ -882,6 +947,10 @@ impl Play {
                     }
                     _ => {}
                 }
+                Flow::Continue
+            }
+            Mode::EnterSeed { selected } => {
+                self.seed_key(key, selected);
                 Flow::Continue
             }
             Mode::Swap { cursor } => {
@@ -2643,6 +2712,72 @@ mod tests {
             );
             assert_eq!(play.mode(), Mode::PickRole { selected: 0 });
             assert_eq!(play.game().role(), None);
+        }
+
+        /// Feature p5-seeds: `s` in the picker takes a seed code, and the
+        /// run starts from it; a code that does not read says why and
+        /// changes nothing.
+        #[test]
+        fn a_typed_seed_code_starts_that_dungeon() {
+            let typed = |play: &mut Play, text: &str| {
+                for c in text.chars() {
+                    play.key(Key::Char(c), || unreachable!());
+                }
+            };
+            let mut play = Play::choosing(7);
+            assert!(
+                last_row(&play).contains("seed 0000-0007"),
+                "{}",
+                last_row(&play)
+            );
+            play.key(Key::Down, || unreachable!());
+            play.key(Key::Char('s'), || unreachable!());
+            assert_eq!(play.mode(), Mode::EnterSeed { selected: 1 });
+            typed(&mut play, "kq3m-7xtu");
+            play.key(Key::Enter, || unreachable!());
+            assert_eq!(
+                play.mode(),
+                Mode::EnterSeed { selected: 1 },
+                "U is in no code"
+            );
+            assert_eq!(play.game().seed(), 7);
+            assert!(play.seed_note().unwrap().contains("'u'"));
+            insta::assert_snapshot!("seed_refused", picker_screen(&play).backend());
+            play.key(Key::Backspace, || unreachable!());
+            assert_eq!(play.seed_note(), None, "an edit clears the note");
+            typed(&mut play, "a");
+            assert_eq!(play.seed_entry(), "kq3m-7xta");
+            play.key(Key::Enter, || unreachable!());
+            let want = seed::parse("KQ3M-7XTA").unwrap();
+            assert_eq!(play.mode(), Mode::PickRole { selected: 1 });
+            assert_eq!(play.game().seed(), want);
+            assert_eq!(play.seed_note(), Some("Seed set: KQ3M-7XTA."));
+            // Esc leaves the seed as it was.
+            play.key(Key::Char('s'), || unreachable!());
+            typed(&mut play, "2222-2222");
+            play.key(Key::Esc, || unreachable!());
+            assert_eq!(play.game().seed(), want);
+            play.key(Key::Enter, || unreachable!());
+            assert_eq!(play.game().role(), Some(Role::ALL[1]));
+            assert_eq!(play.game().seed(), want);
+            // The same dungeon as a session started from that seed: what a
+            // terminal, SSH and the web each do with `--seed` or the picker.
+            let mut direct = Play::choosing(want);
+            direct.key(Key::Char('2'), || unreachable!());
+            assert_eq!(direct.game().player_pos(), play.game().player_pos());
+            let map = |p: &Play| {
+                let m = p.game().map();
+                (0..m.height())
+                    .flat_map(|y| (0..m.width()).map(move |x| Pos::new(x, y)))
+                    .map(|at| m.tile(at))
+                    .collect::<Vec<_>>()
+            };
+            assert_eq!(map(&direct), map(&play));
+            assert!(
+                last_row(&play).contains("seed KQ3M-7XTA"),
+                "{}",
+                last_row(&play)
+            );
         }
 
         /// On the smallest screen, every role and its skill can still be

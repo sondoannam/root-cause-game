@@ -1,4 +1,4 @@
-//! Local terminal front end: `root-cause [--seed N] [--keys FILE]`.
+//! Local terminal front end: `root-cause [--seed CODE] [--keys FILE]`.
 //!
 //! Keys changed on the help screen (`?`) are saved to a keys file and read
 //! back at the next start: `--keys FILE`, else `keys.conf` in
@@ -213,6 +213,7 @@ fn decode(key: KeyEvent) -> Option<Key> {
         KeyCode::Right => Key::Right,
         KeyCode::Esc => Key::Esc,
         KeyCode::Enter => Key::Enter,
+        KeyCode::Backspace => Key::Backspace,
         _ => return None,
     })
 }
@@ -232,7 +233,6 @@ fn decode_mouse(mouse: MouseEvent) -> Option<Mouse> {
     })
 }
 
-/// `--seed N`; without it, a fresh seed from the clock.
 /// What the command line asked for.
 #[derive(Debug, PartialEq, Eq)]
 struct Args {
@@ -244,13 +244,16 @@ fn parse_args(mut args: impl Iterator<Item = String>) -> Result<Args, String> {
     parse_args_or(args.by_ref(), fresh_seed)
 }
 
-/// A seed for a new run. Front ends may use the clock; the core never does.
+/// A seed for a new run, with a code. Front ends may use the clock; the
+/// core never does.
 fn fresh_seed() -> u64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |d| {
-            u64::try_from(d.as_nanos() & u128::from(u64::MAX)).unwrap_or(0)
-        })
+    root_cause_core::seed::from_entropy(
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| {
+                u64::try_from(d.as_nanos() & u128::from(u64::MAX)).unwrap_or(0)
+            }),
+    )
 }
 
 fn parse_args_or(
@@ -262,16 +265,13 @@ fn parse_args_or(
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "--seed" => {
-                let value = args.next().ok_or("--seed needs a number")?;
-                seed = Some(
-                    value
-                        .parse()
-                        .map_err(|_| format!("--seed: not a number: {value}"))?,
-                );
+                let value = args.next().ok_or("--seed needs a code, like KQ3M-7XTA")?;
+                seed =
+                    Some(root_cause_core::seed::parse(&value).map_err(|e| format!("--seed: {e}"))?);
             }
             "--keys" => keys = Some(PathBuf::from(args.next().ok_or("--keys needs a file")?)),
             "-h" | "--help" => {
-                return Err("usage: root-cause [--seed N] [--keys FILE]\nkeys: ? lists them all and changes them, o sets motion, speed and colors; hjkl/yubn or arrows move, > descends, x explores, ; looks, . waits, q quits; the mouse shows what is under it and a click walks there".into());
+                return Err("usage: root-cause [--seed CODE] [--keys FILE]\nkeys: ? lists them all and changes them, o sets motion, speed and colors; hjkl/yubn or arrows move, > descends, x explores, ; looks, . waits, q quits; the mouse shows what is under it and a click walks there".into());
             }
             other => return Err(format!("unknown argument: {other} (try --help)")),
         }
@@ -298,6 +298,15 @@ mod tests {
         let seed = |list: &[&str]| parse_args(args(list)).map(|a| a.seed);
         assert_eq!(parse_args_or(args(&[]), || 42).map(|a| a.seed), Ok(42));
         assert_eq!(seed(&["--seed", "7"]), Ok(7));
+        assert_eq!(
+            seed(&["--seed", "KQ3M-7XTA"]),
+            Ok(root_cause_core::seed::parse("kq3m7xta").unwrap())
+        );
+        assert!(seed(&["--seed", "KQ3M"]).is_err(), "too short for a code");
+        assert!(
+            (0..100).all(|_| fresh_seed() < root_cause_core::seed::CODE_LIMIT),
+            "a fresh seed always has a code"
+        );
         assert!(seed(&["--seed"]).is_err());
         assert!(seed(&["--seed", "x"]).is_err());
         assert!(seed(&["--nope"]).is_err());

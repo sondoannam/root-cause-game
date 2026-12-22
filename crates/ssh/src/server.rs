@@ -24,6 +24,11 @@ use tokio::sync::mpsc;
 use crate::backend::RemoteBackend;
 use crate::input::{Decoder, Input, MOUSE_OFF, MOUSE_ON};
 
+/// A random seed with a code, for a new run.
+fn fresh_seed() -> u64 {
+    root_cause_core::seed::from_entropy(rand::random())
+}
+
 /// Accepts connections and gives each one a fresh game.
 #[derive(Clone, Debug)]
 pub struct GameServer {
@@ -42,7 +47,7 @@ impl Server for GameServer {
     type Handler = Connection;
 
     fn new_client(&mut self, _peer: Option<std::net::SocketAddr>) -> Connection {
-        Connection::new(self.seed.unwrap_or_else(rand::random))
+        Connection::new(self.seed.unwrap_or_else(fresh_seed))
     }
 
     fn handle_session_error(&mut self, error: russh::Error) {
@@ -414,7 +419,7 @@ impl Handler for Connection {
         for input in self.input.feed(data) {
             let mut s = lock(&self.screen);
             let flow = match input {
-                Input::Key(key) => s.play.key(key, rand::random),
+                Input::Key(key) => s.play.key(key, fresh_seed),
                 Input::Mouse(mouse) => {
                     let Some(area) = s.terminal.as_ref().and_then(|t| t.size().ok()) else {
                         continue;

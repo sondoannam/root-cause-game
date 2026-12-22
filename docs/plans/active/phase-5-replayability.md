@@ -101,10 +101,25 @@ One PR per feature, as in phase 4.
 ## Progress
 
 - [x] Owner approval (2026-12-22).
+- [x] `p5-seeds`: `core::seed` turns a seed below 2^40 into a code like
+  `KQ3M-7XTA` and back; every front end draws fresh seeds through
+  `seed::from_entropy`, so each new run has one. The status line, the
+  death and win screens and the stack trace's `main::boot` show the code.
+  `--seed` takes a code or a plain number (a number above 2^40 still works
+  and shows as the number). In the role picker `s` opens a prompt: type,
+  Backspace, Enter sets it, Esc leaves it; a code that does not read says
+  why. Backspace is a new key on all three surfaces. Tested: 10,000 round
+  trips, look-alikes, the picker against a session started from the same
+  seed (same map, same start), `--seed CODE`, and the prompt over SSH and
+  in the browser smoke test.
 
 ## Decisions
 
 - 2026-12-21: hosting kept out of scope; it is an owner decision.
+- 2026-12-22: seed codes use Crockford's base 32 (digits and letters but
+  I, L, O, U). Dropping 0 and 1 as well leaves 31 characters, not 32, so
+  instead the look-alikes are read as the same character when typed: `O`
+  is `0`, `I` and `L` are `1`. A code typed from a screenshot always works.
 - 2026-12-22: the title menu built in phase 4.5 gets Daily, History and
   Codex items as those features land.
 

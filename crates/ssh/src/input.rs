@@ -69,6 +69,11 @@ fn decode_complete(bytes: &[u8]) -> (Vec<Input>, usize) {
                 keys.push(Input::Key(Key::CtrlC));
                 i += 1;
             }
+            // Terminals send DEL or BS for Backspace.
+            0x7f | 0x08 => {
+                keys.push(Input::Key(Key::Backspace));
+                i += 1;
+            }
             b'\r' | b'\n' => {
                 // Some clients send CR LF for one press of Enter.
                 keys.push(Input::Key(Key::Enter));
@@ -185,6 +190,7 @@ mod tests {
         );
         assert_eq!(decode(&[0x03]), keys(&[Key::CtrlC]));
         assert_eq!(decode(b"\r"), keys(&[Key::Enter]));
+        assert_eq!(decode(b"\x7f\x08"), keys(&[Key::Backspace, Key::Backspace]));
         assert_eq!(decode(b"\r\n"), keys(&[Key::Enter]), "CR LF is one press");
     }
 

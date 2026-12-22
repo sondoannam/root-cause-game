@@ -25,4 +25,4 @@ expression: help_screen(&play)
 " options    o             motion, speed and colors                              "
 " quit       q esc ctrl-c  quit                                                  "
 "up/down choose, Enter changes a key, Esc closes                                 "
-" HP 20/20 │ depth 1 │ turn 0 │ seed 1 │ ? keys  x explore  > descend  . wait  g "
+" HP 20/20 │ depth 1 │ turn 0 │ seed 0000-0001 │ ? keys  x explore  > descend  . "

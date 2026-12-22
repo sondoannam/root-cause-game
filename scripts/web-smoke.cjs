@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // Headless-browser smoke test of the web build (feature p0-walk-web).
-// Opens the built site, clicks New run on the title screen, picks a role, checks the map and the player are drawn, presses `l`,
+// Opens the built site, clicks New run on the title screen, types a seed code
+// in the role picker, picks a role, checks the map and the player are drawn, presses `l`,
 // checks the player moved, checks the mouse describes the tile under it, and
 // saves screenshots.
 //
@@ -59,6 +60,14 @@ async function playerColumn(page) {
     // Then the role picker (feature p4-roles); 2 picks Backend.
     await page.waitForFunction(() => document.body.innerText.includes("Who are you"), null, { timeout: 15000 });
     await page.screenshot({ path: path.join(outDir, "0-roles.png") });
+    // A seed code typed in the picker (feature p5-seeds), a slip taken back
+    // by Backspace.
+    await page.keyboard.press("s");
+    await page.keyboard.type("kq3m-7xtx");
+    await page.keyboard.press("Backspace");
+    await page.keyboard.type("a");
+    await page.keyboard.press("Enter");
+    await page.waitForFunction(() => document.body.innerText.includes("Seed set: KQ3M-7XTA"), null, { timeout: 15000 });
     await page.keyboard.press("2");
     await page.waitForFunction(() => document.body.innerText.includes("@"), null, { timeout: 15000 });
   } catch (e) {
