@@ -125,6 +125,13 @@ One PR per feature, as in phase 4.
   the death or win screen watches the run just ended. Golden replays: four
   bot runs (two wins, two deaths, three roles) in `crates/sim/golden`, with
   a README on recording them again; the sim gained `--record DIR`.
+- [x] `p5-score`: `core::score` with the plan's formula, and runs rank wins
+  first, then points (`Score` orders that way). The formula and examples
+  are in `docs/product/scoring.md`. `Game` now counts kills and fixes
+  itself: the win screen's "bugs terminated" counted the history, which
+  keeps only the last 64 frames and counted the Root Cause too. The death
+  and win screens show the score. Tested on the golden runs and on
+  ordering.
 
 ## Decisions
 

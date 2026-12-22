@@ -496,7 +496,7 @@
         "Score tests from scripted outcomes",
         "The formula is written down in docs/product/"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "p5-daily",

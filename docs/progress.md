@@ -3,6 +3,13 @@
 One entry per session, newest first, five lines at most: what changed, what was
 verified and how, what is next.
 
+## 2026-12-22: phase 5, score
+
+- `p5-score`: wins rank first, then points (depth, kills, fixes, a win
+  bonus less the turns); `docs/product/scoring.md`. Kills now counted by the
+  game, not from the capped history. Verified on golden runs. Next:
+  `p5-history`.
+
 ## 2026-12-22: phase 5, replays
 
 - `p5-replay`: every run can be written as a replay and watched (pause,

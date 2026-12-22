@@ -851,6 +851,11 @@ pub struct Game {
     /// [`Game::new_run`], false for hand-made maps and after test support
     /// or a tool changed it from outside.
     replayable: bool,
+    /// Bugs killed by the player, for the score; the history keeps only
+    /// the latest.
+    kills: u32,
+    /// Fixes made on the Root Cause.
+    fixes: u32,
 }
 
 impl Game {
@@ -902,6 +907,8 @@ impl Game {
             trail: std::collections::VecDeque::new(),
             actions: Vec::new(),
             replayable: false,
+            kills: 0,
+            fixes: 0,
         };
         game.record(FrameKind::Boot);
         game.update_sight();
@@ -1273,6 +1280,17 @@ impl Game {
         self.replayable
     }
 
+    /// Bugs the player has killed this run (the Root Cause is fixed, not
+    /// killed, and not counted).
+    pub const fn kills(&self) -> u32 {
+        self.kills
+    }
+
+    /// Fixes made on the Root Cause this run.
+    pub const fn fixes(&self) -> u32 {
+        self.fixes
+    }
+
     /// How many actions the run has had.
     pub fn actions_taken(&self) -> usize {
         self.actions.len()
@@ -1329,6 +1347,9 @@ impl Game {
     }
 
     fn record(&mut self, what: FrameKind) {
+        if matches!(what, FrameKind::Killed { kind } if kind != Kind::RootCause) {
+            self.kills += 1;
+        }
         if self.history.len() == HISTORY_LEN {
             // Keep the boot frame; drop the oldest after it.
             self.history.remove(1);
@@ -1763,6 +1784,7 @@ impl Game {
         *hp -= 1;
         *state = BossState::Planning;
         let left = *hp;
+        self.fixes += 1;
         events.push(Event::Fixed { left });
         if left <= 0 {
             let at = self.entities[boss].pos;
