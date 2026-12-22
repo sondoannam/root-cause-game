@@ -2050,7 +2050,7 @@ dependencies = [
 
 [[package]]
 name = "root-cause-core"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "insta",
  "rand_chacha",
@@ -2060,7 +2060,7 @@ dependencies = [
 
 [[package]]
 name = "root-cause-gallery"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "insta",
  "ratatui",
@@ -2070,7 +2070,7 @@ dependencies = [
 
 [[package]]
 name = "root-cause-sim"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "insta",
  "root-cause-core",
@@ -2080,7 +2080,7 @@ dependencies = [
 
 [[package]]
 name = "root-cause-ssh"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "insta",
  "rand 0.10.5",
@@ -2093,7 +2093,7 @@ dependencies = [
 
 [[package]]
 name = "root-cause-tui"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "insta",
  "ratatui",
@@ -2103,7 +2103,7 @@ dependencies = [
 
 [[package]]
 name = "root-cause-ui"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "insta",
  "ratatui",
@@ -2114,7 +2114,7 @@ dependencies = [
 
 [[package]]
 name = "root-cause-web"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "ratzilla",
  "root-cause-core",

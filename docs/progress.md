@@ -3,6 +3,14 @@
 One entry per session, newest first, five lines at most: what changed, what was
 verified and how, what is next.
 
+## 2026-12-22: phase 6, release
+
+- `p6-release`: a tag `vX.Y.Z` builds both binaries for five targets into a
+  draft release with `SHA256SUMS`; a dry run on PRs that touch it. Version
+  0.1.0; license files added. Verified: the PR dry run on all five targets.
+  The test-tag run (`vX.Y.Z-test.1`) waits for the owner, so `passes` stays
+  false. Next: `p6-packages`.
+
 ## 2026-12-22: phase 6, balance
 
 - `p6-balance`: `root-cause-sim --report FILE...` reads history and summary
