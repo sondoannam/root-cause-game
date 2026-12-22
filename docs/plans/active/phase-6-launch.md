@@ -4,7 +4,8 @@ Date: 2026-12-22
 
 ## Status
 
-Proposed, waiting for the owner's approval.
+Approved by the owner on 2026-12-22 (all eight features, with the defaults
+below), after phase 5 closed. In progress.
 
 ## Outcome
 
@@ -29,7 +30,7 @@ collector live: each is the owner's call, made when the work for it is ready.
 | `p6-telemetry` | Opt-in run summaries. Off by default; asked once, after the first finished run, in plain words. A summary holds only the rules version, game version, seed code, role, severity, outcome, depth, killer, turns and score: no name, key, path or address. Kept in a local file always; sent only when the player said yes and the build has a collector address | The summary has exactly those fields; nothing is sent while off or with no address; turning it off stops sending at once; the question is asked once |
 | `p6-balance` | `root-cause-sim --report FILES` reads history and telemetry files and prints the same report the bot does (win rate per role and level, deaths by depth, top killers), so human runs and bot runs compare side by side | Report from a fixture file matches hand-counted numbers; bot and human reports share one format |
 | `p6-release` | A release workflow: pushing a tag `vX.Y.Z` builds `root-cause` and `root-cause-ssh` for Linux (x86_64, arm64), macOS (arm64, x86_64) and Windows (x86_64), with checksums, into a draft GitHub Release. The workspace moves to version 0.1.0 | The workflow runs on a test tag in a dry-run mode and produces every archive; each archive's binary starts and prints its version |
-| `p6-packages` | Homebrew formula and Scoop manifest generated from a release's checksums; the crates renamed and described so `cargo install root-cause` works once published | one `cargo publish --dry-run --workspace` passes, checking all crates as one set so a crate can use a sibling that is not on crates.io yet (needs cargo 1.90 or newer, so the release job pins a toolchain at least that new); the formula and manifest are generated from a sample release and pass their linters |
+| `p6-packages` | Homebrew formula and Scoop manifest generated from a release's checksums; the crates renamed and described so `cargo install root-cause` works once published | one `cargo publish --dry-run --workspace` passes and lists every crate, checking all crates as one set so a crate can use a sibling that is not on crates.io yet (needs cargo 1.90 or newer, so the release job pins a toolchain at least that new); the formula and manifest are generated from a sample release and pass their linters |
 | `p6-web-deploy` | The web build as a static site artifact on every release, ready for the owner's choice of host (GitHub Pages is the default proposal) | The artifact serves and plays in the headless browser smoke test; it loads with no server code |
 | `p6-trailer` | A trailer made from replays: `root-cause-sim --cast FILE.rcr` writes an asciinema recording of a replay at a chosen speed and size; the README gets a short recorded run | The cast file is valid asciicast v2 and plays to the replay's end; it is made from a golden replay in CI |
 
