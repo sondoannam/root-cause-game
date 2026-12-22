@@ -1,0 +1,121 @@
+# Execution Plan: Phase 5, Replayability
+
+Date: 2026-12-21
+
+## Status
+
+Approved by the owner on 2026-12-22 (all eight features, with the defaults
+below), after phase 4.5 closed. In progress.
+
+## Outcome
+
+Reasons to come back. Every run has a seed you can share and a replay you can
+watch. Once a day everyone gets the same dungeon, and an SSH server ranks the
+day's runs, each one checked by replaying it. Between runs you keep a history
+and a codex of what you have met, and winning opens the next severity level.
+None of it gives a run more power (decision 0003).
+
+## Features
+
+| id | What | Verify |
+| --- | --- | --- |
+| `p5-seeds` | A seed as a short code (8 letters, e.g. `KQ3M-7XTA`) on the status line and the end screens; `--seed CODE` and a seed prompt in the role picker start that dungeon | Round trip code to seed and back for many seeds; picker test; the same code gives the same depth 1 on all three surfaces |
+| `p5-replay` | Every run is saved as a replay (rules version, seed, role, severity, the actions). `--replay FILE` plays it back with pause, step and speed; the web and SSH can play one too | Golden test: a recorded bot run replays to the same outcome and turn; a replay from another rules version is refused with a clear message |
+| `p5-score` | A score for comparing runs: depth reached, kills and fixes, a bonus for winning, fewer turns better among wins. Shown on the death and win screens | Score tests from scripted outcomes; the formula written down in `docs/product/` |
+| `p5-daily` | The daily dungeon: a seed from the UTC date, the same for everyone. The first attempt of the day counts; later ones are practice and say so | Two days give different seeds; the same day gives the same seed on all surfaces; first-attempt rule tested |
+| `p5-history` | Run history: the last 200 runs with date, seed, role, severity, outcome, depth, killer, turns and score, and their replays. `h` in the picker lists them; a run can be watched or replayed from its seed | History file round trip; list snapshot; kept beside `keys.conf`, in `localStorage` on the web, per SSH key on the server |
+| `p5-codex` | "Documentation": a codex page per bug and item, opened the first time you see one, with what it does and how to deal with it. `c` in the picker and in a run | One page per kind; the unseen show as `???`; opening state saved like the history |
+| `p5-severity` | Severity levels SEV4 (normal) to SEV1, Ascension-style: winning a level opens the next, and each adds one rule on top of the ones below | A rule test per level; the bot's win rate falls with each level; the level is on the status line, the end screens, the replay and the history |
+| `p5-leaderboard` | The SSH server ranks each daily: players are known by their SSH key and a name they pick; only the first daily attempt on the server counts, and the server replays every run before it ranks it. Top runs can be watched | Server tests with two fake keys; a forged result fails the replay check; output to a slow client is bounded (the open risk from phase 0) |
+
+## Context
+
+- Roadmap phase 5 in `docs/product/roadmap.md` and the owner's planning
+  document: seeds, daily dungeon, replays, SSH server with a daily
+  leaderboard verified by replay, run history, codex, SEV4 to SEV1.
+- Decision 0003: between runs only variety and knowledge unlock. The codex,
+  history and severity levels are exactly that.
+- Decision 0004: a run is its seed plus its actions, which is what makes
+  replays and checking a leaderboard possible.
+- Phase 0 progress notes an unbounded output queue for SSH clients that read
+  slowly; it has to be bounded before any public server.
+
+## Scope
+
+In scope: the features above, on all three surfaces, and a server you can run
+yourself (`root-cause-ssh --leaderboard DIR`).
+
+Out of scope: hosting the server in public (an owner decision; see Risks),
+telemetry, onboarding and releases (phase 6), mods and watching other players
+live (phase 7).
+
+## Design Defaults (owner may change)
+
+- **Seed codes:** 8 characters from a 32-letter alphabet without look-alikes
+  (no 0/O, 1/I/L), shown as two groups of four. A plain number still works
+  for `--seed`.
+- **Daily:** the seed comes from the UTC date, so it changes at 07:00 in
+  Vietnam. The role is free, and the leaderboard shows it beside each run.
+  One counted attempt per day; dying early is part of the day.
+- **Score:** 1,000 per depth reached, 100 per kill, 2,000 per Root Cause fix,
+  a 10,000 bonus for a win, then minus one per turn on a win only. Runs rank
+  wins first and points second, so a slow win still beats any loss, however
+  many kills the loss had.
+- **Severity levels**, each on top of the ones below:
+  - SEV4: the game as it is now.
+  - SEV3: the threat budget is a quarter larger.
+  - SEV2: a new depth heals nothing, and out-of-depth bugs come twice as often.
+  - SEV1: the Root Cause needs four fixes, and its symptoms come three at a
+    time.
+  The daily is always SEV4, so everyone plays the same game.
+- **Leaderboard identity:** your SSH public key, with a name you pick the
+  first time (letters and digits, 3 to 16). No passwords, no email.
+- **What counts:** only dailies played on the server. Uploading a replay of a
+  local run is left for later: it needs a way to send a file and a way to stop
+  someone from playing the day many times and uploading their best.
+- **Storage:** plain files (one JSON line per run), no database.
+
+## Approach
+
+1. `p5-seeds`, then `p5-replay` (recording is cheap; everything after builds on
+   it).
+2. `p5-score` and `p5-history`.
+3. `p5-daily`.
+4. `p5-codex`.
+5. `p5-severity`, with a bot run per level.
+6. `p5-leaderboard` last, once replays and the daily exist.
+
+One PR per feature, as in phase 4.
+
+## Risks And Recovery
+
+- **Running a public server:** costs, abuse and uptime. The server is built and
+  tested here, but putting it on the internet is a separate owner decision
+  (where, what domain, who pays). Until then it runs on `127.0.0.1`.
+- **Replays break when rules change:** each replay carries the rules version
+  and is refused, with a clear message, under another one. Old replays stay
+  watchable only with the build that made them.
+- **Saved files in a bad state:** history and codex files are read leniently;
+  a broken line is skipped and reported, never a crash.
+
+## Progress
+
+- [x] Owner approval (2026-12-22).
+
+## Decisions
+
+- 2026-12-21: hosting kept out of scope; it is an owner decision.
+- 2026-12-22: the title menu built in phase 4.5 gets Daily, History and
+  Codex items as those features land.
+
+## Validation
+
+- Unit and snapshot tests per feature; `scripts/check.sh`.
+- Golden replays in CI: a few recorded bot runs must replay to the same end.
+- Bot per severity level over 1,000 seeds.
+- Owner check: play a daily on the local server from two terminals with two
+  keys and see both on the board.
+
+## Result
+
+Not started.
