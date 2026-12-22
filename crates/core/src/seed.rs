@@ -69,13 +69,15 @@ impl fmt::Display for SeedError {
 impl std::error::Error for SeedError {}
 
 /// Reads a typed seed: a code (case, dashes and spaces ignored), or a plain
-/// number when every character is a digit.
+/// number when every character is a digit. Eight digits with no dash are
+/// read as a code, because that is how a shown code like `0000-0019` comes
+/// out when typed without its dash.
 pub fn parse(text: &str) -> Result<u64, SeedError> {
     let text = text.trim();
     if text.is_empty() {
         return Err(SeedError::Empty);
     }
-    if text.bytes().all(|b| b.is_ascii_digit()) {
+    if text.len() != LEN && text.bytes().all(|b| b.is_ascii_digit()) {
         return text.parse().map_err(|_| SeedError::TooLarge);
     }
     let mut seed = 0u64;
@@ -159,6 +161,9 @@ mod tests {
         assert_eq!(parse("OOOO-OOOI"), parse("0000-0001"));
         assert_eq!(parse("0000-000L"), Ok(1));
         assert_eq!(parse("  kq3m 7xta "), parse("KQ3M-7XTA"));
+        // A code of digits only, typed without its dash, is still the code.
+        assert_eq!(parse("00000019"), parse("0000-0019"));
+        assert_eq!(parse("00000019"), Ok(41));
     }
 
     #[test]

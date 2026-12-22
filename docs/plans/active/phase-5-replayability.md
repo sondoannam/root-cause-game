@@ -120,6 +120,8 @@ One PR per feature, as in phase 4.
   I, L, O, U). Dropping 0 and 1 as well leaves 31 characters, not 32, so
   instead the look-alikes are read as the same character when typed: `O`
   is `0`, `I` and `L` are `1`. A code typed from a screenshot always works.
+  Digits alone are a plain seed number, except exactly eight digits, which
+  are a code typed without its dash (`00000019` is `0000-0019`).
 - 2026-12-22: the title menu built in phase 4.5 gets Daily, History and
   Codex items as those features land.
 
