@@ -19,6 +19,7 @@ mod options;
 mod palette;
 mod play;
 pub mod style;
+mod telemetry;
 mod view;
 mod walls;
 
@@ -34,6 +35,9 @@ pub use palette::{ColorMode, Palette};
 pub use play::{
     Daily, Flow, Goal, MenuPurpose, Mode, Play, PlaybackState, SPEEDS_MS, Seat, TitleItem,
     slot_letter,
+};
+pub use telemetry::{
+    COLLECTOR, KEEP_SUMMARIES, QUESTION, Summary, append as append_summary, destination,
 };
 pub use view::{
     GameView, LOG_ROWS, MIN_HEIGHT, MIN_WIDTH, SIDEBAR_MIN_WIDTH, SIDEBAR_WIDTH, describe_tile,

@@ -3,6 +3,14 @@
 One entry per session, newest first, five lines at most: what changed, what was
 verified and how, what is next.
 
+## 2026-12-22: phase 6, telemetry
+
+- `p6-telemetry`: opt-in run summaries (ten fields, no name, key or path),
+  asked once after the first finished run, `share` in options; kept in
+  `telemetry.jsonl` or browser storage; `COLLECTOR` is empty, so nothing is
+  sent. Verified: exact-field test, destination off or with no address, one
+  question then none. Next: `p6-balance`.
+
 ## 2026-12-22: phase 6, staging
 
 - `p6-staging`: depth 0, a fixed floor offered after the first role pick

@@ -9,6 +9,7 @@
 //! speed = normal
 //! colors = deuteranopia
 //! look = plain
+//! share = off
 //! ```
 
 use crate::fx::Motion;
@@ -71,9 +72,15 @@ pub struct Options {
     pub colors: Scheme,
     /// How much craft goes into the look.
     pub look: Look,
+    /// Whether finished runs' summaries may leave the machine (see
+    /// [`crate::Summary`]). Off unless the player says yes.
+    pub share: bool,
     /// Whether the player has started a run before. Not on the screen: the
     /// title greets a first-time player until their first run starts.
     pub welcomed: bool,
+    /// Whether the game has asked about sharing. Not on the screen: it asks
+    /// once, after the first finished run.
+    pub asked: bool,
 }
 
 /// One line of the options screen.
@@ -87,15 +94,18 @@ pub enum Setting {
     Colors,
     /// [`Options::look`].
     Look,
+    /// [`Options::share`].
+    Share,
 }
 
 impl Setting {
     /// Every setting, in screen order.
-    pub const ALL: [Setting; 4] = [
+    pub const ALL: [Setting; 5] = [
         Setting::Motion,
         Setting::Speed,
         Setting::Colors,
         Setting::Look,
+        Setting::Share,
     ];
 
     /// Its name on screen and in the file.
@@ -105,6 +115,7 @@ impl Setting {
             Setting::Speed => "speed",
             Setting::Colors => "colors",
             Setting::Look => "look",
+            Setting::Share => "share",
         }
     }
 
@@ -115,6 +126,7 @@ impl Setting {
             Setting::Speed => &["slow", "normal", "fast"],
             Setting::Colors => &["standard", "deuteranopia", "high-contrast"],
             Setting::Look => &["crafted", "plain"],
+            Setting::Share => &["off", "on"],
         }
     }
 }
@@ -141,6 +153,13 @@ impl Options {
                 Look::Crafted => "crafted",
                 Look::Plain => "plain",
             },
+            Setting::Share => {
+                if self.share {
+                    "on"
+                } else {
+                    "off"
+                }
+            }
         }
     }
 
@@ -157,6 +176,8 @@ impl Options {
             (Setting::Colors, "high-contrast") => self.colors = Scheme::HighContrast,
             (Setting::Look, "crafted") => self.look = Look::Crafted,
             (Setting::Look, "plain") => self.look = Look::Plain,
+            (Setting::Share, "off") => self.share = false,
+            (Setting::Share, "on") => self.share = true,
             _ => return false,
         }
         true
@@ -183,8 +204,10 @@ impl Options {
         for s in Setting::ALL {
             text.push_str(&format!("{} = {}\n", s.name(), self.value(s)));
         }
-        if self.welcomed {
-            text.push_str("welcomed = yes\n");
+        for (name, on) in [("welcomed", self.welcomed), ("asked", self.asked)] {
+            if on {
+                text.push_str(&format!("{name} = yes\n"));
+            }
         }
         text
     }
@@ -203,11 +226,16 @@ impl Options {
                 .split_once('=')
                 .ok_or_else(|| at("expected `setting = choice`".into()))?;
             let (name, value) = (name.trim(), value.trim());
-            if name == "welcomed" {
-                options.welcomed = match value {
+            let flag = match name {
+                "welcomed" => Some(&mut options.welcomed),
+                "asked" => Some(&mut options.asked),
+                _ => None,
+            };
+            if let Some(flag) = flag {
+                *flag = match value {
                     "yes" => true,
                     "no" => false,
-                    _ => return Err(at("welcomed is yes or no".into())),
+                    _ => return Err(at(format!("{name} is yes or no"))),
                 };
                 continue;
             }
@@ -245,6 +273,14 @@ mod tests {
         assert_eq!(Options::parse(&o.to_text()), Ok(o));
         assert!(!Options::default().to_text().contains("welcomed"));
         assert!(Options::parse("welcomed = maybe").is_err());
+        o.share = true;
+        o.asked = true;
+        assert!(
+            o.to_text()
+                .contains("share = on\nwelcomed = yes\nasked = yes")
+        );
+        assert_eq!(Options::parse(&o.to_text()), Ok(o));
+        assert!(Options::default().to_text().contains("share = off"));
     }
 
     #[test]
