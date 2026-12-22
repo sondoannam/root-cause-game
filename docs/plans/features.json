@@ -638,7 +638,7 @@
         "The artifact serves and plays in the headless browser smoke test",
         "it loads with no server code"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "p6-trailer",

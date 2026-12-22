@@ -3,6 +3,13 @@
 One entry per session, newest first, five lines at most: what changed, what was
 verified and how, what is next.
 
+## 2026-12-22: phase 6, web deploy
+
+- `p6-web-deploy`: the release workflow builds the web site, plays it from a
+  subfolder behind `python3 -m http.server` (no server code) in the smoke
+  test, and packs `root-cause-vX.Y.Z-web.zip` into the draft release.
+  Verified: the PR's release dry run. Nothing hosted. Next: `p6-trailer`.
+
 ## 2026-12-22: phase 6, packages
 
 - `p6-packages`: `root-cause-tui` renamed `root-cause`; core, ui, root-cause,
