@@ -11,6 +11,8 @@ decisions and the plan.
 - [`product/roadmap.md`](product/roadmap.md): phases with exit criteria.
 - [`product/bestiary.md`](product/bestiary.md): every bug and the mechanic it
   must express. A bug without a unique mechanic does not ship.
+- [`product/scoring.md`](product/scoring.md): how a run scores and how runs
+  rank.
 - [`product/visual-style.md`](product/visual-style.md): how the game looks,
   per layer, and the readability rules every screen keeps.
 

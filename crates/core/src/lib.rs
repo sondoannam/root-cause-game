@@ -22,6 +22,7 @@ pub mod mapgen;
 pub mod replay;
 pub mod rng;
 pub mod role;
+pub mod score;
 pub mod seed;
 pub mod travel;
 
@@ -37,6 +38,7 @@ pub use layer::Layer;
 pub use map::{Map, Tile};
 pub use replay::{Replay, ReplayError};
 pub use role::Role;
+pub use score::Score;
 
 #[cfg(test)]
 mod tests {

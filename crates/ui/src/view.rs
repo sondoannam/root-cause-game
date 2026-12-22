@@ -7,7 +7,7 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Paragraph, Widget, Wrap};
 use root_cause_core::{
     Cause, Dir, Door, DoorKind, FrameKind, Game, Intent, IntentKind, ItemKind, Kind, MAX_DEPTH,
-    Outcome, Pos, Tile, seed,
+    Outcome, Pos, Score, Tile, seed,
 };
 
 use crate::fx::{Effect, Effects, FrameRate, Tone};
@@ -666,11 +666,7 @@ impl<'a> GameView<'a> {
         let mut lines = Vec::new();
         match game.outcome() {
             Some(Outcome::Won) => {
-                let kills = game
-                    .history()
-                    .iter()
-                    .filter(|f| matches!(f.what, FrameKind::Killed { .. }))
-                    .count();
+                let kills = game.kills();
                 lines.push(Line::styled(
                     "process exited with code 0",
                     head.fg(p.stairs),
@@ -680,6 +676,10 @@ impl<'a> GameView<'a> {
                     text,
                 ));
                 lines.push(Line::styled(format!("  bugs terminated: {kills}"), text));
+                lines.push(Line::styled(
+                    format!("  score {}", thousands(Score::of(game).points)),
+                    head.fg(p.stairs),
+                ));
                 lines.push(Line::default());
                 lines.push(Line::styled("the stack you unwound:", head));
                 push_frames(&mut lines, game, room, text, dim);
@@ -690,6 +690,14 @@ impl<'a> GameView<'a> {
                     head.fg(p.danger),
                 ));
                 lines.push(Line::styled(format!("  killed by {}", killer.name()), text));
+                lines.push(Line::styled(
+                    format!(
+                        "  bugs terminated: {}   score {}",
+                        game.kills(),
+                        thousands(Score::of(game).points)
+                    ),
+                    text,
+                ));
                 lines.push(Line::default());
                 lines.push(Line::styled(
                     "stack backtrace (most recent call first):",
@@ -1169,6 +1177,19 @@ fn push_frames(lines: &mut Vec<Line<'_>>, game: &Game, area: Rect, text: Style, 
             dim,
         ));
     }
+}
+
+/// `n` with a comma between each three digits: 23,456.
+fn thousands(n: u64) -> String {
+    let digits = n.to_string();
+    let mut out = String::new();
+    for (i, c) in digits.chars().enumerate() {
+        if i > 0 && (digits.len() - i).is_multiple_of(3) {
+            out.push(',');
+        }
+        out.push(c);
+    }
+    out
 }
 
 /// The run's history as stack frames, newest first. Hits in a row from the
@@ -1984,6 +2005,15 @@ fn wrap_words(text: &str, width: usize, indent: usize) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn thousands_are_split() {
+        assert_eq!(thousands(0), "0");
+        assert_eq!(thousands(999), "999");
+        assert_eq!(thousands(1_000), "1,000");
+        assert_eq!(thousands(23_456), "23,456");
+        assert_eq!(thousands(1_234_567), "1,234,567");
+    }
     use crate::palette::ColorMode;
     use insta::assert_snapshot;
     use ratatui::Terminal;
