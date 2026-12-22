@@ -79,7 +79,7 @@ keyboard hits harder, a hoodie softens blows, headphones hush your steps.
 Single-use items help out of a corner: a breakpoint freezes the bugs in
 sight, kill -9 ends one next to you, a firewall (`≡`) blocks a gap for ten
 turns, and a refactor is the only thing that removes Legacy Code.
-Each new depth gives back 3 HP. Depth 8 has no stairs, only the Root Cause
+Each new depth gives back 3 HP (nothing at SEV2 and SEV1). Depth 8 has no stairs, only the Root Cause
 (`Ω`), and you arrive there at full HP.
 Nothing hurts it while its symptoms live: it marks two tiles (`◊`), calls up
 a bug from the layers above on each, and hits you if you stand next to it.
