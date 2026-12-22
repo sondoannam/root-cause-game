@@ -485,7 +485,7 @@
         "Golden test: a recorded bot run replays to the same outcome and turn",
         "A replay from another rules version is refused with a clear message"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "p5-score",

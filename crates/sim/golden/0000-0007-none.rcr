@@ -1,0 +1,30 @@
+root-cause replay 1
+rules 11
+seed 0000-0007
+actions
+mSE mSW mS mS mS mS mS mSE mSE mS mS mSW mSW mS mSE mSE mSE mSE mE mE
+mE mE mE mE mSE mSE mSE mS mS mS mS mS mSE mE mE mE mE mE mSE mSE
+mE mE mE mE mE mE mE mE mNE mN mN mN mN mN mN mN mNE mNE mNE mE
+mE mE mE mNE mE mNE mE mE mE mE mE mE mE mE mE mE mE mE mE mE
+mE mE mE mNE mE mSE > mNE mNE mNE mNE mSE mSE mSE mSE mE mE mE mE mE
+mSE mS mSE mE mE mE mSE mSE mS mS mSE mS mSE mSE mSW mSW mS mSW mS mS
+mS mS mSE mE mE mE mE mSE mSE mE mE mE mE mE mE mE mE mE mE mSE
+mSE mS > mNE mE mE mE mE mE mE mE mSE mE mE mE mE mE mE mE mE
+mE mE mE mNE mNE mSE mSE mE mE mS mE mE mE mNE mNE mSE mS mS mSE mE
+mE mSE mS mS mS mS mSW mSW mSW mW mW mW mSW mSW mW mNW mW mW mW mW
+mW mSW mSW mSW mS mS mS mS mS mS mSE mSW mS mS mS mS mS mSW mSW mSW
+mW mW mW mSW mSW mSW mSW mW mW mNW mNW mW mW mW mW mW mSW mNW mSW mW
+> mE mSE g mE mE mE mE mE mSE mS mS mS mS mSE mE mE mE mE mS
+mSE mSW mN mNE mSE mE mE mE mE mSE mS mS mS mS mSE mE mE mE mE mE
+mE mE mE mE mE mE mE mE mE mE mE mE mE mE mE mE mE mE mE mE
+mE mE mE mE mE mSE > mNE mNE mNE mE mE mNE mNE mNE mNE mNE mNE mNE mSE
+mSE mSE mSE mSE mSE mSE mSE mSE mSE mSE mSE mSE mSE > mSW mW mSW mSW mSW mSW
+mSW mSW mSW mNW mNW mNW mW mW mW mSW mNW mNE mNE mW mW mW mSW mN mSW mW
+mNW mSW mNW mNW mNW mNW mNW mNW mW mW mNW > mNE mE mE mE mE mSE mE mE
+mSE mSE mSE mSE mS mS mSE mSE mE mSE mE mE mE mE mE mE mE mE mE mW
+mE mE mE mNE mSE mE mE mE mE mE mE mE mE mE mE mE mNE mSE mSE mSE
+mSE mSE mSE mSE mS mS mS mSE mS mS mS mS mSW mS mSE mSE mE mSE mSE mE
+mE mE mE mE mE mE mNE mNE mE mSE > w w mNE g mNE mE mSE mSE mE
+mE mE mE mE mE mE mE mE mSE mSE mSE mE mE mE mSE mNE mNE mNE mNE mNE
+mNE w w mNE mE mSE mSE mNE mE mSE mSE mSE mSE mS mS mSE mSE mSE mS mS
+mN mN mN mSE mNE mSE mSE

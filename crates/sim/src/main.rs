@@ -31,6 +31,8 @@ struct Report {
     end: End,
     depth: u32,
     turns: u32,
+    /// The run, to save or play again.
+    replay: root_cause_core::Replay,
 }
 
 /// A bug the bot can fight: there, and not Legacy Code, which no blow
@@ -393,6 +395,9 @@ fn play(seed: u64, max_turns: u32, explore: bool, role: Option<Role>) -> Report 
         end,
         depth: game.depth(),
         turns: game.turn(),
+        replay: game
+            .replay()
+            .expect("a bot run is its seed and its actions"),
     }
 }
 
@@ -404,6 +409,8 @@ struct Options {
     explore: bool,
     /// The roles to play, one summary each; `None` plays without one.
     roles: Vec<Option<Role>>,
+    /// A folder to save every run's replay in.
+    record: Option<std::path::PathBuf>,
 }
 
 fn parse(mut args: impl Iterator<Item = String>) -> Result<Options, String> {
@@ -414,6 +421,7 @@ fn parse(mut args: impl Iterator<Item = String>) -> Result<Options, String> {
         verbose: false,
         explore: false,
         roles: vec![None],
+        record: None,
     };
     while let Some(arg) = args.next() {
         let mut number = |name: &str| -> Result<u64, String> {
@@ -428,6 +436,9 @@ fn parse(mut args: impl Iterator<Item = String>) -> Result<Options, String> {
                     u32::try_from(number("--max-turns")?).map_err(|_| "--max-turns: too big")?;
             }
             "-v" | "--verbose" => o.verbose = true,
+            "--record" => {
+                o.record = Some(args.next().ok_or("--record needs a folder")?.into());
+            }
             "--explore" => o.explore = true,
             "--role" => {
                 let name = args.next().ok_or("--role needs a role")?.to_lowercase();
@@ -443,7 +454,7 @@ fn parse(mut args: impl Iterator<Item = String>) -> Result<Options, String> {
             }
             "-h" | "--help" => {
                 return Err(
-                    "usage: root-cause-sim [--runs N] [--first-seed S] [--max-turns T] [--explore] [--role frontend|backend|sre|data|all] [-v]"
+                    "usage: root-cause-sim [--runs N] [--first-seed S] [--max-turns T] [--explore] [--role frontend|backend|sre|data|all] [--record DIR] [-v]"
                         .into(),
                 );
             }
@@ -467,6 +478,22 @@ fn main() -> ExitCode {
     ExitCode::SUCCESS
 }
 
+/// Saves each run's replay in `dir`, named by its seed code and role.
+fn record(dir: &std::path::Path, role: Option<Role>, reports: &[Report]) {
+    if let Err(e) = std::fs::create_dir_all(dir) {
+        eprintln!("--record: {}: {e}", dir.display());
+        return;
+    }
+    let role = role.map_or("none", |r| r.name()).to_lowercase();
+    for r in reports {
+        let name = format!("{}-{role}.rcr", root_cause_core::seed::label(r.seed));
+        let path = dir.join(name);
+        if let Err(e) = std::fs::write(&path, r.replay.to_text()) {
+            eprintln!("--record: {}: {e}", path.display());
+        }
+    }
+}
+
 /// Plays the runs as `role` and prints what came of them.
 fn summarize(options: &Options, role: Option<Role>) {
     let reports: Vec<Report> = (0..options.runs)
@@ -479,6 +506,9 @@ fn summarize(options: &Options, role: Option<Role>) {
             )
         })
         .collect();
+    if let Some(dir) = &options.record {
+        record(dir, role, &reports);
+    }
     if options.verbose {
         for r in &reports {
             println!(
@@ -574,6 +604,86 @@ mod tests {
             .filter(|r| r.end == End::TimedOut)
             .count();
         assert_eq!(stuck, 0);
+    }
+
+    /// Feature p5-replay: a run's replay, written out and read back,
+    /// plays to the same end on the same turn.
+    #[test]
+    fn bot_runs_replay_to_the_same_end() {
+        for role in [None, Some(Role::Frontend), Some(Role::Data)] {
+            for seed in 0..4 {
+                let run = play(seed, 3_000, seed % 2 == 0, role);
+                let text = run.replay.to_text();
+                let again = root_cause_core::Replay::parse(&text)
+                    .unwrap()
+                    .play_out()
+                    .unwrap();
+                assert_eq!(
+                    (again.outcome(), again.depth(), again.turn()),
+                    (
+                        match run.end {
+                            End::Won => Some(Outcome::Won),
+                            End::Died(killer) => Some(Outcome::Died { killer }),
+                            End::TimedOut => None,
+                        },
+                        run.depth,
+                        run.turns
+                    ),
+                    "seed {seed} as {role:?}"
+                );
+            }
+        }
+    }
+
+    /// Feature p5-replay: recorded bot runs, kept in `golden/`, still play
+    /// to the end they had. A rules change refuses them all: record them
+    /// again with `root-cause-sim --record` (see `golden/README.md`).
+    #[test]
+    fn golden_replays_play_to_their_end() {
+        use root_cause_core::{Cause, Kind};
+        let cases: [(&str, &str, Outcome, u32, u32); 4] = [
+            (
+                "0000-0019-frontend",
+                include_str!("../golden/0000-0019-frontend.rcr"),
+                Outcome::Won,
+                8,
+                1544,
+            ),
+            (
+                "0000-0018-backend",
+                include_str!("../golden/0000-0018-backend.rcr"),
+                Outcome::Won,
+                8,
+                1073,
+            ),
+            (
+                "0000-0003-sre",
+                include_str!("../golden/0000-0003-sre.rcr"),
+                Outcome::Died {
+                    killer: Cause::Bug(Kind::Heisenbug),
+                },
+                8,
+                568,
+            ),
+            (
+                "0000-0007-none",
+                include_str!("../golden/0000-0007-none.rcr"),
+                Outcome::Died {
+                    killer: Cause::Bug(Kind::Spinlock),
+                },
+                8,
+                507,
+            ),
+        ];
+        for (name, text, outcome, depth, turn) in cases {
+            let replay = root_cause_core::Replay::parse(text).expect(name);
+            let game = replay.play_out().unwrap_or_else(|e| panic!("{name}: {e}"));
+            assert_eq!(
+                (game.outcome(), game.depth(), game.turn()),
+                (Some(outcome), depth, turn),
+                "{name}"
+            );
+        }
     }
 
     #[test]

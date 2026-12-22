@@ -19,6 +19,7 @@ pub mod items;
 pub mod layer;
 pub mod map;
 pub mod mapgen;
+pub mod replay;
 pub mod rng;
 pub mod role;
 pub mod seed;
@@ -34,6 +35,7 @@ pub use geom::{Dir, Pos};
 pub use items::{ItemKind, PackageKind, Slot};
 pub use layer::Layer;
 pub use map::{Map, Tile};
+pub use replay::{Replay, ReplayError};
 pub use role::Role;
 
 #[cfg(test)]

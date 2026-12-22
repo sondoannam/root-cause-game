@@ -8,6 +8,9 @@ use crate::keymap::{Binding, Keymap, key_name};
 use crate::log::MessageLog;
 use crate::options::{Options, Setting, Speed};
 
+mod playback;
+pub use playback::{PlaybackState, SPEEDS_MS};
+
 /// What keys mean right now.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Mode {
@@ -260,6 +263,10 @@ pub struct Play {
     /// What the picker says about the seed: the one set, or why a typed
     /// one was refused.
     seed_note: Option<String>,
+    /// A replay being watched.
+    playback: Option<playback::Playback>,
+    /// Whether the front end has had this run's replay.
+    run_kept: bool,
 }
 
 impl Play {
@@ -288,6 +295,8 @@ impl Play {
             back: Mode::Play,
             seed_entry: String::new(),
             seed_note: None,
+            playback: None,
+            run_kept: false,
         }
     }
 
@@ -501,7 +510,7 @@ impl Play {
     /// [`FrameRate::interval_ms`](crate::FrameRate::interval_ms) while it
     /// holds, and wait for input otherwise.
     pub fn is_animating(&self) -> bool {
-        if self.effects.is_busy() || self.travel.is_some() {
+        if self.effects.is_busy() || self.travel.is_some() || self.playback_running() {
             return true;
         }
         if self.effects.motion() == crate::fx::Motion::Still || self.game.is_over() {
@@ -537,6 +546,7 @@ impl Play {
     /// draw.
     pub fn tick(&mut self, now_ms: u64) {
         self.effects.tick(now_ms);
+        self.playback_tick(now_ms);
         // A step a frame; slow walks every other frame, fast two a frame.
         let frame = self.effects.rate().interval_ms();
         let (interval, steps) = match self.options.speed {
@@ -660,6 +670,10 @@ impl Play {
     /// under the pointer; a click walks there, or hits a bug next to the
     /// player, and stops a walk or closes the look cursor.
     pub fn mouse(&mut self, mouse: Mouse, area: ratatui::layout::Rect) -> Flow {
+        // A replay is watched, not played.
+        if self.playback.is_some() {
+            return Flow::Continue;
+        }
         if let Mode::Title { quit, .. } = self.mode {
             let item = crate::view::title_item_at(area, mouse.col, mouse.row, quit);
             let menu = TitleItem::menu(quit);
@@ -830,12 +844,20 @@ impl Play {
     pub fn key(&mut self, key: Key, fresh_seed: impl FnOnce() -> u64) -> Flow {
         // Input never waits for an animation (decision 0007).
         self.effects.skip();
+        if self.playback.is_some() {
+            return self.playback_key(key, fresh_seed);
+        }
         // A key stops a walk, and does nothing else.
         if self.travel.take().is_some() {
             self.log.push("You stop.".into(), false);
             return Flow::Continue;
         }
         match self.mode {
+            // At the end of a run, r watches it again.
+            Mode::Play if self.game.is_over() && key == Key::Char('r') => {
+                self.watch_this_run();
+                Flow::Continue
+            }
             Mode::Play => match self.keymap.command(key) {
                 Some(command) => self.handle(command, fresh_seed),
                 None => Flow::Continue,
@@ -1205,7 +1227,7 @@ mod tests {
         insta::assert_snapshot!("death_screen", screen(&play, 80, 24).backend());
         let status = last_row(&play);
         assert!(
-            status.contains("HP 0/20") && status.contains("any key: new run"),
+            status.contains("HP 0/20") && status.contains("r: replay  any key: new run"),
             "{status:?}"
         );
         // The options and help screens open over the end screen too.

@@ -16,7 +16,7 @@ use crate::light::Light;
 use crate::log::MessageLog;
 use crate::options::{Look, Options, Setting};
 use crate::palette::Palette;
-use crate::play::{MenuPurpose, Mode, Play, slot_letter};
+use crate::play::{MenuPurpose, Mode, Play, PlaybackState, slot_letter};
 use crate::{floors, style, walls};
 
 mod panel;
@@ -52,6 +52,8 @@ pub struct GameView<'a> {
     seed_entry: &'a str,
     /// What the role picker says about the seed.
     seed_note: Option<&'a str>,
+    /// The replay being watched, if one is.
+    playback: Option<PlaybackState>,
 }
 
 impl<'a> GameView<'a> {
@@ -70,6 +72,7 @@ impl<'a> GameView<'a> {
             quit_hint: true,
             seed_entry: "",
             seed_note: None,
+            playback: None,
         }
     }
 
@@ -88,6 +91,7 @@ impl<'a> GameView<'a> {
             options: Some(play.options()),
             seed_entry: play.seed_entry(),
             seed_note: play.seed_note(),
+            playback: play.playback(),
             ..Self::new(play.game(), {
                 let mut p = Palette::scheme(palette.mode, play.options().colors);
                 p.crafted &= play.options().look == Look::Crafted;
@@ -161,7 +165,22 @@ impl<'a> GameView<'a> {
         if self.game.telemetry_turns() > 0 {
             buffs.push_str(&format!(" telemetry {} ", self.game.telemetry_turns()));
         }
-        let hints = if let Mode::Target { slot, .. } = self.mode {
+        let hints = if let Some(watch) = self.playback {
+            let state = if watch.played >= watch.total {
+                "over".to_string()
+            } else if watch.paused {
+                "paused".to_string()
+            } else {
+                format!("x{}", watch.speed)
+            };
+            Span::styled(
+                format!(
+                    " replay {}/{} {state}: space pauses, . steps, +/- speed, q leaves",
+                    watch.played, watch.total
+                ),
+                Style::new().fg(p.player).add_modifier(Modifier::BOLD),
+            )
+        } else if let Mode::Target { slot, .. } = self.mode {
             let name = self
                 .game
                 .inventory()
@@ -200,6 +219,11 @@ impl<'a> GameView<'a> {
             Span::styled(
                 format!(" {name}: which direction? Esc cancels"),
                 Style::new().fg(p.player).add_modifier(Modifier::BOLD),
+            )
+        } else if self.game.is_over() && self.game.is_replayable() {
+            Span::styled(
+                " r: replay  any key: new run",
+                Style::new().fg(p.danger).add_modifier(Modifier::BOLD),
             )
         } else if self.game.is_over() {
             Span::styled(
@@ -676,8 +700,15 @@ impl<'a> GameView<'a> {
             None => {}
         }
         lines.push(Line::default());
+        let next = if self.playback.is_some() {
+            "q leaves the replay"
+        } else if game.is_replayable() {
+            "r watches it again, any other key: new run"
+        } else {
+            "any key: new run"
+        };
         lines.push(Line::styled(
-            format!("seed {}  any key: new run", seed::label(game.seed())),
+            format!("seed {}  {next}", seed::label(game.seed())),
             Style::new().fg(p.player).add_modifier(Modifier::BOLD),
         ));
         if framed {
