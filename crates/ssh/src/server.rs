@@ -214,8 +214,8 @@ impl Screen {
         let wall = (self.clock)();
         self.play.set_now(wall);
         self.play.tick(now);
-        if self.play.take_finished_run(wall).is_some() {
-            self.submit_daily();
+        if let Some(replay) = self.play.take_finished_run(wall) {
+            self.submit_daily(&replay.to_text());
         }
         self.answer_name();
         self.refresh_boards();
@@ -263,14 +263,21 @@ impl Screen {
 impl Screen {
     /// Puts the run just finished on the board, if it was the player's
     /// counted daily, and tells them where it stands.
-    fn submit_daily(&mut self) {
+    fn submit_daily(&mut self, replay: &str) {
         let (Some(board), Some(player)) = (&self.board, &self.player) else {
             return;
         };
         let Some(daily) = self.play.daily().filter(|d| !d.practice) else {
             return;
         };
-        let Some(run) = self.play.history().nth_newest(0).cloned() else {
+        // The history's newest run, if it is the one that just ended.
+        let Some(run) = self
+            .play
+            .history()
+            .nth_newest(0)
+            .filter(|r| r.replay == replay)
+            .cloned()
+        else {
             return;
         };
         let answer = lock_board(board).submit(daily.day, player, run);
