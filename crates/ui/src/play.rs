@@ -576,7 +576,7 @@ impl Play {
             ),
             false,
         );
-        // A daily counts from its first move: started is started.
+        // A daily counts once a role is picked: started is started.
         if let Some(daily) = &mut self.daily {
             daily.practice = self.history.daily_started(daily.day);
             self.history.mark_daily(daily.day);
@@ -2523,9 +2523,38 @@ mod tests {
             (0..100).map(|x| buf[(x, 19)].symbol()).collect()
         }
 
+        /// A daily's end screen keeps its footer: the daily's line takes
+        /// a row from the trace, not from the seed and the keys under it.
+        #[test]
+        fn a_daily_end_screen_keeps_its_footer() {
+            let golden = include_str!("../../sim/golden/0000-0007-none.rcr");
+            let mut play = Play::new(7);
+            play.game = root_cause_core::Replay::parse(golden)
+                .unwrap()
+                .play_out()
+                .unwrap();
+            play.daily = Some(Daily {
+                day: DAY,
+                practice: false,
+            });
+            let palette = crate::Palette::new(crate::ColorMode::TrueColor);
+            let mut terminal =
+                ratatui::Terminal::new(ratatui::backend::TestBackend::new(80, 24)).unwrap();
+            terminal
+                .draw(|f| f.render_widget(crate::GameView::of(&play, palette), f.area()))
+                .unwrap();
+            let buf = terminal.backend().buffer();
+            let text: String = (0..24)
+                .flat_map(|y| (0..80).map(move |x| (x, y)))
+                .map(|(x, y)| buf[(x, y)].symbol().to_string())
+                .collect();
+            assert!(text.contains("the day's attempt that counts"), "{text}");
+            assert!(text.contains("seed 0000-0007"), "{text}");
+        }
+
         /// Feature p5-daily: Daily on the title starts the day's seed; the
         /// first attempt counts and the next ones that day are practice,
-        /// marked from the first move; the next day is a new dungeon.
+        /// marked once a role is picked; the next day is a new dungeon.
         #[test]
         fn one_attempt_a_day_counts() {
             let mut play = Play::titled(1);

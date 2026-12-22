@@ -6,7 +6,7 @@ verified and how, what is next.
 ## 2026-12-22: phase 5, daily
 
 - `p5-daily`: Daily on the title plays the UTC day's dungeon; the first try
-  of the day counts from its first move, later ones are practice and say
+  of the day counts once a role is picked, later ones are practice and say
   so everywhere. Verified: seed per day, first-try rule, SSH clock.
   Next: `p5-codex`.
 

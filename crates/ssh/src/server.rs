@@ -529,6 +529,9 @@ impl Handler for Connection {
     ) -> Result<(), Self::Error> {
         for input in self.input.feed(data) {
             let mut s = lock(&self.screen);
+            // The date may have changed since the last frame: a Daily
+            // picked just after midnight is the new day's.
+            s.play.set_now(now_secs());
             let flow = match input {
                 Input::Key(key) => s.play.key(key, fresh_seed),
                 Input::Mouse(mouse) => {

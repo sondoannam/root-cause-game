@@ -287,7 +287,11 @@ fn run(
         if play.is_animating() && !event::poll(interval)? {
             continue;
         }
-        let key = match event::read()? {
+        let input = event::read()?;
+        // The date may have changed while waiting: a Daily picked just
+        // after midnight is the new day's.
+        play.set_now(now_secs());
+        let key = match input {
             Event::Key(key) => key,
             Event::Mouse(mouse) => {
                 if let Some(mouse) = decode_mouse(mouse) {

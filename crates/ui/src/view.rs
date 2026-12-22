@@ -667,9 +667,10 @@ impl<'a> GameView<'a> {
         } else {
             outer
         };
-        // The trace fits what is inside, footer and all.
+        // The trace fits what is inside, footer and all, and the daily's
+        // line under it when there is one.
         let room = Rect {
-            height: inner.height + 1,
+            height: (inner.height + 1).saturating_sub(u16::from(self.daily.is_some())),
             ..inner
         };
         let (turn, depth) = (game.turn(), game.depth());
