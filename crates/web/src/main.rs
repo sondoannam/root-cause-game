@@ -23,6 +23,8 @@ mod browser {
     const OPTIONS_ITEM: &str = "root-cause.options";
     /// Where finished runs live in the browser's local storage.
     const HISTORY_ITEM: &str = "root-cause.history";
+    /// Where opened codex pages live in the browser's local storage.
+    const CODEX_ITEM: &str = "root-cause.codex";
 
     /// A DOM `keydown`, as the shared [`Key`].
     fn decode(event: &KeyboardEvent) -> Option<Key> {
@@ -178,6 +180,13 @@ mod browser {
                 ));
             }
         }
+        if let Some(text) = storage
+            .as_ref()
+            .and_then(|s| s.get_item(CODEX_ITEM).ok().flatten())
+        {
+            play.borrow_mut()
+                .set_codex(root_cause_ui::Codex::parse(&text));
+        }
         let history_storage = storage.clone();
 
         // Keys are read on the whole window rather than through Ratzilla's
@@ -271,6 +280,14 @@ mod browser {
                         .is_some_and(|s| s.set_item(HISTORY_ITEM, &text).is_ok());
                 if !saved {
                     play.note("Runs are not saved; they last until you leave.".into());
+                }
+            }
+            if let Some(text) = play.take_codex_change() {
+                let saved = history_storage
+                    .as_ref()
+                    .is_some_and(|s| s.set_item(CODEX_ITEM, &text).is_ok());
+                if !saved {
+                    play.note("Codex pages are not saved; they last until you leave.".into());
                 }
             }
             size.set((f.area().width, f.area().height));

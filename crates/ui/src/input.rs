@@ -66,6 +66,8 @@ pub enum Command {
     Help,
     /// Show the options: motion, speed, colors.
     Options,
+    /// Show the codex.
+    Codex,
     /// Leave the game.
     Quit,
 }

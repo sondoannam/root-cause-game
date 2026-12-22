@@ -193,6 +193,14 @@ impl Screen {
         {
             eprintln!("{}: {e}", path.display());
         }
+        if let Some(text) = self.play.take_codex_change()
+            && let Some(path) = &self.history_file
+        {
+            let path = path.with_file_name("codex.txt");
+            if let Err(e) = save(&path, &text) {
+                eprintln!("{}: {e}", path.display());
+            }
+        }
         let (play, palette) = (&self.play, self.palette);
         terminal.draw(|f| {
             let view = GameView::of(play, palette);
@@ -319,6 +327,10 @@ impl Connection {
         };
         let (history, skipped) = root_cause_ui::History::parse(&text);
         s.play.set_history(history);
+        let codex = path.with_file_name("codex.txt");
+        if let Ok(text) = std::fs::read_to_string(&codex) {
+            s.play.set_codex(root_cause_ui::Codex::parse(&text));
+        }
         if skipped > 0 {
             eprintln!("{}: {skipped} lines did not read", path.display());
             s.play.note(format!(

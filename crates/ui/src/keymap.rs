@@ -47,13 +47,15 @@ pub enum Binding {
     Help,
     /// Motion, speed and colors.
     Options,
+    /// The codex: a page per bug and item seen.
+    Codex,
     /// Leave the game.
     Quit,
 }
 
 impl Binding {
     /// Every binding, in the order the help screen lists them.
-    pub const ALL: [Binding; 21] = [
+    pub const ALL: [Binding; 22] = [
         Binding::Move(Dir::N),
         Binding::Move(Dir::S),
         Binding::Move(Dir::W),
@@ -74,6 +76,7 @@ impl Binding {
         Binding::Look,
         Binding::Help,
         Binding::Options,
+        Binding::Codex,
         Binding::Quit,
     ];
 
@@ -100,6 +103,7 @@ impl Binding {
             Binding::Look => "look",
             Binding::Help => "help",
             Binding::Options => "options",
+            Binding::Codex => "codex",
             Binding::Quit => "quit",
         }
     }
@@ -120,6 +124,7 @@ impl Binding {
             Binding::Look => "look around",
             Binding::Help => "this list",
             Binding::Options => "motion, speed and colors",
+            Binding::Codex => "the codex: what each bug and item does",
             Binding::Quit => "quit",
         }
     }
@@ -140,6 +145,7 @@ impl Binding {
             Binding::Look => Command::Look,
             Binding::Help => Command::Help,
             Binding::Options => Command::Options,
+            Binding::Codex => Command::Codex,
             Binding::Quit => Command::Quit,
         }
     }
@@ -228,6 +234,7 @@ impl Default for Keymap {
                     Binding::Look => vec![C(';')],
                     Binding::Help => vec![C('?')],
                     Binding::Options => vec![C('o')],
+                    Binding::Codex => vec![C('c')],
                     Binding::Quit => vec![C('q'), Esc, CtrlC],
                 };
                 (b, keys)

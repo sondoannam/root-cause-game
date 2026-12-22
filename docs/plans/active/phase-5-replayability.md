@@ -161,6 +161,20 @@ One PR per feature, as in phase 4.
   the daily. Tested: a seed a day for a year, all different; the first
   try counts and the next is practice; a typed seed is no daily; the next
   day; Daily over SSH from the server's clock.
+- [x] `p5-codex`: `ui::codex` has a page for each of the 27 bugs and the
+  30 items (each package kind its own page): what it does and how to deal
+  with it, in a line or two. A page opens the first time the player sees
+  the thing: a bug in sight, an item in sight or carried, a package once
+  its kind is known. `c` (a new binding) opens the codex in a run; it is
+  also on the title menu and in the role picker. Unopened pages show as
+  `???`. Opened pages are kept like the history: `codex.txt` beside the
+  keys, the browser's storage, per SSH key on the server; page ids this
+  version does not know are kept. The first page to open says so in the
+  log. The help screen's hint moved beside its heading so all 22 keys fit
+  in 24 rows, and the title menu drops its gap on a 10-row screen to fit
+  seven items. Tested: every page has words and its own id; saving keeps
+  unknown pages; a recorded run opens the bugs it meets; the screen on the
+  title, the picker and in a run.
 
 ## Decisions
 

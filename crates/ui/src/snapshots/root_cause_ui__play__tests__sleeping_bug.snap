@@ -30,5 +30,5 @@ expression: terminal.backend()
 "                                                                          │                        │"
 "                                                                          ╰────────────────────────╯"
 "▌ You boot into the codebase. Find the stairs down.                                                 "
-"                                                                                                    "
+"▌ A codex page opened: c reads what each bug and item does.                                         "
 " HP 20/20 │ depth 1 │ turn 63 │ seed 0000-0000 │ ? keys  x explore  > descend  . wait  g get  i use "

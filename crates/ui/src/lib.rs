@@ -6,6 +6,7 @@
 //! here touches a real terminal, so the same code runs over crossterm, an SSH
 //! channel, or Ratzilla in a browser.
 
+mod codex;
 mod floors;
 mod fx;
 mod history;
@@ -20,6 +21,7 @@ pub mod style;
 mod view;
 mod walls;
 
+pub use codex::{Codex, Page};
 pub use fx::{Effect, Effects, FrameRate, Motion, SSH_FRAME_BUDGET, SWEEP_FRAMES};
 pub use history::{HISTORY_LEN, History, RunRecord};
 pub use input::{Command, Key, Mouse, MouseKind, command_for};

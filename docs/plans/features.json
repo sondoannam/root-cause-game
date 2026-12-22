@@ -532,7 +532,7 @@
         "Unseen kinds show as ???",
         "Opened pages are saved like the history"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "p5-severity",

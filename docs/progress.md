@@ -3,6 +3,12 @@
 One entry per session, newest first, five lines at most: what changed, what was
 verified and how, what is next.
 
+## 2026-12-22: phase 5, codex
+
+- `p5-codex`: a page per bug and item, opened when first seen, `c` in a
+  run, on the title and in the picker; kept beside the keys, in the browser
+  and per SSH key. Verified: unit and screen tests. Next: `p5-severity`.
+
 ## 2026-12-22: phase 5, daily
 
 - `p5-daily`: Daily on the title plays the UTC day's dungeon; the first try

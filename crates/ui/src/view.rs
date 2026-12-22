@@ -58,6 +58,8 @@ pub struct GameView<'a> {
     history: Option<&'a crate::History>,
     /// The daily this run is, if it is one.
     daily: Option<crate::Daily>,
+    /// The codex pages opened so far.
+    codex: Option<&'a crate::Codex>,
 }
 
 impl<'a> GameView<'a> {
@@ -79,6 +81,7 @@ impl<'a> GameView<'a> {
             playback: None,
             history: None,
             daily: None,
+            codex: None,
         }
     }
 
@@ -100,6 +103,7 @@ impl<'a> GameView<'a> {
             playback: play.playback(),
             history: Some(play.history()),
             daily: play.daily(),
+            codex: Some(play.codex()),
             ..Self::new(play.game(), {
                 let mut p = Palette::scheme(palette.mode, play.options().colors);
                 p.crafted &= play.options().look == Look::Crafted;
@@ -213,6 +217,11 @@ impl<'a> GameView<'a> {
                 " pick a role: arrows or 1-4, Enter starts; s seed, h history",
                 Style::new().fg(p.player).add_modifier(Modifier::BOLD),
             )
+        } else if let Mode::Codex { .. } = self.mode {
+            Span::styled(
+                " arrows pick a page, Esc goes back",
+                Style::new().fg(p.player).add_modifier(Modifier::BOLD),
+            )
         } else if let Mode::History { .. } = self.mode {
             Span::styled(
                 " arrows pick a run: Enter watches it, s plays its seed, Esc goes back",
@@ -254,7 +263,8 @@ impl<'a> GameView<'a> {
                 | Mode::PickRole { .. }
                 | Mode::EnterSeed { .. }
                 | Mode::History { .. }
-        );
+        ) || (matches!(self.mode, Mode::Codex { .. })
+            && self.game.role().is_none());
         let line = if p.crafted && before_run {
             // No run yet: only the seed it will start from.
             Line::from(vec![
@@ -801,6 +811,110 @@ impl<'a> GameView<'a> {
             .render(area, buf);
     }
 
+    /// The codex: the pages down the left, `???` for the ones not opened,
+    /// and the selected page's words beside them, or under them on a
+    /// narrow screen.
+    fn render_codex(&self, selected: usize, area: Rect, buf: &mut Buffer) {
+        ratatui::widgets::Clear.render(area, buf);
+        let p = self.palette;
+        let area = if p.crafted && area.width >= 30 && area.height >= 8 {
+            panel::frame(
+                buf,
+                area,
+                style::LineStyle::Round,
+                Style::new().fg(p.dim),
+                Some((
+                    "DOCUMENTATION",
+                    Style::new().fg(p.bug).add_modifier(Modifier::BOLD),
+                )),
+            )
+        } else {
+            area
+        };
+        let default = crate::Codex::default();
+        let codex = self.codex.unwrap_or(&default);
+        let pages = crate::Page::all();
+        let wide = area.width >= 60;
+        let list_width: u16 = if wide { 24 } else { area.width };
+        let list_height = if wide {
+            area.height
+        } else {
+            area.height.saturating_sub(5).max(1)
+        };
+        let rows = usize::from(list_height.saturating_sub(1)).max(1);
+        let first = selected.saturating_sub(rows - 1);
+        let mut list = vec![Line::styled(
+            format!("{}/{} pages", codex.open_count(), pages.len()),
+            Style::new().fg(p.status).add_modifier(Modifier::BOLD),
+        )];
+        for (i, page) in pages.iter().enumerate().skip(first).take(rows) {
+            let open = codex.is_open(*page);
+            let (glyph, name, color) = match (*page, open) {
+                (_, false) => (" ", "???".to_string(), p.dim),
+                (crate::Page::Bug(kind), true) => (glyph_of(kind), page.title(), p.bug),
+                (crate::Page::Item(item), true) => (item_glyph(item), page.title(), p.item),
+            };
+            let style = if i == selected {
+                Style::new()
+                    .fg(color)
+                    .add_modifier(Modifier::BOLD | Modifier::REVERSED)
+            } else {
+                Style::new().fg(color)
+            };
+            let text: String = format!(" {glyph} {name}")
+                .chars()
+                .take(usize::from(list_width))
+                .collect();
+            list.push(Line::styled(text, style));
+        }
+        let list_area = Rect {
+            width: list_width,
+            height: list_height,
+            ..area
+        };
+        Paragraph::new(list).render(list_area, buf);
+        let text_area = if wide {
+            Rect {
+                x: area.x + list_width + 2,
+                width: area.width.saturating_sub(list_width + 2),
+                ..area
+            }
+        } else {
+            Rect {
+                y: area.y + list_height,
+                height: area.height.saturating_sub(list_height),
+                ..area
+            }
+        };
+        let Some(page) = pages.get(selected) else {
+            return;
+        };
+        let width = usize::from(text_area.width);
+        let mut lines = Vec::new();
+        if codex.is_open(*page) {
+            lines.push(Line::styled(
+                page.title(),
+                Style::new().fg(p.status).add_modifier(Modifier::BOLD),
+            ));
+            lines.extend(
+                wrap_words(&page.text(), width, 0)
+                    .into_iter()
+                    .map(|l| Line::styled(l, Style::new().fg(p.status))),
+            );
+        } else {
+            lines.extend(
+                wrap_words(
+                    "Not seen yet: the page opens the first time you see one.",
+                    width,
+                    0,
+                )
+                .into_iter()
+                .map(|l| Line::styled(l, Style::new().fg(p.dim))),
+            );
+        }
+        Paragraph::new(lines).render(text_area, buf);
+    }
+
     /// What the status line says about the seed: its code, or that this is
     /// the daily, and whether it counts.
     fn seed_segment(&self) -> String {
@@ -1122,10 +1236,21 @@ impl<'a> GameView<'a> {
         let default = Keymap::default();
         let keymap = self.keymap.unwrap_or(&default);
         ratatui::widgets::Clear.render(area, buf);
-        let mut lines = vec![Line::styled(
-            "Keys",
-            Style::new().fg(p.status).add_modifier(Modifier::BOLD),
-        )];
+        let hint = if rebinding {
+            self.help_note.unwrap_or("Press the new key.").to_string()
+        } else {
+            let base = "up/down choose, Enter changes a key, Esc closes";
+            self.help_note
+                .map_or(base.to_string(), |n| format!("{n}  {base}"))
+        };
+        // The hint sits beside the heading, so every key fits under it.
+        let mut lines = vec![Line::from(vec![
+            Span::styled(
+                "Keys  ",
+                Style::new().fg(p.status).add_modifier(Modifier::BOLD),
+            ),
+            Span::styled(hint, Style::new().fg(p.item)),
+        ])];
         for (i, binding) in Binding::ALL.iter().enumerate() {
             let keys: Vec<String> = keymap
                 .keys_of(*binding)
@@ -1153,14 +1278,6 @@ impl<'a> GameView<'a> {
                 ),
             ]));
         }
-        let hint = if rebinding {
-            self.help_note.unwrap_or("Press the new key.").to_string()
-        } else {
-            let base = "up/down choose, Enter changes a key, Esc closes";
-            self.help_note
-                .map_or(base.to_string(), |n| format!("{n}  {base}"))
-        };
-        lines.push(Line::styled(hint, Style::new().fg(p.item)));
         Paragraph::new(lines).render(area, buf);
     }
 
@@ -1932,6 +2049,7 @@ impl GameView<'_> {
                 self.render_roles(selected, screen, buf);
             }
             Mode::History { selected } => self.render_history(selected, screen, buf),
+            Mode::Codex { selected } => self.render_codex(selected, screen, buf),
             Mode::Title { selected, quit } => self.render_title(selected, quit, screen, buf),
             _ => {}
         }

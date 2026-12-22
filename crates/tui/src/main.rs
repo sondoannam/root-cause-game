@@ -8,6 +8,7 @@
 //! `options.conf` in the same folder as the keys file. Finished runs go to
 //! `history.jsonl` there (the last 200, replays inside), and each run's
 //! replay to `replays/` (the newest 200 files). `--replay FILE` watches one.
+//! Codex pages opened go to `codex.txt` there.
 
 use std::io;
 use std::path::{Path, PathBuf};
@@ -52,11 +53,22 @@ fn main() -> io::Result<()> {
     let options = options.filter(|path| load_options(&mut play, path));
     let history = keys.as_deref().map(|k| k.with_file_name("history.jsonl"));
     let history = history.filter(|path| load_history(&mut play, path));
+    let codex = keys.as_deref().map(|k| k.with_file_name("codex.txt"));
+    let codex = codex.filter(|path| {
+        load(
+            &mut play,
+            path,
+            "codex",
+            |text| Ok::<_, String>(root_cause_ui::Codex::parse(text)),
+            Play::set_codex,
+        )
+    });
     let files = Files {
         keys: keys.as_deref(),
         options: options.as_deref(),
         replays: replays.as_deref(),
         history: history.as_deref(),
+        codex: codex.as_deref(),
     };
     ratatui::run(|terminal| {
         execute!(io::stdout(), EnableMouseCapture)?;
@@ -99,6 +111,7 @@ struct Files<'a> {
     options: Option<&'a Path>,
     replays: Option<&'a Path>,
     history: Option<&'a Path>,
+    codex: Option<&'a Path>,
 }
 
 /// Uses the history in `path`. Lines that do not read are skipped and the
@@ -276,6 +289,9 @@ fn run(
         }
         if let Some(text) = play.take_history_change() {
             keep(&mut play, files.history, &text, "runs");
+        }
+        if let Some(text) = play.take_codex_change() {
+            keep(&mut play, files.codex, &text, "codex pages");
         }
         terminal.draw(|frame| {
             let view = GameView::of(&play, palette);

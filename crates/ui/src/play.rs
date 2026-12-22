@@ -55,6 +55,12 @@ pub enum Mode {
         /// The role the cursor is on, an index into [`Role::ALL`].
         selected: usize,
     },
+    /// The codex: a page per bug and item, opened once seen.
+    Codex {
+        /// The page the cursor is on, an index into
+        /// [`Page::all`](crate::Page::all).
+        selected: usize,
+    },
     /// The runs finished so far, newest first.
     History {
         /// The run the cursor is on, 0 being the newest.
@@ -89,6 +95,8 @@ pub enum TitleItem {
     Daily,
     /// The runs finished so far.
     History,
+    /// What each bug and item seen does.
+    Codex,
     /// The keys, where they can be changed.
     Keys,
     /// The options screen.
@@ -105,6 +113,7 @@ impl TitleItem {
                 Self::NewRun,
                 Self::Daily,
                 Self::History,
+                Self::Codex,
                 Self::Keys,
                 Self::Options,
                 Self::Quit,
@@ -114,6 +123,7 @@ impl TitleItem {
                 Self::NewRun,
                 Self::Daily,
                 Self::History,
+                Self::Codex,
                 Self::Keys,
                 Self::Options,
             ]
@@ -126,6 +136,7 @@ impl TitleItem {
             Self::NewRun => "New run",
             Self::Daily => "Daily",
             Self::History => "History",
+            Self::Codex => "Codex",
             Self::Keys => "Keys",
             Self::Options => "Options",
             Self::Quit => "Quit",
@@ -138,6 +149,7 @@ impl TitleItem {
             Self::NewRun => 'n',
             Self::Daily => 'd',
             Self::History => 'h',
+            Self::Codex => 'c',
             Self::Keys => '?',
             Self::Options => 'o',
             Self::Quit => 'q',
@@ -299,6 +311,10 @@ pub struct Play {
     history_changed: bool,
     /// The wall clock as the front end last gave it, in seconds since 1970.
     now_secs: Option<u64>,
+    /// The codex pages opened so far.
+    codex: crate::Codex,
+    /// The codex changed since the front end last saved it.
+    codex_changed: bool,
     /// The daily this run is, or is about to be once a role is picked.
     daily: Option<Daily>,
 }
@@ -345,6 +361,8 @@ impl Play {
             history_changed: false,
             now_secs: None,
             daily: None,
+            codex: crate::Codex::default(),
+            codex_changed: false,
         }
     }
 
@@ -390,6 +408,10 @@ impl Play {
             TitleItem::History => {
                 self.back = title;
                 self.mode = Mode::History { selected: 0 };
+            }
+            TitleItem::Codex => {
+                self.back = title;
+                self.mode = Mode::Codex { selected: 0 };
             }
             TitleItem::Keys => {
                 self.help_note = None;
@@ -576,6 +598,7 @@ impl Play {
             ),
             false,
         );
+        self.open_codex_pages();
         // A daily counts once a role is picked: started is started.
         if let Some(daily) = &mut self.daily {
             daily.practice = self.history.daily_started(daily.day);
@@ -600,11 +623,15 @@ impl Play {
             (self.keymap_changed, self.options, self.options_changed);
         let (picks_role, last) = (self.picks_role, self.game.role());
         let history = std::mem::take(&mut self.history);
-        let (history_changed, now_secs) = (self.history_changed, self.now_secs);
+        let codex = std::mem::take(&mut self.codex);
+        let (history_changed, now_secs, codex_changed) =
+            (self.history_changed, self.now_secs, self.codex_changed);
         *self = Self::new(seed);
         self.history = history;
         self.history_changed = history_changed;
         self.now_secs = now_secs;
+        self.codex = codex;
+        self.codex_changed = codex_changed;
         self.effects = effects;
         self.keymap = keymap;
         self.keymap_changed = keys_changed;
@@ -1122,6 +1149,11 @@ impl Play {
                     self.mode = Mode::History { selected: 0 };
                     return Flow::Continue;
                 }
+                if key == Key::Char('c') {
+                    self.back = Mode::PickRole { selected };
+                    self.mode = Mode::Codex { selected: 0 };
+                    return Flow::Continue;
+                }
                 if key == Key::Char('s') {
                     self.seed_entry.clear();
                     self.seed_note = None;
@@ -1150,6 +1182,25 @@ impl Play {
             }
             Mode::History { selected } => {
                 self.history_key(key, selected);
+                Flow::Continue
+            }
+            Mode::Codex { selected } => {
+                let last = crate::Page::all().len() - 1;
+                let command = self.keymap.command(key);
+                match (key, command) {
+                    (Key::Esc | Key::Char('q' | 'c'), _) => self.close_screen(),
+                    (Key::Up, _) | (_, Some(Command::Act(Action::Move(Dir::N)))) => {
+                        self.mode = Mode::Codex {
+                            selected: selected.saturating_sub(1),
+                        };
+                    }
+                    (Key::Down, _) | (_, Some(Command::Act(Action::Move(Dir::S)))) => {
+                        self.mode = Mode::Codex {
+                            selected: (selected + 1).min(last),
+                        };
+                    }
+                    _ => {}
+                }
                 Flow::Continue
             }
             Mode::Swap { cursor } => {
@@ -1221,6 +1272,37 @@ impl Play {
         let events = self.game.apply(action);
         self.log.record(&self.game, &events);
         self.effects.record(&self.game, &events);
+        self.open_codex_pages();
+    }
+
+    /// Opens the codex pages for what the player sees now, and says so in
+    /// the log the first time.
+    fn open_codex_pages(&mut self) {
+        let before = self.codex.open_count();
+        if self.codex.see(&self.game) {
+            self.codex_changed = true;
+            if before == 0 {
+                self.log.push(
+                    "A codex page opened: c reads what each bug and item does.".into(),
+                    false,
+                );
+            }
+        }
+    }
+
+    /// The codex pages opened so far.
+    pub const fn codex(&self) -> &crate::Codex {
+        &self.codex
+    }
+
+    /// Uses `codex` from now on, as loaded by the front end.
+    pub fn set_codex(&mut self, codex: crate::Codex) {
+        self.codex = codex;
+    }
+
+    /// The codex to save, once after pages open.
+    pub fn take_codex_change(&mut self) -> Option<String> {
+        std::mem::take(&mut self.codex_changed).then(|| self.codex.to_text())
     }
 
     /// The item being aimed, while choosing a direction.
@@ -1254,6 +1336,11 @@ impl Play {
             }
             Command::Options => {
                 self.mode = Mode::Options { selected: 0 };
+                Flow::Continue
+            }
+            Command::Codex => {
+                self.back = Mode::Play;
+                self.mode = Mode::Codex { selected: 0 };
                 Flow::Continue
             }
             Command::Help => {
@@ -2507,6 +2594,73 @@ mod tests {
     }
 
     /// Feature p45-title.
+    mod codex {
+        use super::*;
+        use crate::Page;
+
+        fn screen(play: &Play, w: u16, h: u16) -> ratatui::Terminal<ratatui::backend::TestBackend> {
+            let palette = crate::Palette::new(crate::ColorMode::TrueColor);
+            let mut terminal =
+                ratatui::Terminal::new(ratatui::backend::TestBackend::new(w, h)).unwrap();
+            terminal
+                .draw(|f| f.render_widget(crate::GameView::of(play, palette), f.area()))
+                .unwrap();
+            terminal
+        }
+
+        /// Feature p5-codex: pages open as things come into sight (a role's
+        /// kit at once); `c` on the title, in the picker and in a run shows
+        /// them, `???` for the rest; the front end saves the pages once.
+        #[test]
+        fn the_codex_opens_as_you_see() {
+            let mut play = Play::titled(4);
+            play.key(Key::Char('c'), || unreachable!());
+            assert_eq!(play.mode(), Mode::Codex { selected: 0 });
+            let text = format!("{:?}", screen(&play, 80, 24).backend());
+            assert!(
+                text.contains("0/57 pages") && text.contains("???"),
+                "{text}"
+            );
+            play.key(Key::Esc, || unreachable!());
+            assert!(matches!(play.mode(), Mode::Title { .. }));
+            play.key(Key::Char('n'), || unreachable!());
+            play.key(Key::Char('c'), || unreachable!());
+            play.key(Key::Esc, || unreachable!());
+            assert_eq!(play.mode(), Mode::PickRole { selected: 0 });
+            assert_eq!(play.take_codex_change(), None, "nothing seen yet");
+            play.key(Key::Char('3'), || unreachable!());
+            assert!(play.codex().is_open(Page::Item(ItemKind::FireExtinguisher)));
+            let saved = play.take_codex_change().expect("the kit opened pages");
+            assert!(saved.contains("item:fire extinguisher"), "{saved}");
+            assert_eq!(play.take_codex_change(), None, "once");
+            // In a run, c opens it too; the fire extinguisher's page reads.
+            play.key(Key::Char('c'), || unreachable!());
+            let at = Page::all()
+                .iter()
+                .position(|p| *p == Page::Item(ItemKind::FireExtinguisher))
+                .unwrap();
+            for _ in 0..at {
+                play.key(Key::Down, || unreachable!());
+            }
+            assert_eq!(play.mode(), Mode::Codex { selected: at });
+            insta::assert_snapshot!("codex_page", screen(&play, 80, 24).backend());
+            play.key(Key::Esc, || unreachable!());
+            assert_eq!(play.mode(), Mode::Play);
+            // Kept across runs.
+            play.restart(5);
+            assert!(play.codex().is_open(Page::Item(ItemKind::FireExtinguisher)));
+            let narrow = format!(
+                "{:?}",
+                {
+                    play.key(Key::Char('c'), || unreachable!());
+                    screen(&play, 40, 10)
+                }
+                .backend()
+            );
+            assert!(narrow.contains("pages"), "{narrow}");
+        }
+    }
+
     mod daily {
         use super::*;
 
@@ -2769,7 +2923,7 @@ mod tests {
             assert_eq!(
                 play.mode(),
                 Mode::Title {
-                    selected: 5,
+                    selected: 6,
                     quit: true
                 }
             );
@@ -2782,7 +2936,7 @@ mod tests {
             assert_eq!(
                 play.mode(),
                 Mode::Title {
-                    selected: 4,
+                    selected: 5,
                     quit: true
                 }
             );
@@ -2791,7 +2945,7 @@ mod tests {
             assert_eq!(
                 play.mode(),
                 Mode::Title {
-                    selected: 5,
+                    selected: 6,
                     quit: true
                 }
             );
@@ -2801,7 +2955,7 @@ mod tests {
             assert_eq!(
                 play.mode(),
                 Mode::Title {
-                    selected: 3,
+                    selected: 4,
                     quit: true
                 }
             );
@@ -2900,12 +3054,12 @@ mod tests {
                     quit: false
                 }
             );
-            assert_eq!(TitleItem::menu(false).len(), 5);
+            assert_eq!(TitleItem::menu(false).len(), 6);
             play.key(Key::Up, || unreachable!());
             assert_eq!(
                 play.mode(),
                 Mode::Title {
-                    selected: 4,
+                    selected: 5,
                     quit: false
                 }
             );
