@@ -19,6 +19,7 @@ use crate::palette::Palette;
 use crate::play::{MenuPurpose, Mode, Play, PlaybackState, slot_letter};
 use crate::{floors, style, walls};
 
+mod board;
 mod panel;
 mod title;
 
@@ -62,6 +63,14 @@ pub struct GameView<'a> {
     codex: Option<&'a crate::Codex>,
     /// The severity level the next run starts at.
     next_severity: root_cause_core::Severity,
+    /// How the daily board knows the player, where there is a board.
+    seat: Option<&'a crate::play::Seat>,
+    /// The daily boards, newest day first.
+    boards: &'a [crate::DayBoard],
+    /// The board name being typed.
+    name_entry: &'a str,
+    /// Why the name typed was refused.
+    name_note: Option<&'a str>,
 }
 
 impl<'a> GameView<'a> {
@@ -85,6 +94,10 @@ impl<'a> GameView<'a> {
             daily: None,
             codex: None,
             next_severity: root_cause_core::Severity::Sev4,
+            seat: None,
+            boards: &[],
+            name_entry: "",
+            name_note: None,
         }
     }
 
@@ -108,6 +121,10 @@ impl<'a> GameView<'a> {
             daily: play.daily(),
             codex: Some(play.codex()),
             next_severity: play.severity(),
+            seat: play.seat(),
+            boards: play.boards(),
+            name_entry: play.name_entry(),
+            name_note: play.name_note(),
             ..Self::new(play.game(), {
                 let mut p = Palette::scheme(palette.mode, play.options().colors);
                 p.crafted &= play.options().look == Look::Crafted;
@@ -226,6 +243,16 @@ impl<'a> GameView<'a> {
                 " arrows pick a page, Esc goes back",
                 Style::new().fg(p.player).add_modifier(Modifier::BOLD),
             )
+        } else if let Mode::Board { .. } = self.mode {
+            Span::styled(
+                " arrows pick a run and a day: Enter watches it, Esc goes back",
+                Style::new().fg(p.player).add_modifier(Modifier::BOLD),
+            )
+        } else if let Mode::EnterName = self.mode {
+            Span::styled(
+                " type a name: Enter keeps it, Esc goes back",
+                Style::new().fg(p.player).add_modifier(Modifier::BOLD),
+            )
         } else if let Mode::History { .. } = self.mode {
             Span::styled(
                 " arrows pick a run: Enter watches it, s plays its seed, Esc goes back",
@@ -267,6 +294,8 @@ impl<'a> GameView<'a> {
                 | Mode::PickRole { .. }
                 | Mode::EnterSeed { .. }
                 | Mode::History { .. }
+                | Mode::Board { .. }
+                | Mode::EnterName
         ) || (matches!(self.mode, Mode::Codex { .. })
             && self.game.role().is_none());
         let line = if p.crafted && before_run {
@@ -2090,6 +2119,8 @@ impl GameView<'_> {
                 self.render_roles(selected, screen, buf);
             }
             Mode::History { selected } => self.render_history(selected, screen, buf),
+            Mode::Board { day, selected } => self.render_board(day, selected, screen, buf),
+            Mode::EnterName => self.render_name(screen, buf),
             Mode::Codex { selected } => self.render_codex(selected, screen, buf),
             Mode::Title { selected, quit } => self.render_title(selected, quit, screen, buf),
             _ => {}
@@ -2099,12 +2130,12 @@ impl GameView<'_> {
 
 /// The title menu's item under the pointer at `col`, `row` on a screen of
 /// `area`, as an index into [`TitleItem::menu`](crate::TitleItem::menu).
-pub fn title_item_at(area: Rect, col: u16, row: u16, quit: bool) -> Option<usize> {
+pub fn title_item_at(area: Rect, col: u16, row: u16, quit: bool, board: bool) -> Option<usize> {
     let screen = Rect {
         height: area.height.saturating_sub(1),
         ..area
     };
-    let (rows, left, right) = title::menu_rows(screen, quit);
+    let (rows, left, right) = title::menu_rows(screen, quit, board);
     if col < left || col >= right {
         return None;
     }
@@ -2120,6 +2151,7 @@ pub fn title_menu_rows(area: Rect) -> (Vec<u16>, u16, u16) {
             ..area
         },
         true,
+        false,
     )
 }
 

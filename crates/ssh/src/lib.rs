@@ -2,10 +2,12 @@
 
 mod backend;
 mod input;
+mod leaderboard;
 mod server;
 
 pub use backend::RemoteBackend;
 pub use input::{Decoder, Input, MOUSE_OFF, MOUSE_ON, decode};
+pub use leaderboard::{DAYS_SHOWN, Leaderboard};
 pub use server::{Connection, GameServer, player_id};
 
 use std::path::Path;

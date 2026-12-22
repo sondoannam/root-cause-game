@@ -1,4 +1,7 @@
 //! `root-cause-ssh [--listen ADDR] [--host-key PATH] [--seed CODE] [--data DIR]`
+//!
+//! With `--data DIR` (or `--leaderboard DIR`, the same) the server keeps
+//! each player's runs by their SSH key, and the daily board.
 
 use std::net::SocketAddr;
 use std::path::PathBuf;
@@ -25,7 +28,7 @@ fn parse(mut args: impl Iterator<Item = String>) -> Result<Args, String> {
         match arg.as_str() {
             "--listen" => out.listen = value()?.parse().map_err(|e| format!("--listen: {e}"))?,
             "--host-key" => out.host_key = PathBuf::from(value()?),
-            "--data" => out.data = Some(PathBuf::from(value()?)),
+            "--data" | "--leaderboard" => out.data = Some(PathBuf::from(value()?)),
             "--seed" => {
                 out.seed = Some(
                     root_cause_core::seed::parse(&value()?).map_err(|e| format!("--seed: {e}"))?,

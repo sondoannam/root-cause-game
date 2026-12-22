@@ -35,7 +35,9 @@ on the death or win screen watches the run that just ended (space pauses, `.`
 steps, `+` and `-` change the speed, `q` leaves). `h` on the title screen lists
 your last 200 runs (`history.jsonl` beside the keys, or the browser's storage)
 to watch one or play its seed again. The SSH server keeps each player's runs
-by their SSH key when started with `--data DIR`. `c` opens the codex: a page
+by their SSH key when started with `--data DIR`, and a daily board there: pick
+a name the first time, and your first daily each day is ranked once the server
+has replayed it (`b` on the title shows the board and plays its runs). `c` opens the codex: a page
 for each bug and item, opened the first time you see one.
 
 Winning a run opens a harder severity: SEV3 adds a quarter more bugs, SEV2

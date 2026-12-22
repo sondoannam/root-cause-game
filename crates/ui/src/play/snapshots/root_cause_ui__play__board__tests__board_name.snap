@@ -1,0 +1,18 @@
+---
+source: crates/ui/src/play/board.rs
+expression: draw(&play).backend()
+---
+"╭─ DAILY BOARD ────────────────────────────────────────────────────────────────╮"
+"│ Pick a name for the daily board                                              │"
+"│ 3 to 16 letters and digits. It stays with your SSH key.                      │"
+"│                                                                              │"
+"│  > an-a_                                                                     │"
+"│ '-' can't be in a name: letters and digits only.                             │"
+"│                                                                              │"
+"│                                                                              │"
+"│                                                                              │"
+"│                                                                              │"
+"│                                                                              │"
+"│                                                                              │"
+"╰──────────────────────────────────────────────────────────────────────────────╯"
+" seed 0000-0005 │ type a name: Enter keeps it, Esc goes back                    "

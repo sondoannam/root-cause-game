@@ -556,7 +556,7 @@
         "A forged result fails the replay check",
         "Output to a slow client is bounded"
       ],
-      "passes": false
+      "passes": true
     }
   ]
 }

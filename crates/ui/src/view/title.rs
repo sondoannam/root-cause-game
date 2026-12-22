@@ -91,8 +91,8 @@ fn lead(area: Rect, rows: u16) -> u16 {
 
 /// Where the title screen puts each menu item on a screen of `area`: the
 /// row of each, and the columns they span.
-pub(super) fn menu_rows(area: Rect, quit: bool) -> (Vec<u16>, u16, u16) {
-    let menu = TitleItem::menu(quit);
+pub(super) fn menu_rows(area: Rect, quit: bool, board: bool) -> (Vec<u16>, u16, u16) {
+    let menu = TitleItem::menu(quit, board);
     let rows = u16::try_from(menu.len()).unwrap_or(0);
     let lead = lead(area, rows);
     let block = lead + rows;
@@ -123,7 +123,8 @@ impl GameView<'_> {
                 buf,
             );
         }
-        let (rows, left, right) = menu_rows(area, quit);
+        let board = self.seat.is_some();
+        let (rows, left, right) = menu_rows(area, quit, board);
         let Some(&first) = rows.first() else { return };
         let width = right - left;
         let center = |text_width: u16| area.x + area.width.saturating_sub(text_width) / 2;
@@ -166,7 +167,7 @@ impl GameView<'_> {
             clear_row(buf, y, center(w).saturating_sub(1), w + 2);
             Line::styled(text, name).render(Rect::new(center(w), y, w, 1), buf);
         }
-        for ((y, item), i) in rows.iter().zip(TitleItem::menu(quit)).zip(0..) {
+        for ((y, item), i) in rows.iter().zip(TitleItem::menu(quit, board)).zip(0..) {
             // A screen too short for the whole menu shows what fits.
             if *y >= area.bottom() {
                 continue;
@@ -203,10 +204,14 @@ mod tests {
 
     #[test]
     fn menu_rows_fit_small_screens() {
-        for (w, h) in [(40, 10), (80, 10), (80, 11), (80, 24), (120, 40)] {
+        for (w, h) in [(40, 10), (80, 10), (80, 11), (80, 14), (80, 24), (120, 40)] {
             let area = Rect::new(0, 0, w, h);
-            let (rows, left, right) = menu_rows(area, true);
+            let (rows, left, right) = menu_rows(area, true, false);
             assert_eq!(rows.len(), 7);
+            assert!(rows.iter().all(|y| *y < h - 1), "{w}x{h}");
+            let (rows, _, _) = menu_rows(area, true, true);
+            assert_eq!(rows.len(), 8, "with the board");
+            assert!(rows.iter().all(|y| *y < h - 1), "{w}x{h} with the board");
             assert!(rows.iter().all(|y| *y < h - 1), "{w}x{h}");
             assert!(right <= w && left < right);
         }

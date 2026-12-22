@@ -1,0 +1,18 @@
+---
+source: crates/ui/src/play/board.rs
+expression: draw(&play).backend()
+---
+"╭─ DAILY BOARD ────────────────────────────────────────────────────────────────╮"
+"│ 2024-10-03: 2 runs                                                           │"
+"│    1. bo               won   depth 8  Backend   1073 turns   25,227          │"
+"│    2. ana              died  depth 8  SRE        568 turns   10,600          │"
+"│                                                                              │"
+"│ ana: killed by Heisenbug at depth 8; Enter watches it                        │"
+"│                                                                              │"
+"│                                                                              │"
+"│                                                                              │"
+"│                                                                              │"
+"│                                                                              │"
+"│                                                                              │"
+"╰──────────────────────────────────────────────────────────────────────────────╯"
+" seed 0000-0005 │ arrows pick a run and a day: Enter watches it, Esc goes back  "
