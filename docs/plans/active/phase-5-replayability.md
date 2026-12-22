@@ -175,6 +175,20 @@ One PR per feature, as in phase 4.
   seven items. Tested: every page has words and its own id; saving keeps
   unknown pages; a recorded run opens the bugs it meets; the screen on the
   title, the picker and in a run.
+- [x] `p5-severity`: `core::severity` has SEV4 (the game as before) to
+  SEV1, each adding its rule to the ones below: SEV3 a threat budget a
+  quarter larger, SEV2 no heal on a new depth and out-of-depth bugs twice
+  as often, SEV1 a Root Cause that takes four fixes and summons one more
+  symptom each time. The level is part of the game from its first turn, so
+  it is in the replay (a `severity` line, left out at SEV4 so older replays
+  still read) and in the history. Winning a level opens the next (the
+  history keeps the highest won); left and right in the picker choose
+  among the open ones, and the daily is always SEV4. The level shows in the
+  picker, on the status line and on the end screens when it is not SEV4,
+  and as a history column. Bot over 1,000 seeds per role and level (wins
+  of 4,000): SEV4 216 (5.4%), SEV3 65 (1.6%), SEV2 9 (0.2%), SEV1 1
+  (0.03%). Tested: a rule test per level; the golden replays, all SEV4,
+  still end the same; wins open the next level; the daily stays SEV4.
 
 ## Decisions
 
@@ -185,6 +199,9 @@ One PR per feature, as in phase 4.
   is `0`, `I` and `L` are `1`. A code typed from a screenshot always works.
   Digits alone are a plain seed number, except exactly eight digits, which
   are a code typed without its dash (`00000019` is `0000-0019`).
+- 2026-12-22: at SEV2 only the small heal on each new depth goes; the full
+  heal on reaching the Root Cause stays, so the last fight still starts
+  whole. The owner can change this.
 - 2026-12-22: the title menu built in phase 4.5 gets Daily, History and
   Codex items as those features land.
 

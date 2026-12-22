@@ -6,7 +6,7 @@
 
 use std::collections::VecDeque;
 
-use root_cause_core::{Game, Outcome, Replay, Score, seed};
+use root_cause_core::{Game, Outcome, Replay, Score, Severity, seed};
 use serde::{Deserialize, Serialize};
 
 /// Runs kept; the oldest goes when one more is added.
@@ -55,7 +55,7 @@ impl RunRecord {
             date,
             seed: seed::label(game.seed()),
             role: game.role().map(|r| r.name().to_string()),
-            severity: "SEV4".into(),
+            severity: game.severity().name().into(),
             won: score.won,
             depth: game.depth(),
             killer: match outcome {
@@ -116,12 +116,21 @@ struct DailyMark {
     daily_started: u64,
 }
 
+/// A line naming the hardest severity level won, kept apart from the runs
+/// so it outlives them.
+#[derive(Serialize, Deserialize)]
+struct SeverityMark {
+    severity_won: String,
+}
+
 /// The last [`HISTORY_LEN`] finished runs, oldest first, and the days whose
 /// daily dungeon has been started.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct History {
     runs: VecDeque<RunRecord>,
     dailies: std::collections::BTreeSet<u64>,
+    /// The hardest level won, if any.
+    won: Option<Severity>,
 }
 
 impl History {
@@ -135,6 +144,11 @@ impl History {
                 history.push(run);
             } else if let Ok(mark) = serde_json::from_str::<DailyMark>(line) {
                 history.mark_daily(mark.daily_started);
+            } else if let Some(level) = serde_json::from_str::<SeverityMark>(line)
+                .ok()
+                .and_then(|m| Severity::parse(&m.severity_won))
+            {
+                history.mark_won(level);
             } else {
                 skipped += 1;
             }
@@ -145,6 +159,14 @@ impl History {
     /// The history as text, one JSON line per run.
     pub fn to_text(&self) -> String {
         let mut out = String::new();
+        if let Some(level) = self.won
+            && let Ok(line) = serde_json::to_string(&SeverityMark {
+                severity_won: level.name().into(),
+            })
+        {
+            out.push_str(&line);
+            out.push('\n');
+        }
         for day in &self.dailies {
             if let Ok(line) = serde_json::to_string(&DailyMark {
                 daily_started: *day,
@@ -163,8 +185,23 @@ impl History {
         out
     }
 
+    /// Notes a win at `level`.
+    pub fn mark_won(&mut self, level: Severity) {
+        self.won = self.won.max(Some(level));
+    }
+
+    /// The hardest level open to play: the one after the hardest won.
+    pub fn unlocked(&self) -> Severity {
+        self.won.map_or(Severity::Sev4, |w| w.next().unwrap_or(w))
+    }
+
     /// Adds a finished run, dropping the oldest past [`HISTORY_LEN`].
     pub fn push(&mut self, run: RunRecord) {
+        if run.won
+            && let Some(level) = Severity::parse(&run.severity)
+        {
+            self.mark_won(level);
+        }
         if self.runs.len() == HISTORY_LEN {
             self.runs.pop_front();
         }
@@ -240,7 +277,7 @@ mod tests {
             history.push(record(n));
         }
         let text = history.to_text();
-        assert_eq!(text.lines().count(), 5);
+        assert_eq!(text.lines().count(), 6, "five runs and the level won");
         assert_eq!(History::parse(&text), (history, 0));
     }
 
@@ -266,6 +303,32 @@ mod tests {
         assert!(
             history.daily_started(20_809) && !history.daily_started(0),
             "old days go"
+        );
+    }
+
+    /// Feature p5-severity: a win opens the next level, and the record of
+    /// it outlives the runs.
+    #[test]
+    fn wins_open_the_next_level() {
+        let mut history = History::default();
+        assert_eq!(history.unlocked(), Severity::Sev4);
+        history.push(record(1)); // a loss
+        assert_eq!(history.unlocked(), Severity::Sev4);
+        history.push(record(2)); // a win at SEV4
+        assert_eq!(history.unlocked(), Severity::Sev3);
+        let mut hard = record(4);
+        hard.severity = "SEV1".into();
+        history.push(hard);
+        assert_eq!(history.unlocked(), Severity::Sev1);
+        for n in 0..HISTORY_LEN as u64 {
+            history.push(record(2 * n + 1));
+        }
+        let (back, skipped) = History::parse(&history.to_text());
+        assert_eq!(skipped, 0);
+        assert_eq!(
+            back.unlocked(),
+            Severity::Sev1,
+            "kept after the run is gone"
         );
     }
 

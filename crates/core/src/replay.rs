@@ -18,7 +18,7 @@
 
 use std::fmt;
 
-use crate::{Action, Dir, Game, Pos, RULES_VERSION, Role, seed};
+use crate::{Action, Dir, Game, Pos, RULES_VERSION, Role, Severity, seed};
 
 /// The first line of every replay; the number is the format's version.
 const MAGIC: &str = "root-cause replay 1";
@@ -35,6 +35,8 @@ pub struct Replay {
     pub seed: u64,
     /// The role picked, if any.
     pub role: Option<Role>,
+    /// The severity level; a file without one is SEV4.
+    pub severity: Severity,
     /// Every action handed to the game, in order.
     pub actions: Vec<Action>,
 }
@@ -80,8 +82,8 @@ impl Replay {
             });
         }
         Ok(match self.role {
-            Some(role) => Game::new_run_as(self.seed, role),
-            None => Game::new_run(self.seed),
+            Some(role) => Game::new_run_as_at(self.seed, role, self.severity),
+            None => Game::new_run_at(self.seed, self.severity),
         })
     }
 
@@ -104,6 +106,9 @@ impl Replay {
         if let Some(role) = self.role {
             out.push_str(&format!("role {}\n", role.name()));
         }
+        if self.severity != Severity::Sev4 {
+            out.push_str(&format!("severity {}\n", self.severity.name()));
+        }
         out.push_str("actions\n");
         for line in self.actions.chunks(PER_LINE) {
             let words: Vec<String> = line.iter().map(|a| word(*a)).collect();
@@ -123,6 +128,7 @@ impl Replay {
             None => return Err(bad(1, "empty")),
         }
         let (mut rules, mut run_seed, mut role) = (None, None, None);
+        let mut severity = Severity::Sev4;
         let mut actions = Vec::new();
         let mut in_actions = false;
         for (n, line) in lines {
@@ -152,6 +158,10 @@ impl Replay {
                             .ok_or_else(|| bad(n, &format!("no role called '{value}'")))?,
                     );
                 }
+                "severity" => {
+                    severity = Severity::parse(value)
+                        .ok_or_else(|| bad(n, &format!("no severity called '{value}'")))?;
+                }
                 "actions" if value.is_empty() => in_actions = true,
                 "actions" => return Err(bad(n, "nothing may follow 'actions' on its line")),
                 // Unknown lines would change the game in a way this build
@@ -166,6 +176,7 @@ impl Replay {
             rules: rules.ok_or_else(|| bad(2, "no rules version"))?,
             seed: run_seed.ok_or_else(|| bad(3, "no seed"))?,
             role,
+            severity,
             actions,
         })
     }
@@ -316,6 +327,7 @@ mod tests {
             rules: RULES_VERSION,
             seed: seed::parse("KQ3M-7XTA").unwrap(),
             role: Some(Role::Sre),
+            severity: Severity::Sev4,
             actions: every_kind().repeat(3),
         };
         let text = replay.to_text();
@@ -329,12 +341,20 @@ mod tests {
         let bare = Replay {
             role: None,
             actions: Vec::new(),
-            ..replay
+            ..replay.clone()
         };
         assert_eq!(
             Replay::parse(&bare.to_text().replace('\n', "\r\n")),
             Ok(bare)
         );
+        // A harder level is written down; SEV4 is left out.
+        let hard = Replay {
+            severity: Severity::Sev2,
+            ..replay
+        };
+        let text = hard.to_text();
+        assert!(text.contains("role SRE\nseverity SEV2\nactions"), "{text}");
+        assert_eq!(Replay::parse(&text), Ok(hard));
     }
 
     #[test]
@@ -377,6 +397,7 @@ mod tests {
             rules: RULES_VERSION - 1,
             seed: 7,
             role: None,
+            severity: Severity::Sev4,
             actions: vec![Action::Wait],
         };
         let refused = replay.start().unwrap_err();

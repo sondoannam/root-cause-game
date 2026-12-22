@@ -26,6 +26,10 @@ kill.
 Examples: dying on depth 4 with 12 kills is 5,200. Winning in 1,073 turns
 with 20 kills and the three fixes is 8,000 + 2,000 + 6,000 + 8,927 = 24,927.
 
+At SEV1 the Root Cause takes four fixes, so a win there scores 2,000 more.
+The history shows each run's severity beside its score, and the daily
+leaderboard is always SEV4.
+
 ## Changing it
 
 The formula is part of what players compare, so a change to it is an owner

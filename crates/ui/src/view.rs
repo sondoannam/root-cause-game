@@ -60,6 +60,8 @@ pub struct GameView<'a> {
     daily: Option<crate::Daily>,
     /// The codex pages opened so far.
     codex: Option<&'a crate::Codex>,
+    /// The severity level the next run starts at.
+    next_severity: root_cause_core::Severity,
 }
 
 impl<'a> GameView<'a> {
@@ -82,6 +84,7 @@ impl<'a> GameView<'a> {
             history: None,
             daily: None,
             codex: None,
+            next_severity: root_cause_core::Severity::Sev4,
         }
     }
 
@@ -104,6 +107,7 @@ impl<'a> GameView<'a> {
             history: Some(play.history()),
             daily: play.daily(),
             codex: Some(play.codex()),
+            next_severity: play.severity(),
             ..Self::new(play.game(), {
                 let mut p = Palette::scheme(palette.mode, play.options().colors);
                 p.crafted &= play.options().look == Look::Crafted;
@@ -740,6 +744,12 @@ impl<'a> GameView<'a> {
                 Style::new().fg(p.item),
             ));
         }
+        if game.severity() != root_cause_core::Severity::Sev4 {
+            lines.push(Line::styled(
+                format!("{}: {}", game.severity(), game.severity().rule()),
+                Style::new().fg(p.danger),
+            ));
+        }
         let next = if self.playback.is_some() {
             "q leaves the replay"
         } else if game.is_replayable() {
@@ -918,10 +928,14 @@ impl<'a> GameView<'a> {
     /// What the status line says about the seed: its code, or that this is
     /// the daily, and whether it counts.
     fn seed_segment(&self) -> String {
-        match self.daily {
+        let seed = match self.daily {
             Some(d) if d.practice => format!("daily {} practice", day_label(d.day)),
             Some(d) => format!("daily {}", day_label(d.day)),
             None => format!("seed {}", seed::label(self.game.seed())),
+        };
+        match self.game.severity() {
+            root_cause_core::Severity::Sev4 => seed,
+            level => format!("{level} {seed}"),
         }
     }
 
@@ -981,8 +995,9 @@ impl<'a> GameView<'a> {
                 run.seed.clone()
             };
             let text = format!(
-                " {}  {result}  depth {}  {:<8} {:>5} turns  {:>7}  {}",
+                " {}  {result} {}  depth {}  {:<8} {:>5} turns  {:>7}  {}",
                 run.day(),
+                run.severity,
                 run.depth,
                 run.role.as_deref().unwrap_or("-"),
                 run.turns,
@@ -1134,6 +1149,22 @@ impl<'a> GameView<'a> {
                 )
                 .into_iter()
                 .map(|l| Line::styled(l, Style::new().fg(p.dim))),
+            );
+        }
+        if self.daily.is_none()
+            && self
+                .history
+                .is_some_and(|h| h.unlocked() > root_cause_core::Severity::Sev4)
+        {
+            let level = self.next_severity;
+            lines.extend(
+                wrap_words(
+                    &format!("severity {level}: {}  (left/right change it)", level.rule()),
+                    width,
+                    0,
+                )
+                .into_iter()
+                .map(|l| Line::styled(l, Style::new().fg(p.danger))),
             );
         }
         if let Some(note) = self.seed_note {
@@ -1374,7 +1405,7 @@ impl<'a> GameView<'a> {
             lines.push(Line::styled("no bugs", Style::new().fg(p.dim)));
         }
         for (id, bug) in bugs {
-            let max = bug.kind.stats().max_hp;
+            let max = bug.kind.stats().max_hp.max(bug.hp);
             lines.push(Line::from(vec![
                 Span::styled(
                     format!("{} ", glyph_of(bug.kind)),
@@ -2207,7 +2238,7 @@ pub fn describe_tile(game: &Game, at: Pos) -> String {
                         ""
                     },
                     e.hp,
-                    kind.stats().max_hp,
+                    kind.stats().max_hp.max(e.hp),
                 )
             }
         });
