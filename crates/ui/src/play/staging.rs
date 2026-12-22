@@ -254,7 +254,7 @@ impl Play {
                 Some(l) => format!("{}, {l}, Enter throws it", key(Binding::Throw)),
                 None => format!("{} on malware picks it up", key(Binding::PickUp)),
             },
-            Lesson::Stairs => format!("press {} twice to leave", key(Binding::Descend)),
+            Lesson::Stairs => format!("{} twice to leave", key(Binding::Descend)),
         })
     }
 }
@@ -507,6 +507,31 @@ mod tests {
             Dir::SE => 'n',
             Dir::SW => 'b',
         })
+    }
+
+    #[test]
+    fn a_long_key_name_still_fits_the_hint_on_a_narrow_screen() {
+        let mut map = crate::keymap::Keymap::default();
+        map.bind(Binding::Descend, Key::Backspace).unwrap();
+        let mut play = offered();
+        play.set_keymap(map);
+        press(&mut play, Key::Enter);
+        let coach = play.staging.as_mut().unwrap();
+        coach.lesson = Lesson::Stairs;
+        coach.turns = STALL_TURNS;
+        let hint = play.staging_hint().unwrap();
+        assert_eq!(hint, "backspace twice to leave");
+        assert!(narrow_screen(&play).contains(&hint), "fits beside health");
+        // Too long to sit beside health: health gives way to it.
+        let mut map = crate::keymap::Keymap::default();
+        map.bind(Binding::PickUp, Key::Backspace).unwrap();
+        play.set_keymap(map);
+        play.staging.as_mut().unwrap().lesson = Lesson::Package;
+        let hint = play.staging_hint().unwrap();
+        assert_eq!(hint, "backspace on the hotfix picks it up");
+        let narrow = narrow_screen(&play);
+        assert!(narrow.contains(&hint), "the whole hint: {narrow:?}");
+        assert!(!narrow.contains("HP"), "{narrow:?}");
     }
 
     /// Feature p6-staging: a new player who presses only the keys the offer

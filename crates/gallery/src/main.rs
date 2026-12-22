@@ -146,6 +146,8 @@ fn scenes() -> Vec<(&'static str, Scene)> {
 fn start(seed: u64, role_key: char, depth: u32) -> Play {
     let mut play = Play::choosing(seed);
     play.key(Key::Char(role_key), || 0);
+    // A first run offers staging; the shots start at the incident itself.
+    play.key(Key::Char('s'), || 0);
     let options = Options {
         motion: Motion::Still,
         ..Options::default()

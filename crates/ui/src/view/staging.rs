@@ -26,11 +26,13 @@ impl GameView<'_> {
                 Style::new().fg(p.player).add_modifier(Modifier::BOLD),
             ),
         ];
+        // How to move comes before the long description, so a 10-row screen
+        // still shows it.
         for text in [
+            "Move with the arrows or hjkl. Walk into a bug to hit it.",
             "Staging is a quiet floor before the incident: about two minutes that \
              show how to move, fight, use a package and throw one. Dying there costs \
              nothing; its stairs start your run.",
-            "Move with the arrows or hjkl. Walk into a bug to hit it.",
         ] {
             lines.push(Line::raw(""));
             lines.extend(
