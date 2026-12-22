@@ -1044,11 +1044,15 @@ impl Play {
                     self.log.push("You stop.".into(), false);
                     return Flow::Continue;
                 }
-                // The picker and the staging offer wait for a key: a click
-                // would start a run without the role picked.
+                // The picker, the staging offer and the sharing question
+                // wait for a key: a click would start a run without the
+                // role picked, or skip the question.
                 if matches!(
                     self.mode,
-                    Mode::PickRole { .. } | Mode::EnterSeed { .. } | Mode::OfferStaging { .. }
+                    Mode::PickRole { .. }
+                        | Mode::EnterSeed { .. }
+                        | Mode::OfferStaging { .. }
+                        | Mode::AskShare { .. }
                 ) {
                     return Flow::Continue;
                 }

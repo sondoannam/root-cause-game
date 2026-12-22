@@ -108,6 +108,17 @@ mod tests {
             .draw(|f| f.render_widget(crate::GameView::of(&play, palette), f.area()))
             .unwrap();
         insta::assert_snapshot!("ask_share", terminal.backend());
+        let click = crate::Mouse {
+            col: 5,
+            row: 5,
+            kind: crate::MouseKind::Clicked,
+        };
+        play.mouse(click, ratatui::layout::Rect::new(0, 0, 80, 24));
+        assert_eq!(
+            play.mode(),
+            Mode::AskShare { next_seed: 8 },
+            "a click waits"
+        );
         play.key(Key::Char('q'), || 9);
         assert_eq!(play.mode(), Mode::AskShare { next_seed: 8 }, "only y or n");
         play.key(Key::Char('n'), || 9);
