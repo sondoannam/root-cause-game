@@ -682,9 +682,11 @@ impl<'a> GameView<'a> {
             outer
         };
         // The trace fits what is inside, footer and all, and the daily's
-        // line under it when there is one.
+        // and the severity's lines under it when there are.
+        let below = u16::from(self.daily.is_some())
+            + u16::from(game.severity() != root_cause_core::Severity::Sev4);
         let room = Rect {
-            height: (inner.height + 1).saturating_sub(u16::from(self.daily.is_some())),
+            height: (inner.height + 1).saturating_sub(below),
             ..inner
         };
         let (turn, depth) = (game.turn(), game.depth());
@@ -933,7 +935,15 @@ impl<'a> GameView<'a> {
             Some(d) => format!("daily {}", day_label(d.day)),
             None => format!("seed {}", seed::label(self.game.seed())),
         };
-        match self.game.severity() {
+        // Before a run, the level it will start at; in one, its own.
+        let level = if self.daily.is_some() {
+            root_cause_core::Severity::Sev4
+        } else if matches!(self.mode, Mode::PickRole { .. } | Mode::EnterSeed { .. }) {
+            self.next_severity
+        } else {
+            self.game.severity()
+        };
+        match level {
             root_cause_core::Severity::Sev4 => seed,
             level => format!("{level} {seed}"),
         }
@@ -1405,7 +1415,7 @@ impl<'a> GameView<'a> {
             lines.push(Line::styled("no bugs", Style::new().fg(p.dim)));
         }
         for (id, bug) in bugs {
-            let max = bug.kind.stats().max_hp.max(bug.hp);
+            let max = self.game.max_hp_of(bug.kind).max(bug.hp);
             lines.push(Line::from(vec![
                 Span::styled(
                     format!("{} ", glyph_of(bug.kind)),
@@ -2238,7 +2248,7 @@ pub fn describe_tile(game: &Game, at: Pos) -> String {
                         ""
                     },
                     e.hp,
-                    kind.stats().max_hp.max(e.hp),
+                    game.max_hp_of(kind).max(e.hp),
                 )
             }
         });

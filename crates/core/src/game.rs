@@ -1297,6 +1297,16 @@ impl Game {
         self.severity
     }
 
+    /// The most health a bug of `kind` has in this run: the Root Cause
+    /// takes more fixes at SEV1.
+    pub fn max_hp_of(&self, kind: Kind) -> i32 {
+        if kind == Kind::RootCause {
+            self.severity.boss_fixes(BOSS_FIXES)
+        } else {
+            kind.stats().max_hp
+        }
+    }
+
     /// Whether [`Game::replay`] has a replay to give.
     pub const fn is_replayable(&self) -> bool {
         self.replayable
@@ -2364,7 +2374,7 @@ impl Game {
                     let max = if id == self.player {
                         self.player_max_hp()
                     } else {
-                        self.entities[id].kind.stats().max_hp
+                        self.max_hp_of(self.entities[id].kind)
                     };
                     self.entities[id].hp = max;
                 }
@@ -4115,6 +4125,13 @@ mod tests {
         to_the_bottom(&mut game);
         let (id, _) = game.boss().expect("a boss");
         assert_eq!(game.entities[id].hp, BOSS_FIXES + 1);
+        // A Hotfix thrown on it restores all four, not three.
+        game.entities[id].hp = 1;
+        let at = game.entities[id].pos;
+        game.install(PackageKind::Hotfix, &[id], at, &mut Vec::new());
+        assert_eq!(game.entities[id].hp, BOSS_FIXES + 1);
+        assert_eq!(game.max_hp_of(Kind::RootCause), BOSS_FIXES + 1);
+        assert_eq!(Game::new_run(1).max_hp_of(Kind::RootCause), BOSS_FIXES);
         wait_for_boss(&mut game, |s| matches!(s, BossState::Summoning(_)));
         assert_eq!(game.summon_spots().len(), SYMPTOMS + 1);
     }

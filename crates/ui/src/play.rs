@@ -2675,6 +2675,44 @@ mod tests {
             play.key(Key::Char('1'), || unreachable!());
             assert_eq!(play.game().severity(), Severity::Sev4);
         }
+
+        /// Everything on a screen of `w` x `h`, row after row.
+        fn all_text(play: &Play, w: u16, h: u16) -> String {
+            let palette = crate::Palette::new(crate::ColorMode::TrueColor);
+            let mut terminal =
+                ratatui::Terminal::new(ratatui::backend::TestBackend::new(w, h)).unwrap();
+            terminal
+                .draw(|f| f.render_widget(crate::GameView::of(play, palette), f.area()))
+                .unwrap();
+            let buf = terminal.backend().buffer().clone();
+            (0..h)
+                .map(|y| (0..w).map(|x| buf[(x, y)].symbol()).collect::<String>() + "\n")
+                .collect()
+        }
+
+        /// The picker's status line shows the level picked for the next
+        /// run, and a harder run's end screen keeps its footer.
+        #[test]
+        fn the_level_shows_where_it_should() {
+            let mut play = Play::choosing(3);
+            play.history.mark_won(Severity::Sev4);
+            play.key(Key::Right, || unreachable!());
+            let status = all_text(&play, 100, 24);
+            let last = status.lines().last().unwrap();
+            assert!(last.contains("SEV3 seed"), "{last}");
+            // A SEV3 death, with a long trace, at 80x24.
+            let golden = include_str!("../../sim/golden/0000-0007-none.rcr");
+            let mut replay = root_cause_core::Replay::parse(golden).unwrap();
+            replay.severity = Severity::Sev3;
+            play.game = replay.play_out().unwrap();
+            while !play.game.is_over() {
+                play.game.apply(Action::Wait);
+            }
+            play.mode = Mode::Play;
+            let text = all_text(&play, 80, 24);
+            assert!(text.contains("SEV3:"), "{text}");
+            assert!(text.contains("seed 0000-0007"), "{text}");
+        }
     }
 
     mod codex {
