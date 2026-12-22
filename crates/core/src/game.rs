@@ -659,6 +659,7 @@ impl Game {
     /// Test support: puts a sleeping `kind` at `at` that freezes while
     /// watched, out of depth if asked.
     pub fn put_bug(&mut self, kind: Kind, at: Pos, out_of_depth: bool) -> EntityId {
+        self.replayable = false;
         let mut bug = Entity::new(kind, at, Ai::Heisen);
         bug.asleep = true;
         bug.out_of_depth = out_of_depth;
@@ -667,6 +668,7 @@ impl Game {
 
     /// Test support: wakes the bug `id`, as a noise would.
     pub fn wake(&mut self, id: EntityId) {
+        self.replayable = false;
         if let Some(e) = self.entities.get_mut(id) {
             e.asleep = false;
         }
@@ -842,6 +844,13 @@ pub struct Game {
     /// Where the player stood and their hit points at the end of the last
     /// few turns on this depth, oldest first, for Rollback.
     trail: std::collections::VecDeque<(Pos, i32)>,
+    /// Every action handed to [`Game::apply`] while the run was not over,
+    /// for its replay.
+    actions: Vec<Action>,
+    /// Whether the run is its seed and its actions alone: true from
+    /// [`Game::new_run`], false for hand-made maps and after test support
+    /// or a tool changed it from outside.
+    replayable: bool,
 }
 
 impl Game {
@@ -891,6 +900,8 @@ impl Game {
             skill_cooldown: 0,
             retry: false,
             trail: std::collections::VecDeque::new(),
+            actions: Vec::new(),
+            replayable: false,
         };
         game.record(FrameKind::Boot);
         game.update_sight();
@@ -906,6 +917,7 @@ impl Game {
         game.spawn_bugs(&level);
         game.spawn_items(&level);
         game.put_some_to_sleep();
+        game.replayable = true;
         game
     }
 
@@ -1243,6 +1255,27 @@ impl Game {
     /// The run's seed.
     pub const fn seed(&self) -> u64 {
         self.seed
+    }
+
+    /// The run so far as a replay, or `None` when it is more than its seed
+    /// and its actions (a hand-made map, or changed by a tool or a test).
+    pub fn replay(&self) -> Option<crate::replay::Replay> {
+        self.replayable.then(|| crate::replay::Replay {
+            rules: crate::RULES_VERSION,
+            seed: self.seed,
+            role: self.role,
+            actions: self.actions.clone(),
+        })
+    }
+
+    /// Whether [`Game::replay`] has a replay to give.
+    pub const fn is_replayable(&self) -> bool {
+        self.replayable
+    }
+
+    /// How many actions the run has had.
+    pub fn actions_taken(&self) -> usize {
+        self.actions.len()
     }
 
     /// Turns completed.
@@ -1928,6 +1961,7 @@ impl Game {
         if self.is_over() {
             return events;
         }
+        self.actions.push(action);
         if !self.player_acts(action, &mut events) {
             return events;
         }
@@ -2557,6 +2591,7 @@ impl Game {
     /// player had walked to each staircase. For tests and tools; a run never
     /// calls it.
     pub fn skip_to(&mut self, depth: u32) -> Vec<Event> {
+        self.replayable = false;
         let mut events = Vec::new();
         while self.depth < depth.min(MAX_DEPTH) && !self.is_over() {
             self.descend(&mut events);

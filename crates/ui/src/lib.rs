@@ -25,7 +25,9 @@ pub use keymap::{Binding, Keymap, key_name};
 pub use log::{LOG_CAPACITY, Message, MessageLog};
 pub use options::{Look, Options, Scheme, Setting, Speed};
 pub use palette::{ColorMode, Palette};
-pub use play::{Flow, Goal, MenuPurpose, Mode, Play, TitleItem, slot_letter};
+pub use play::{
+    Flow, Goal, MenuPurpose, Mode, Play, PlaybackState, SPEEDS_MS, TitleItem, slot_letter,
+};
 pub use view::{
     GameView, LOG_ROWS, MIN_HEIGHT, MIN_WIDTH, SIDEBAR_MIN_WIDTH, SIDEBAR_WIDTH, describe_tile,
     tile_at,

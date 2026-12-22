@@ -1,10 +1,12 @@
-//! Local terminal front end: `root-cause [--seed CODE] [--keys FILE]`.
+//! Local terminal front end: `root-cause [--seed CODE] [--keys FILE]
+//! [--replay FILE]`.
 //!
 //! Keys changed on the help screen (`?`) are saved to a keys file and read
 //! back at the next start: `--keys FILE`, else `keys.conf` in
 //! `$XDG_CONFIG_HOME/root-cause`, `~/.config/root-cause` or, on Windows,
 //! `%APPDATA%\root-cause`. Options set on the options screen (`o`) go to
-//! `options.conf` in the same folder as the keys file.
+//! `options.conf` in the same folder as the keys file, and every finished
+//! run's replay to `replays/` there. `--replay FILE` watches one.
 
 use std::io;
 use std::path::{Path, PathBuf};
@@ -30,8 +32,18 @@ fn main() -> io::Result<()> {
         std::env::var("COLORTERM").ok().as_deref(),
         std::env::var("TERM").ok().as_deref(),
     );
-    let mut play = Play::titled(args.seed);
+    let mut play = match &args.replay {
+        Some(path) => watch(path).unwrap_or_else(|message| {
+            eprintln!("{message}");
+            std::process::exit(2);
+        }),
+        None => Play::titled(args.seed),
+    };
     let keys = args.keys.or_else(default_keys_file);
+    let replays = keys
+        .as_deref()
+        .and_then(Path::parent)
+        .map(|dir| dir.join("replays"));
     let options = keys.as_deref().map(options_file);
     // A file that could not be read is left as it is: saving over it would
     // lose whatever in it was still good.
@@ -40,6 +52,7 @@ fn main() -> io::Result<()> {
     let files = Files {
         keys: keys.as_deref(),
         options: options.as_deref(),
+        replays: replays.as_deref(),
     };
     ratatui::run(|terminal| {
         execute!(io::stdout(), EnableMouseCapture)?;
@@ -74,11 +87,57 @@ fn options_file(keys: &Path) -> PathBuf {
     }
 }
 
-/// Where the player's settings are saved, when there is anywhere.
+/// Where the player's settings and replays are saved, when there is
+/// anywhere.
 #[derive(Clone, Copy)]
 struct Files<'a> {
     keys: Option<&'a Path>,
     options: Option<&'a Path>,
+    replays: Option<&'a Path>,
+}
+
+/// A session watching the replay in the file at `path`.
+fn watch(path: &Path) -> Result<Play, String> {
+    let text = std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    root_cause_core::Replay::parse(&text)
+        .and_then(Play::watching)
+        .map_err(|e| format!("{}: {e}", path.display()))
+}
+
+/// Saves a finished run's replay in `dir`, named by when it ended, its
+/// seed and its role, and says in the log where.
+fn keep_replay(play: &mut Play, dir: Option<&Path>, replay: &root_cause_core::Replay) {
+    let Some(dir) = dir else {
+        play.note("This run's replay is not saved: there is no settings folder.".into());
+        return;
+    };
+    let secs = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs());
+    let role = replay.role.map_or("none", |r| r.name()).to_lowercase();
+    let name = format!(
+        "{secs}-{}-{role}.rcr",
+        root_cause_core::seed::label(replay.seed)
+    );
+    // Two sessions can finish the same seed and role in the same second:
+    // the second takes the next free name rather than replace the first.
+    let path = (1..)
+        .map(|n| match n {
+            1 => dir.join(&name),
+            n => dir.join(name.replace(".rcr", &format!("-{n}.rcr"))),
+        })
+        .find(|p| !p.exists())
+        .unwrap_or_else(|| dir.join(&name));
+    match save(&path, &replay.to_text()) {
+        Ok(()) => play.note(format!(
+            "Replay saved: {} (root-cause --replay FILE)",
+            path.display()
+        )),
+        Err(e) => play.note(format!(
+            "Could not save the replay to {}: {e}",
+            path.display()
+        )),
+    }
 }
 
 /// Uses the options in `path`, the way [`load_keys`] does.
@@ -128,8 +187,10 @@ fn save(path: &Path, text: &str) -> io::Result<()> {
     if let Some(dir) = path.parent().filter(|d| !d.as_os_str().is_empty()) {
         std::fs::create_dir_all(dir)?;
     }
+    // A part file of this process's own, so two sessions saving at once
+    // do not write into each other's.
     let mut part = path.as_os_str().to_owned();
-    part.push(".part");
+    part.push(format!(".{}.part", std::process::id()));
     std::fs::write(&part, text)?;
     std::fs::rename(&part, path)
 }
@@ -144,6 +205,9 @@ fn run(
     let now_ms = || u64::try_from(start.elapsed().as_millis()).unwrap_or(u64::MAX);
     loop {
         play.tick(now_ms());
+        if let Some(replay) = play.take_finished_run() {
+            keep_replay(&mut play, files.replays, &replay);
+        }
         terminal.draw(|frame| {
             let view = GameView::of(&play, palette);
             frame.render_widget(view, frame.area());
@@ -238,6 +302,7 @@ fn decode_mouse(mouse: MouseEvent) -> Option<Mouse> {
 struct Args {
     seed: u64,
     keys: Option<PathBuf>,
+    replay: Option<PathBuf>,
 }
 
 fn parse_args(mut args: impl Iterator<Item = String>) -> Result<Args, String> {
@@ -262,6 +327,7 @@ fn parse_args_or(
 ) -> Result<Args, String> {
     let mut seed = None;
     let mut keys = None;
+    let mut replay = None;
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "--seed" => {
@@ -270,8 +336,11 @@ fn parse_args_or(
                     Some(root_cause_core::seed::parse(&value).map_err(|e| format!("--seed: {e}"))?);
             }
             "--keys" => keys = Some(PathBuf::from(args.next().ok_or("--keys needs a file")?)),
+            "--replay" => {
+                replay = Some(PathBuf::from(args.next().ok_or("--replay needs a file")?));
+            }
             "-h" | "--help" => {
-                return Err("usage: root-cause [--seed CODE] [--keys FILE]\nkeys: ? lists them all and changes them, o sets motion, speed and colors; hjkl/yubn or arrows move, > descends, x explores, ; looks, . waits, q quits; the mouse shows what is under it and a click walks there".into());
+                return Err("usage: root-cause [--seed CODE] [--keys FILE] [--replay FILE]\nreplays: space pauses, . steps, + and - change the speed, q leaves\nkeys: ? lists them all and changes them, o sets motion, speed and colors; hjkl/yubn or arrows move, > descends, x explores, ; looks, . waits, q quits; the mouse shows what is under it and a click walks there".into());
             }
             other => return Err(format!("unknown argument: {other} (try --help)")),
         }
@@ -279,6 +348,7 @@ fn parse_args_or(
     Ok(Args {
         seed: seed.unwrap_or_else(default),
         keys,
+        replay,
     })
 }
 
@@ -314,7 +384,8 @@ mod tests {
             parse_args_or(args(&["--keys", "k.conf"]), || 1),
             Ok(Args {
                 seed: 1,
-                keys: Some(PathBuf::from("k.conf"))
+                keys: Some(PathBuf::from("k.conf")),
+                replay: None,
             })
         );
         assert!(seed(&["--keys"]).is_err());

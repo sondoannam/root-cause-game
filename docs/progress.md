@@ -3,6 +3,13 @@
 One entry per session, newest first, five lines at most: what changed, what was
 verified and how, what is next.
 
+## 2026-12-22: phase 5, replays
+
+- `p5-replay`: every run can be written as a replay and watched (pause,
+  step, speed); `r` on the end screens, `--replay FILE` in the terminal,
+  which also saves each finished run. Verified: four golden bot replays
+  play to their end, round trips, another rules version refused.
+
 ## 2026-12-22: phase 5, seeds
 
 - `p5-seeds`: seeds show as codes (`KQ3M-7XTA`, Crockford base 32, look-alikes

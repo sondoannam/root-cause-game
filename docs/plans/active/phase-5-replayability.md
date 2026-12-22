@@ -112,6 +112,19 @@ One PR per feature, as in phase 4.
   trips, look-alikes, the picker against a session started from the same
   seed (same map, same start), `--seed CODE`, and the prompt over SSH and
   in the browser smoke test.
+- [x] `p5-replay`: `core::replay` writes a run as text (format version,
+  rules version, seed code, role, then the actions as short words like
+  `mE`, `t2@12,5`) and reads it back, refusing unknown lines and another
+  rules version with a message that says which. `Game` keeps every action
+  it is handed, and says whether it is replayable (only runs from
+  `Game::new_run`; hand-made maps, `skip_to` and test support are not).
+  Watching (`ui::play::playback`): space pauses, `.` steps, `+` and `-`
+  change the speed (x1 to x16), `q` leaves; game keys and clicks do
+  nothing. The terminal saves every finished run to `replays/` beside the
+  keys file and plays one with `--replay FILE`; on every surface, `r` on
+  the death or win screen watches the run just ended. Golden replays: four
+  bot runs (two wins, two deaths, three roles) in `crates/sim/golden`, with
+  a README on recording them again; the sim gained `--record DIR`.
 
 ## Decisions
 
