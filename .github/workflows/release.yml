@@ -87,9 +87,11 @@ jobs:
       - name: brew style and brew audit
         run: |
           eval "$(/home/linuxbrew/.linuxbrew/bin/brew shellenv)"
-          brew style dist/root-cause.rb
+          # In a tap, so brew style uses the rules for formulae rather than
+          # those for Homebrew's own code.
           brew tap-new --no-git rootcause/check
           cp dist/root-cause.rb "$(brew --repository rootcause/check)/Formula/"
+          brew style rootcause/check/root-cause
           brew audit --strict --formula rootcause/check/root-cause
       - name: Scoop schema
         run: |
