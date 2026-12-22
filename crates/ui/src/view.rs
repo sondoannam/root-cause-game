@@ -286,6 +286,11 @@ impl<'a> GameView<'a> {
                 format!(" {name}: which direction? Esc cancels"),
                 Style::new().fg(p.player).add_modifier(Modifier::BOLD),
             )
+        } else if let Mode::AskShare { .. } = self.mode {
+            Span::styled(
+                " y shares run summaries, n does not",
+                Style::new().fg(p.player).add_modifier(Modifier::BOLD),
+            )
         } else if let Mode::OfferStaging { .. } = self.mode {
             Span::styled(
                 " Enter plays it, s skips",
@@ -2163,6 +2168,7 @@ impl GameView<'_> {
             Mode::Codex { selected } => self.render_codex(selected, screen, buf),
             Mode::Title { selected, quit } => self.render_title(selected, quit, screen, buf),
             Mode::OfferStaging { role } => self.render_offer(role, screen, buf),
+            Mode::AskShare { .. } => self.render_ask_share(screen, buf),
             _ => {}
         }
     }

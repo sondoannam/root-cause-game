@@ -10,6 +10,7 @@ use crate::options::{Options, Setting, Speed};
 
 mod board;
 mod playback;
+mod share;
 pub(crate) mod staging;
 pub use board::Seat;
 pub use playback::{PlaybackState, SPEEDS_MS};
@@ -95,6 +96,12 @@ pub enum Mode {
     Swap {
         /// The tile aimed at.
         cursor: Pos,
+    },
+    /// Asking, once after the first finished run, whether run summaries
+    /// may be shared: `y` or `n`, then a run from `next_seed`.
+    AskShare {
+        /// The seed the next run starts from.
+        next_seed: u64,
     },
     /// Moving a cursor to pick where to throw the item in a slot.
     Target {
@@ -383,6 +390,11 @@ pub struct Play {
     staging: Option<staging::Coach>,
     /// Whether the role picker was opened for staging, from the title.
     staging_wanted: bool,
+    /// Whether the front end keeps run summaries, so the game asks about
+    /// sharing them.
+    keeps_summaries: bool,
+    /// Whether the front end has had this run's summary.
+    summary_kept: bool,
 }
 
 /// A run of the daily dungeon.
@@ -437,6 +449,8 @@ impl Play {
             name_note: None,
             staging: None,
             staging_wanted: false,
+            keeps_summaries: false,
+            summary_kept: false,
         }
     }
 
@@ -749,6 +763,7 @@ impl Play {
         let (keys_changed, options, options_changed) =
             (self.keymap_changed, self.options, self.options_changed);
         let (picks_role, last) = (self.picks_role, self.game.role());
+        let keeps_summaries = self.keeps_summaries;
         let history = std::mem::take(&mut self.history);
         let codex = std::mem::take(&mut self.codex);
         let (seat, boards) = (self.seat.take(), std::mem::take(&mut self.boards));
@@ -772,6 +787,7 @@ impl Play {
         self.keymap_changed = keys_changed;
         self.options = options;
         self.options_changed = options_changed;
+        self.keeps_summaries = keeps_summaries;
         if picks_role {
             self.picks_role = true;
             let selected = last
@@ -1196,6 +1212,7 @@ impl Play {
                 Some(command) => self.handle(command, fresh_seed),
                 None => Flow::Continue,
             },
+            Mode::AskShare { next_seed } => self.share_key(key, next_seed),
             Mode::OfferStaging { role } => {
                 match key {
                     Key::Enter => self.start_staging(role),
@@ -1507,7 +1524,7 @@ impl Play {
         match command {
             Command::Quit => Flow::Quit,
             Command::Act(_) if self.game.is_over() => {
-                self.restart(fresh_seed());
+                self.next_run(fresh_seed());
                 Flow::Continue
             }
             // `>` away from the stairs walks to them, once they are known.
@@ -1540,7 +1557,7 @@ impl Play {
                 Flow::Continue
             }
             Command::Look if self.game.is_over() => {
-                self.restart(fresh_seed());
+                self.next_run(fresh_seed());
                 Flow::Continue
             }
             Command::Look => {
@@ -1550,7 +1567,7 @@ impl Play {
                 Flow::Continue
             }
             Command::Explore if self.game.is_over() => {
-                self.restart(fresh_seed());
+                self.next_run(fresh_seed());
                 Flow::Continue
             }
             Command::Explore => {
@@ -1558,7 +1575,7 @@ impl Play {
                 Flow::Continue
             }
             Command::Skill if self.game.is_over() => {
-                self.restart(fresh_seed());
+                self.next_run(fresh_seed());
                 Flow::Continue
             }
             // Hot Reload picks its bug with a cursor first.
@@ -1576,7 +1593,7 @@ impl Play {
                 Flow::Continue
             }
             Command::OpenUse | Command::OpenDrop | Command::OpenThrow if self.game.is_over() => {
-                self.restart(fresh_seed());
+                self.next_run(fresh_seed());
                 Flow::Continue
             }
             Command::OpenUse | Command::OpenDrop | Command::OpenThrow

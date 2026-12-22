@@ -594,7 +594,7 @@
         "turning it off stops sending at once",
         "the question is asked once"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "p6-balance",

@@ -31,6 +31,14 @@ stays marked until your next key), animation speed, and color schemes for
 deuteranopia and high contrast. They are saved beside the keys
 (`options.conf`) and in the browser's storage the same way.
 
+After your first finished run the game asks once whether a summary of each
+run may be shared to help balance it: the game and rules versions, seed,
+role, severity, how it ended, depth, killer, turns and score, with no name,
+key or path. The answer is no unless you say yes, and `o` changes it later
+(share). Summaries are always kept where you play (`telemetry.jsonl` beside
+the keys, or the browser's storage); this build has no collector address, so
+none leaves your machine yet. Over SSH nothing is kept or asked.
+
 Daily on the title screen plays the day's dungeon, the same for everyone (it
 changes at 00:00 UTC, 07:00 in Vietnam); your first try each day counts, and
 later ones that day are practice. Every run has a seed code (`KQ3M-7XTA`) on the status line (a daily shows its date

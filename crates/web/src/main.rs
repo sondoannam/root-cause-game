@@ -25,6 +25,8 @@ mod browser {
     const HISTORY_ITEM: &str = "root-cause.history";
     /// Where opened codex pages live in the browser's local storage.
     const CODEX_ITEM: &str = "root-cause.codex";
+    /// Finished runs' summaries, kept in the browser only.
+    const TELEMETRY_ITEM: &str = "root-cause.telemetry";
 
     /// A DOM `keydown`, as the shared [`Key`].
     fn decode(event: &KeyboardEvent) -> Option<Key> {
@@ -188,6 +190,8 @@ mod browser {
                 .set_codex(root_cause_ui::Codex::parse(&text));
         }
         let history_storage = storage.clone();
+        // Summaries are kept only where the browser can store them.
+        play.borrow_mut().set_keeps_summaries(storage.is_some());
 
         // Keys are read on the whole window rather than through Ratzilla's
         // grid handler: Ratzilla 0.3.1 rebuilds the grid element after a
@@ -289,6 +293,19 @@ mod browser {
                 if !saved {
                     play.note("Codex pages are not saved; they last until you leave.".into());
                 }
+            }
+            if let Some(summary) = play.take_run_summary()
+                && let Some(s) = history_storage.as_ref()
+            {
+                let old = s
+                    .get_item(TELEMETRY_ITEM)
+                    .ok()
+                    .flatten()
+                    .unwrap_or_default();
+                let _ = s.set_item(
+                    TELEMETRY_ITEM,
+                    &root_cause_ui::append_summary(&old, &summary),
+                );
             }
             size.set((f.area().width, f.area().height));
             let view = GameView::of(&play, palette).without_quit_hint();

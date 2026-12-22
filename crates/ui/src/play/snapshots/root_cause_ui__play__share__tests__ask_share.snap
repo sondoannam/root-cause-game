@@ -1,0 +1,28 @@
+---
+source: crates/ui/src/play/share.rs
+expression: terminal.backend()
+---
+"╭─ SHARING ────────────────────────────────────────────────────────────────────╮"
+"│ One question, asked once.                                                    │"
+"│                                                                              │"
+"│ Share a summary of each run (no name, no key, nothing else) to help balance  │"
+"│ the game? You can change this in Options.                                    │"
+"│                                                                              │"
+"│ A summary is the game and rules versions, seed, role, severity, how the run  │"
+"│ ended, depth, killer, turns and score. It is always kept where you play; it  │"
+"│ leaves only if you say yes.                                                  │"
+"│                                                                              │"
+"│  y shares   n does not                                                       │"
+"│                                                                              │"
+"│                                                                              │"
+"│                                                                              │"
+"│                                                                              │"
+"│                                                                              │"
+"│                                                                              │"
+"│                                                                              │"
+"│                                                                              │"
+"│                                                                              │"
+"│                                                                              │"
+"│                                                                              │"
+"╰──────────────────────────────────────────────────────────────────────────────╯"
+" HP 0/20 │ depth 1 │ turn 10299 │ seed 0000-0005 │ y shares run summaries, n doe"

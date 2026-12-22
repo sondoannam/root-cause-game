@@ -8,7 +8,9 @@
 //! `options.conf` in the same folder as the keys file. Finished runs go to
 //! `history.jsonl` there (the last 200, replays inside), and each run's
 //! replay to `replays/` (the newest 200 files). `--replay FILE` watches one.
-//! Codex pages opened go to `codex.txt` there.
+//! Codex pages opened go to `codex.txt` there, and a summary of each finished
+//! run to `telemetry.jsonl` (the newest 1000), which never leaves the
+//! machine unless the player says yes and the build has a collector.
 
 use std::io;
 use std::path::{Path, PathBuf};
@@ -71,12 +73,15 @@ fn main() -> io::Result<()> {
             Play::set_codex,
         )
     });
+    let telemetry = keys.as_deref().map(|k| k.with_file_name("telemetry.jsonl"));
+    play.set_keeps_summaries(telemetry.is_some());
     let files = Files {
         keys: keys.as_deref(),
         options: options.as_deref(),
         replays: replays.as_deref(),
         history: history.as_deref(),
         codex: codex.as_deref(),
+        telemetry: telemetry.as_deref(),
     };
     ratatui::run(|terminal| {
         execute!(io::stdout(), EnableMouseCapture)?;
@@ -120,6 +125,7 @@ struct Files<'a> {
     replays: Option<&'a Path>,
     history: Option<&'a Path>,
     codex: Option<&'a Path>,
+    telemetry: Option<&'a Path>,
 }
 
 /// Uses the history in `path`. Lines that do not read are skipped and the
@@ -301,6 +307,9 @@ fn run(
         if let Some(text) = play.take_codex_change() {
             keep(&mut play, files.codex, &text, "codex pages");
         }
+        if let (Some(summary), Some(path)) = (play.take_run_summary(), files.telemetry) {
+            keep_summary(&mut play, path, &summary);
+        }
         terminal.draw(|frame| {
             let view = GameView::of(&play, palette);
             frame.render_widget(view, frame.area());
@@ -348,6 +357,28 @@ fn run(
 }
 
 /// Saves the settings file `text` to `path`, or says in the log why not.
+/// Adds a finished run's summary to the summaries file at `path`. Nothing
+/// is sent: this build has no collector address.
+fn keep_summary(play: &mut Play, path: &Path, summary: &root_cause_ui::Summary) {
+    let old = match std::fs::read_to_string(path) {
+        Ok(text) => text,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => String::new(),
+        Err(e) => {
+            play.note(format!(
+                "{}: {e}; this run's summary is not kept.",
+                path.display()
+            ));
+            return;
+        }
+    };
+    keep(
+        play,
+        Some(path),
+        &root_cause_ui::append_summary(&old, summary),
+        "run summaries",
+    );
+}
+
 fn keep(play: &mut Play, path: Option<&Path>, text: &str, what: &str) {
     match path {
         Some(path) => {
