@@ -544,7 +544,7 @@
         "The bot's win rate falls with each level",
         "The level shows on the status line, end screens, replay and history"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "p5-leaderboard",

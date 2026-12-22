@@ -14,7 +14,7 @@ use std::collections::VecDeque;
 use std::process::ExitCode;
 
 use root_cause_core::{
-    Action, BossState, Cause, Dir, Game, ItemKind, Kind, Outcome, Pos, Role, Tile,
+    Action, BossState, Cause, Dir, Game, ItemKind, Kind, Outcome, Pos, Role, Severity, Tile,
 };
 
 /// How one run ended.
@@ -351,8 +351,22 @@ const STALL_ACTIONS: u32 = 150;
 /// Actions the bot pushes through on the whole-map route once it paces.
 const PUSH_THROUGH: u32 = 30;
 
+#[cfg(test)]
 fn play(seed: u64, max_turns: u32, explore: bool, role: Option<Role>) -> Report {
-    let mut game = role.map_or_else(|| Game::new_run(seed), |r| Game::new_run_as(seed, r));
+    play_at(seed, max_turns, explore, role, Severity::Sev4)
+}
+
+fn play_at(
+    seed: u64,
+    max_turns: u32,
+    explore: bool,
+    role: Option<Role>,
+    severity: Severity,
+) -> Report {
+    let mut game = role.map_or_else(
+        || Game::new_run_at(seed, severity),
+        |r| Game::new_run_as_at(seed, r, severity),
+    );
     let mut actions = 0u32;
     // Where the bot stood lately. Pacing over a few tiles (a Merge
     // Conflict mirroring every step, say) means exploring has stalled: take
@@ -411,6 +425,8 @@ struct Options {
     roles: Vec<Option<Role>>,
     /// A folder to save every run's replay in.
     record: Option<std::path::PathBuf>,
+    /// The severity level to play at.
+    severity: Severity,
 }
 
 fn parse(mut args: impl Iterator<Item = String>) -> Result<Options, String> {
@@ -422,6 +438,7 @@ fn parse(mut args: impl Iterator<Item = String>) -> Result<Options, String> {
         explore: false,
         roles: vec![None],
         record: None,
+        severity: Severity::Sev4,
     };
     while let Some(arg) = args.next() {
         let mut number = |name: &str| -> Result<u64, String> {
@@ -436,6 +453,11 @@ fn parse(mut args: impl Iterator<Item = String>) -> Result<Options, String> {
                     u32::try_from(number("--max-turns")?).map_err(|_| "--max-turns: too big")?;
             }
             "-v" | "--verbose" => o.verbose = true,
+            "--severity" => {
+                let name = args.next().ok_or("--severity needs a level")?;
+                o.severity =
+                    Severity::parse(&name).ok_or(format!("--severity: no such level: {name}"))?;
+            }
             "--record" => {
                 o.record = Some(args.next().ok_or("--record needs a folder")?.into());
             }
@@ -454,7 +476,7 @@ fn parse(mut args: impl Iterator<Item = String>) -> Result<Options, String> {
             }
             "-h" | "--help" => {
                 return Err(
-                    "usage: root-cause-sim [--runs N] [--first-seed S] [--max-turns T] [--explore] [--role frontend|backend|sre|data|all] [--record DIR] [-v]"
+                    "usage: root-cause-sim [--runs N] [--first-seed S] [--max-turns T] [--explore] [--role frontend|backend|sre|data|all] [--severity SEV4|SEV3|SEV2|SEV1] [--record DIR] [-v]"
                         .into(),
                 );
             }
@@ -508,11 +530,12 @@ fn record(dir: &std::path::Path, role: Option<Role>, reports: &[Report]) -> bool
 fn summarize(options: &Options, role: Option<Role>) -> bool {
     let reports: Vec<Report> = (0..options.runs)
         .map(|i| {
-            play(
+            play_at(
                 options.first_seed.wrapping_add(i),
                 options.max_turns,
                 options.explore,
                 role,
+                options.severity,
             )
         })
         .collect();
@@ -536,8 +559,9 @@ fn summarize(options: &Options, role: Option<Role>) -> bool {
     let total_depth: u64 = reports.iter().map(|r| u64::from(r.depth)).sum();
     let n = reports.len().max(1) as u64;
     println!(
-        "Root Cause sim (rules v{}{}{}): {} runs from seed {}: {} won, {} died, {} timed out; mean depth {}.{}, mean turns {}",
+        "Root Cause sim (rules v{}, {}{}{}): {} runs from seed {}: {} won, {} died, {} timed out; mean depth {}.{}, mean turns {}",
         root_cause_core::RULES_VERSION,
+        options.severity.name(),
         if options.explore { ", exploring" } else { "" },
         role.map_or_else(String::new, |r| format!(", {}", r.name())),
         reports.len(),

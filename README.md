@@ -38,6 +38,12 @@ to watch one or play its seed again. The SSH server keeps each player's runs
 by their SSH key when started with `--data DIR`. `c` opens the codex: a page
 for each bug and item, opened the first time you see one.
 
+Winning a run opens a harder severity: SEV3 adds a quarter more bugs, SEV2
+heals nothing between depths (reaching the Root Cause still heals you whole)
+and sends out-of-depth bugs twice as often, SEV1
+makes the Root Cause take four fixes and bring an extra symptom each time.
+Left and right in the role picker choose the level; the daily is always SEV4.
+
 Move with `hjkl` (`yubn` diagonals), the arrow keys or the number row; `.`
 waits, `>` takes the stairs (or walks to stairs you have seen), `x` explores
 on its own until something needs you, `g` picks up, `i` uses an item, `t`

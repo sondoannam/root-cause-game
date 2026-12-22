@@ -1,6 +1,6 @@
 //! A session: the run, its log, and what keys do when the run is over.
 
-use root_cause_core::{Action, Dir, Game, ItemKind, Kind, Pos, Role, Tile, seed};
+use root_cause_core::{Action, Dir, Game, ItemKind, Kind, Pos, Role, Severity, Tile, seed};
 
 use crate::fx::Effects;
 use crate::input::{Command, Key, Mouse, MouseKind};
@@ -315,6 +315,8 @@ pub struct Play {
     codex: crate::Codex,
     /// The codex changed since the front end last saved it.
     codex_changed: bool,
+    /// The severity level the next run starts at.
+    severity: Severity,
     /// The daily this run is, or is about to be once a role is picked.
     daily: Option<Daily>,
 }
@@ -363,6 +365,7 @@ impl Play {
             daily: None,
             codex: crate::Codex::default(),
             codex_changed: false,
+            severity: Severity::Sev4,
         }
     }
 
@@ -537,6 +540,32 @@ impl Play {
         self.seed_note.as_deref()
     }
 
+    /// One level harder or easier for the next run, among the levels won
+    /// open; the daily stays at SEV4.
+    fn step_severity(&mut self, harder: bool) {
+        if self.daily.is_some() {
+            self.seed_note = Some("The daily is always SEV4.".into());
+            return;
+        }
+        let open = self.history.unlocked();
+        let levels: Vec<Severity> = Severity::ALL.into_iter().filter(|s| *s <= open).collect();
+        let at = levels.iter().position(|s| *s == self.severity).unwrap_or(0);
+        let next = if harder {
+            (at + 1).min(levels.len() - 1)
+        } else {
+            at.saturating_sub(1)
+        };
+        if levels.len() == 1 {
+            self.seed_note = Some("Win a run to open SEV3.".into());
+        }
+        self.severity = levels[next];
+    }
+
+    /// The severity level the next run starts at, within those open.
+    pub fn severity(&self) -> Severity {
+        self.severity.min(self.history.unlocked())
+    }
+
     /// The front end's wall clock, in seconds since 1970 (UTC). The daily
     /// dungeon needs the date; the core never reads a clock.
     pub fn set_now(&mut self, secs: u64) {
@@ -582,7 +611,13 @@ impl Play {
     /// Starts the run as `role`, from the same seed.
     fn start_as(&mut self, role: Role) {
         let seed = self.game.seed();
-        self.game = Game::new_run_as(seed, role);
+        // The daily is the same game for everyone: always SEV4.
+        let severity = if self.daily.is_some() {
+            Severity::Sev4
+        } else {
+            self.severity.min(self.history.unlocked())
+        };
+        self.game = Game::new_run_as_at(seed, role, severity);
         self.mode = Mode::Play;
         self.log.push(
             format!(
@@ -624,14 +659,19 @@ impl Play {
         let (picks_role, last) = (self.picks_role, self.game.role());
         let history = std::mem::take(&mut self.history);
         let codex = std::mem::take(&mut self.codex);
-        let (history_changed, now_secs, codex_changed) =
-            (self.history_changed, self.now_secs, self.codex_changed);
+        let (history_changed, now_secs, codex_changed, severity) = (
+            self.history_changed,
+            self.now_secs,
+            self.codex_changed,
+            self.severity,
+        );
         *self = Self::new(seed);
         self.history = history;
         self.history_changed = history_changed;
         self.now_secs = now_secs;
         self.codex = codex;
         self.codex_changed = codex_changed;
+        self.severity = severity;
         self.effects = effects;
         self.keymap = keymap;
         self.keymap_changed = keys_changed;
@@ -1158,6 +1198,15 @@ impl Play {
                     self.seed_entry.clear();
                     self.seed_note = None;
                     self.mode = Mode::EnterSeed { selected };
+                    return Flow::Continue;
+                }
+                let step = match (key, self.keymap.command(key)) {
+                    (Key::Left, _) | (_, Some(Command::Act(Action::Move(Dir::W)))) => Some(false),
+                    (Key::Right, _) | (_, Some(Command::Act(Action::Move(Dir::E)))) => Some(true),
+                    _ => None,
+                };
+                if let Some(harder) = step {
+                    self.step_severity(harder);
                     return Flow::Continue;
                 }
                 match self.keymap.command(key) {
@@ -2594,6 +2643,78 @@ mod tests {
     }
 
     /// Feature p45-title.
+    mod severity {
+        use super::*;
+
+        /// Feature p5-severity: winning opens the next level; the picker
+        /// moves between open levels with left and right, and the run starts
+        /// there; the daily is always SEV4.
+        #[test]
+        fn wins_open_harder_levels() {
+            let mut play = Play::choosing(3);
+            play.key(Key::Right, || unreachable!());
+            assert_eq!(play.severity(), Severity::Sev4, "nothing won yet");
+            assert!(play.seed_note().unwrap().contains("SEV3"));
+            play.history.mark_won(Severity::Sev4);
+            play.key(Key::Right, || unreachable!());
+            play.key(Key::Right, || unreachable!());
+            assert_eq!(play.severity(), Severity::Sev3, "only one level open");
+            play.key(Key::Char('2'), || unreachable!());
+            assert_eq!(play.game().severity(), Severity::Sev3);
+            // Kept for the next run; left goes back.
+            play.restart(4);
+            assert_eq!(play.severity(), Severity::Sev3);
+            play.key(Key::Left, || unreachable!());
+            assert_eq!(play.severity(), Severity::Sev4);
+            play.key(Key::Right, || unreachable!());
+            // The daily is SEV4 whatever the picker says.
+            play.set_now(20_809 * 86_400);
+            play.choose_daily();
+            play.key(Key::Right, || unreachable!());
+            assert_eq!(play.seed_note(), Some("The daily is always SEV4."));
+            play.key(Key::Char('1'), || unreachable!());
+            assert_eq!(play.game().severity(), Severity::Sev4);
+        }
+
+        /// Everything on a screen of `w` x `h`, row after row.
+        fn all_text(play: &Play, w: u16, h: u16) -> String {
+            let palette = crate::Palette::new(crate::ColorMode::TrueColor);
+            let mut terminal =
+                ratatui::Terminal::new(ratatui::backend::TestBackend::new(w, h)).unwrap();
+            terminal
+                .draw(|f| f.render_widget(crate::GameView::of(play, palette), f.area()))
+                .unwrap();
+            let buf = terminal.backend().buffer().clone();
+            (0..h)
+                .map(|y| (0..w).map(|x| buf[(x, y)].symbol()).collect::<String>() + "\n")
+                .collect()
+        }
+
+        /// The picker's status line shows the level picked for the next
+        /// run, and a harder run's end screen keeps its footer.
+        #[test]
+        fn the_level_shows_where_it_should() {
+            let mut play = Play::choosing(3);
+            play.history.mark_won(Severity::Sev4);
+            play.key(Key::Right, || unreachable!());
+            let status = all_text(&play, 100, 24);
+            let last = status.lines().last().unwrap();
+            assert!(last.contains("SEV3 seed"), "{last}");
+            // A SEV3 death, with a long trace, at 80x24.
+            let golden = include_str!("../../sim/golden/0000-0007-none.rcr");
+            let mut replay = root_cause_core::Replay::parse(golden).unwrap();
+            replay.severity = Severity::Sev3;
+            play.game = replay.play_out().unwrap();
+            while !play.game.is_over() {
+                play.game.apply(Action::Wait);
+            }
+            play.mode = Mode::Play;
+            let text = all_text(&play, 80, 24);
+            assert!(text.contains("SEV3:"), "{text}");
+            assert!(text.contains("seed 0000-0007"), "{text}");
+        }
+    }
+
     mod codex {
         use super::*;
         use crate::Page;

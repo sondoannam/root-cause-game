@@ -29,6 +29,7 @@ use crate::map::{Map, MapParseError, Tile};
 use crate::mapgen::{self, Level, Rect};
 use crate::rng::{GameRng, RunRng, Stream};
 use crate::role::{BACKEND_HP, QUERY_TURNS, ROLLBACK_TURNS, Role, SKILL_COOLDOWN};
+use crate::severity::Severity;
 
 new_key_type! {
     /// Stable id of an entity. Hold this, never a reference.
@@ -856,6 +857,8 @@ pub struct Game {
     kills: u32,
     /// Fixes made on the Root Cause.
     fixes: u32,
+    /// How hard the run is.
+    severity: Severity,
 }
 
 impl Game {
@@ -909,6 +912,7 @@ impl Game {
             replayable: false,
             kills: 0,
             fixes: 0,
+            severity: Severity::Sev4,
         };
         game.record(FrameKind::Boot);
         game.update_sight();
@@ -917,10 +921,16 @@ impl Game {
 
     /// A new run: depth 1 generated from `seed`, with its bugs.
     pub fn new_run(seed: u64) -> Self {
+        Self::new_run_at(seed, Severity::Sev4)
+    }
+
+    /// A new run at `severity`: depth 1 generated from `seed`.
+    pub fn new_run_at(seed: u64, severity: Severity) -> Self {
         let mut rng = RunRng::new(seed);
         let level = mapgen::generate(rng.stream(Stream::Mapgen));
         let mut game = Self::new(seed, level.map.clone(), level.start);
         game.rng = rng;
+        game.severity = severity;
         game.spawn_bugs(&level);
         game.spawn_items(&level);
         game.put_some_to_sleep();
@@ -930,7 +940,12 @@ impl Game {
 
     /// A new run as `role`, with its kit.
     pub fn new_run_as(seed: u64, role: Role) -> Self {
-        let mut game = Self::new_run(seed);
+        Self::new_run_as_at(seed, role, Severity::Sev4)
+    }
+
+    /// A new run as `role` at `severity`.
+    pub fn new_run_as_at(seed: u64, role: Role, severity: Severity) -> Self {
+        let mut game = Self::new_run_at(seed, severity);
         game.role = Some(role);
         match role {
             Role::Frontend => {
@@ -1089,7 +1104,7 @@ impl Game {
         }
         let pick_room =
             |rng: &mut GameRng| rooms[rng.below(u32::try_from(rooms.len()).unwrap_or(1)) as usize];
-        let mut left = threat_budget(self.depth);
+        let mut left = self.severity.budget(threat_budget(self.depth));
         // Every pick spends budget or fails to place; a few failures in a
         // row mean the rooms are full.
         let mut misses = 0;
@@ -1110,8 +1125,9 @@ impl Game {
         // Now and then, one from deeper down, on top of the budget: one bug,
         // so never a kind that comes in pairs or a herd.
         let depth = self.depth;
+        let chance = self.severity.out_of_depth_chance(OUT_OF_DEPTH_CHANCE);
         let rng = self.rng.stream(Stream::Mapgen);
-        if depth >= 2 && rng.chance(OUT_OF_DEPTH_CHANCE, 4) {
+        if depth >= 2 && rng.chance(chance, 4) {
             let deeper = pick_kind(rng, |k, s| {
                 !matches!(
                     k,
@@ -1271,8 +1287,24 @@ impl Game {
             rules: crate::RULES_VERSION,
             seed: self.seed,
             role: self.role,
+            severity: self.severity,
             actions: self.actions.clone(),
         })
+    }
+
+    /// How hard the run is.
+    pub const fn severity(&self) -> Severity {
+        self.severity
+    }
+
+    /// The most health a bug of `kind` has in this run: the Root Cause
+    /// takes more fixes at SEV1.
+    pub fn max_hp_of(&self, kind: Kind) -> i32 {
+        if kind == Kind::RootCause {
+            self.severity.boss_fixes(BOSS_FIXES)
+        } else {
+            kind.stats().max_hp
+        }
     }
 
     /// Whether [`Game::replay`] has a replay to give.
@@ -1721,7 +1753,7 @@ impl Game {
             .filter(|p| p.chebyshev(from) >= 2 && *p != me && self.is_free(*p))
             .collect();
         let mut spots = Vec::new();
-        while spots.len() < SYMPTOMS && !free.is_empty() {
+        while spots.len() < self.severity.symptoms(SYMPTOMS) && !free.is_empty() {
             let n = u32::try_from(free.len()).unwrap_or(1);
             let i = self.rng.stream(Stream::Ai).below(n) as usize;
             spots.push(free.swap_remove(i));
@@ -1733,7 +1765,8 @@ impl Game {
     /// the layers above, awake, a turn behind. The more fixes the Root Cause
     /// has taken, the deeper the layers they come from.
     fn summon(&mut self, boss: EntityId, spots: &[Pos], events: &mut Vec<Event>) -> Vec<EntityId> {
-        let fixes = usize::try_from(BOSS_FIXES - self.entities[boss].hp).unwrap_or(0);
+        let fixes = usize::try_from(self.severity.boss_fixes(BOSS_FIXES) - self.entities[boss].hp)
+            .unwrap_or(0);
         let deepest = SYMPTOM_DEPTHS[fixes.min(SYMPTOM_DEPTHS.len() - 1)];
         let mut symptoms = Vec::new();
         for &at in spots {
@@ -1819,6 +1852,7 @@ impl Game {
             },
         );
         boss.energy = -ACTION_COST;
+        boss.hp = self.severity.boss_fixes(BOSS_FIXES);
         self.entities.insert(boss);
     }
 
@@ -2340,7 +2374,7 @@ impl Game {
                     let max = if id == self.player {
                         self.player_max_hp()
                     } else {
-                        self.entities[id].kind.stats().max_hp
+                        self.max_hp_of(self.entities[id].kind)
                     };
                     self.entities[id].hp = max;
                 }
@@ -2656,7 +2690,9 @@ impl Game {
         self.put_some_to_sleep();
         self.update_sight();
         self.record(FrameKind::Descended);
-        self.heal(DESCEND_HEAL);
+        if self.severity.heals_on_descend() {
+            self.heal(DESCEND_HEAL);
+        }
         events.push(Event::Descended { depth: self.depth });
         self.wear_shirt(events);
         for (_, e) in self.out_of_depth() {
@@ -4042,6 +4078,62 @@ mod tests {
         game.entities[game.player].hp = game.player_hp().1 - 1;
         game.skip_to(3);
         assert_eq!(game.player_hp().0, game.player_hp().1);
+    }
+
+    /// Feature p5-severity: SEV4 plays exactly the game as it was, and each
+    /// level adds its rule.
+    #[test]
+    fn severity_levels_add_their_rules() {
+        // SEV4 is the game itself.
+        for seed in 0..5 {
+            let mut a = Game::new_run(seed);
+            let mut b = Game::new_run_at(seed, Severity::Sev4);
+            a.skip_to(3);
+            b.skip_to(3);
+            assert_eq!(a.entities().count(), b.entities().count());
+            assert_eq!(a.map(), b.map());
+        }
+        // SEV3: a quarter more to spend on bugs, so more bugs over many
+        // depths.
+        let bugs = |severity| -> usize {
+            (0..20)
+                .map(|seed| {
+                    let mut g = Game::new_run_at(seed, severity);
+                    g.skip_to(4);
+                    g.entities().count()
+                })
+                .sum()
+        };
+        assert!(bugs(Severity::Sev3) > bugs(Severity::Sev4));
+        // SEV2: a new depth heals nothing; bugs from deeper come more often.
+        let mut game = Game::new_run_at(42, Severity::Sev2);
+        game.entities[game.player].hp = 10;
+        game.skip_to(2);
+        assert_eq!(game.player_hp().0, 10);
+        let deeper = |severity| -> usize {
+            (0..60)
+                .map(|seed| {
+                    let mut g = Game::new_run_at(seed, severity);
+                    g.skip_to(3);
+                    g.entities().filter(|(_, e)| e.out_of_depth).count()
+                })
+                .sum()
+        };
+        assert!(deeper(Severity::Sev2) > deeper(Severity::Sev4));
+        // SEV1: the Root Cause takes four fixes and calls three symptoms.
+        let mut game = Game::new_run_at(11, Severity::Sev1);
+        to_the_bottom(&mut game);
+        let (id, _) = game.boss().expect("a boss");
+        assert_eq!(game.entities[id].hp, BOSS_FIXES + 1);
+        // A Hotfix thrown on it restores all four, not three.
+        game.entities[id].hp = 1;
+        let at = game.entities[id].pos;
+        game.install(PackageKind::Hotfix, &[id], at, &mut Vec::new());
+        assert_eq!(game.entities[id].hp, BOSS_FIXES + 1);
+        assert_eq!(game.max_hp_of(Kind::RootCause), BOSS_FIXES + 1);
+        assert_eq!(Game::new_run(1).max_hp_of(Kind::RootCause), BOSS_FIXES);
+        wait_for_boss(&mut game, |s| matches!(s, BossState::Summoning(_)));
+        assert_eq!(game.summon_spots().len(), SYMPTOMS + 1);
     }
 
     #[test]

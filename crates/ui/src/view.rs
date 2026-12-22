@@ -60,6 +60,8 @@ pub struct GameView<'a> {
     daily: Option<crate::Daily>,
     /// The codex pages opened so far.
     codex: Option<&'a crate::Codex>,
+    /// The severity level the next run starts at.
+    next_severity: root_cause_core::Severity,
 }
 
 impl<'a> GameView<'a> {
@@ -82,6 +84,7 @@ impl<'a> GameView<'a> {
             history: None,
             daily: None,
             codex: None,
+            next_severity: root_cause_core::Severity::Sev4,
         }
     }
 
@@ -104,6 +107,7 @@ impl<'a> GameView<'a> {
             history: Some(play.history()),
             daily: play.daily(),
             codex: Some(play.codex()),
+            next_severity: play.severity(),
             ..Self::new(play.game(), {
                 let mut p = Palette::scheme(palette.mode, play.options().colors);
                 p.crafted &= play.options().look == Look::Crafted;
@@ -678,9 +682,11 @@ impl<'a> GameView<'a> {
             outer
         };
         // The trace fits what is inside, footer and all, and the daily's
-        // line under it when there is one.
+        // and the severity's lines under it when there are.
+        let below = u16::from(self.daily.is_some())
+            + u16::from(game.severity() != root_cause_core::Severity::Sev4);
         let room = Rect {
-            height: (inner.height + 1).saturating_sub(u16::from(self.daily.is_some())),
+            height: (inner.height + 1).saturating_sub(below),
             ..inner
         };
         let (turn, depth) = (game.turn(), game.depth());
@@ -738,6 +744,12 @@ impl<'a> GameView<'a> {
             lines.push(Line::styled(
                 format!("daily {}: {says}", day_label(d.day)),
                 Style::new().fg(p.item),
+            ));
+        }
+        if game.severity() != root_cause_core::Severity::Sev4 {
+            lines.push(Line::styled(
+                format!("{}: {}", game.severity(), game.severity().rule()),
+                Style::new().fg(p.danger),
             ));
         }
         let next = if self.playback.is_some() {
@@ -918,10 +930,22 @@ impl<'a> GameView<'a> {
     /// What the status line says about the seed: its code, or that this is
     /// the daily, and whether it counts.
     fn seed_segment(&self) -> String {
-        match self.daily {
+        let seed = match self.daily {
             Some(d) if d.practice => format!("daily {} practice", day_label(d.day)),
             Some(d) => format!("daily {}", day_label(d.day)),
             None => format!("seed {}", seed::label(self.game.seed())),
+        };
+        // Before a run, the level it will start at; in one, its own.
+        let level = if self.daily.is_some() {
+            root_cause_core::Severity::Sev4
+        } else if matches!(self.mode, Mode::PickRole { .. } | Mode::EnterSeed { .. }) {
+            self.next_severity
+        } else {
+            self.game.severity()
+        };
+        match level {
+            root_cause_core::Severity::Sev4 => seed,
+            level => format!("{level} {seed}"),
         }
     }
 
@@ -981,8 +1005,9 @@ impl<'a> GameView<'a> {
                 run.seed.clone()
             };
             let text = format!(
-                " {}  {result}  depth {}  {:<8} {:>5} turns  {:>7}  {}",
+                " {}  {result} {}  depth {}  {:<8} {:>5} turns  {:>7}  {}",
                 run.day(),
+                run.severity,
                 run.depth,
                 run.role.as_deref().unwrap_or("-"),
                 run.turns,
@@ -1134,6 +1159,22 @@ impl<'a> GameView<'a> {
                 )
                 .into_iter()
                 .map(|l| Line::styled(l, Style::new().fg(p.dim))),
+            );
+        }
+        if self.daily.is_none()
+            && self
+                .history
+                .is_some_and(|h| h.unlocked() > root_cause_core::Severity::Sev4)
+        {
+            let level = self.next_severity;
+            lines.extend(
+                wrap_words(
+                    &format!("severity {level}: {}  (left/right change it)", level.rule()),
+                    width,
+                    0,
+                )
+                .into_iter()
+                .map(|l| Line::styled(l, Style::new().fg(p.danger))),
             );
         }
         if let Some(note) = self.seed_note {
@@ -1374,7 +1415,7 @@ impl<'a> GameView<'a> {
             lines.push(Line::styled("no bugs", Style::new().fg(p.dim)));
         }
         for (id, bug) in bugs {
-            let max = bug.kind.stats().max_hp;
+            let max = self.game.max_hp_of(bug.kind).max(bug.hp);
             lines.push(Line::from(vec![
                 Span::styled(
                     format!("{} ", glyph_of(bug.kind)),
@@ -2207,7 +2248,7 @@ pub fn describe_tile(game: &Game, at: Pos) -> String {
                         ""
                     },
                     e.hp,
-                    kind.stats().max_hp,
+                    game.max_hp_of(kind).max(e.hp),
                 )
             }
         });

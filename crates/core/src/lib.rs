@@ -24,6 +24,7 @@ pub mod rng;
 pub mod role;
 pub mod score;
 pub mod seed;
+pub mod severity;
 pub mod travel;
 
 pub use door::{Door, DoorKind};
@@ -39,6 +40,7 @@ pub use map::{Map, Tile};
 pub use replay::{Replay, ReplayError};
 pub use role::Role;
 pub use score::Score;
+pub use severity::Severity;
 
 #[cfg(test)]
 mod tests {

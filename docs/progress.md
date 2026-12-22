@@ -3,6 +3,13 @@
 One entry per session, newest first, five lines at most: what changed, what was
 verified and how, what is next.
 
+## 2026-12-22: phase 5, severity
+
+- `p5-severity`: SEV4 to SEV1, each a rule on top of the last; a win opens
+  the next, chosen with left and right in the picker; daily stays SEV4.
+  Verified: rule tests, golden replays unchanged, bot per level 5.4%,
+  1.6%, 0.2%, 0.03%. Next: `p5-leaderboard`.
+
 ## 2026-12-22: phase 5, codex
 
 - `p5-codex`: a page per bug and item, opened when first seen, `c` in a

@@ -259,7 +259,7 @@ impl GameView<'_> {
         }
         let boss_in_sight = bugs.iter().any(|(_, e)| e.kind == Kind::RootCause);
         for (id, bug) in bugs {
-            let max = bug.kind.stats().max_hp;
+            let max = self.game.max_hp_of(bug.kind).max(bug.hp);
             out.push(Line::from(vec![
                 Span::styled(
                     format!("{} ", glyph_of(bug.kind)),
