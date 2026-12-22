@@ -3,6 +3,14 @@
 One entry per session, newest first, five lines at most: what changed, what was
 verified and how, what is next.
 
+## 2026-12-22: phase 6, trailer
+
+- `p6-trailer`: `root-cause-sim --cast FILE.rcr [--size WxH] [--speed MS]`
+  writes a replay, as the game draws it at 30 frames a second, as asciicast
+  v2; `docs/media/trailer.cast` (SRE golden run, 17 s) via
+  `scripts/record-trailer.sh`. Verified: header, ordered events, the killer
+  on screen, byte-identical twice; CI records it. Phase 6 built.
+
 ## 2026-12-22: phase 6, web deploy
 
 - `p6-web-deploy`: the release workflow builds the web site, plays it from a

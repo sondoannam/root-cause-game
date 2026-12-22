@@ -61,6 +61,11 @@ jobs:
       - name: Gallery reaches every screen (feature p45-gallery)
         if: runner.os == 'Linux'
         run: cargo run --release --locked -p root-cause-gallery -- --out target/gallery
+      - name: A golden replay records as a cast (feature p6-trailer)
+        if: runner.os == 'Linux'
+        run: |
+          cargo run --release --locked -p root-cause-sim -- --cast crates/sim/golden/0000-0003-sre.rcr --speed 25 > target/trailer.cast
+          python3 -c 'import json, sys; lines = open(sys.argv[1]).read().splitlines(); h = json.loads(lines[0]); assert h["version"] == 2, h; times = [json.loads(l)[0] for l in lines[1:]]; assert times == sorted(times); print(len(times), "events,", times[-1], "s")' target/trailer.cast
       - name: Crates package as one set (feature p6-packages)
         if: runner.os == 'Linux'
         run: cargo publish --dry-run --workspace --locked
