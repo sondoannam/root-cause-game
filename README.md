@@ -113,7 +113,14 @@ Headless runs, for testing and balancing:
 
 ```sh
 cargo run --release -p root-cause-sim -- --runs 100 -v
+cargo run --release -p root-cause-sim -- --report ~/.config/root-cause/history.jsonl
 ```
+
+`--report` plays nothing: it reads players' `history.jsonl` and
+`telemetry.jsonl` files and prints the bot's report for them (win rate,
+deaths by depth, turns per win, top killers), one block per level and role,
+so real runs and the bot's sit side by side. A run in both kinds of file
+counts once.
 
 Over SSH, with nothing installed on the player's side:
 

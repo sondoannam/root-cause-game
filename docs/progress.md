@@ -3,6 +3,13 @@
 One entry per session, newest first, five lines at most: what changed, what was
 verified and how, what is next.
 
+## 2026-12-22: phase 6, balance
+
+- `p6-balance`: `root-cause-sim --report FILE...` reads history and summary
+  files and prints the bot's report per level and role; bot and players share
+  `report::render`. Verified: fixture files against hand counts (a run in both
+  files counts once), same format test. Next: `p6-release`.
+
 ## 2026-12-22: phase 6, telemetry
 
 - `p6-telemetry`: opt-in run summaries (ten fields, no name, key or path),

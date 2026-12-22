@@ -9,6 +9,11 @@
 //! `--explore` it only knows what it has seen, like a player: it walks to
 //! stairs it has seen and auto-explores until then. Any panic in the rules
 //! fails the process; the summary line is for balancing.
+//!
+//! `--report FILE...` plays nothing: it reads players' history and summary
+//! files and prints the same report for them, per level and role.
+
+mod report;
 
 use std::collections::VecDeque;
 use std::process::ExitCode;
@@ -429,6 +434,8 @@ struct Options {
     record: Option<std::path::PathBuf>,
     /// The severity level to play at.
     severity: Severity,
+    /// Players' history or summary files to report on, instead of playing.
+    report: Vec<std::path::PathBuf>,
 }
 
 /// What `--help` prints.
@@ -438,6 +445,7 @@ The Root Cause bot: plays many runs and reports how they went.
 usage: root-cause-sim [--runs N] [--first-seed S] [--max-turns T] [--explore]
                       [--role frontend|backend|sre|data|all]
                       [--severity SEV4|SEV3|SEV2|SEV1] [--record DIR] [-v]
+       root-cause-sim --report FILE...
 
   --runs N          how many runs, on seeds S, S+1, ... (default 100)
   --first-seed S    the first seed (default 0)
@@ -448,6 +456,8 @@ usage: root-cause-sim [--runs N] [--first-seed S] [--max-turns T] [--explore]
   --severity LEVEL  play at this severity
   --record DIR      save each run's replay in DIR
   -v, --verbose     a line for every run
+  --report FILE...  play nothing: report on players' runs in history.jsonl
+                    and telemetry.jsonl files, in the bot's format
   -h, --help        print this and stop
   -V, --version     print the version and stop";
 
@@ -461,6 +471,7 @@ fn parse(mut args: impl Iterator<Item = String>) -> Result<Parsed<Options>, Stri
         roles: vec![None],
         record: None,
         severity: Severity::Sev4,
+        report: Vec::new(),
     };
     while let Some(arg) = args.next() {
         let mut number = |name: &str| -> Result<u64, String> {
@@ -484,6 +495,12 @@ fn parse(mut args: impl Iterator<Item = String>) -> Result<Parsed<Options>, Stri
                 o.record = Some(args.next().ok_or("--record needs a folder")?.into());
             }
             "--explore" => o.explore = true,
+            "--report" => {
+                o.report = args.by_ref().map(Into::into).collect();
+                if o.report.is_empty() {
+                    return Err("--report needs at least one file".into());
+                }
+            }
             "--role" => {
                 let name = args.next().ok_or("--role needs a role")?.to_lowercase();
                 o.roles = if name == "all" {
@@ -516,6 +533,9 @@ fn main() -> ExitCode {
             return ExitCode::from(2);
         }
     };
+    if !options.report.is_empty() {
+        return report_files(&options.report);
+    }
     let mut saved = true;
     for role in options.roles.clone() {
         saved &= summarize(&options, role);
@@ -525,6 +545,30 @@ fn main() -> ExitCode {
     } else {
         ExitCode::FAILURE
     }
+}
+
+/// Prints the report on the players' runs in `files`.
+fn report_files(files: &[std::path::PathBuf]) -> ExitCode {
+    let mut all = Vec::new();
+    for path in files {
+        let text = match std::fs::read_to_string(path) {
+            Ok(text) => text,
+            Err(e) => {
+                eprintln!("--report: {}: {e}", path.display());
+                return ExitCode::FAILURE;
+            }
+        };
+        let (runs, skipped) = report::read(&text);
+        if skipped > 0 {
+            eprintln!(
+                "--report: {}: {skipped} lines are not runs, skipped",
+                path.display()
+            );
+        }
+        all.push(runs);
+    }
+    print!("{}", report::render_players(&report::merge(all)));
+    ExitCode::SUCCESS
 }
 
 /// Saves each run's replay in `dir`, named by its seed code and role;
@@ -576,56 +620,30 @@ fn summarize(options: &Options, role: Option<Role>) -> bool {
             );
         }
     }
-    let count = |f: &dyn Fn(&Report) -> bool| reports.iter().filter(|r| f(r)).count();
-    let total_turns: u64 = reports.iter().map(|r| u64::from(r.turns)).sum();
-    let total_depth: u64 = reports.iter().map(|r| u64::from(r.depth)).sum();
-    let n = reports.len().max(1) as u64;
-    println!(
-        "Root Cause sim (rules v{}, {}{}{}): {} runs from seed {}: {} won, {} died, {} timed out; mean depth {}.{}, mean turns {}",
+    let runs: Vec<report::Run> = reports
+        .iter()
+        .map(|r| report::Run {
+            severity: options.severity.name().into(),
+            role: role.map(|r| r.name().to_string()),
+            end: match r.end {
+                End::Won => report::RunEnd::Won,
+                End::Died(cause) => report::RunEnd::Died(cause.name().to_string()),
+                End::TimedOut => report::RunEnd::TimedOut,
+            },
+            depth: r.depth,
+            turns: r.turns,
+            seed: Some(root_cause_core::seed::label(r.seed)),
+        })
+        .collect();
+    let title = format!(
+        "Root Cause sim (rules v{}, {}{}{}), from seed {}",
         root_cause_core::RULES_VERSION,
         options.severity.name(),
         if options.explore { ", exploring" } else { "" },
         role.map_or_else(String::new, |r| format!(", {}", r.name())),
-        reports.len(),
         options.first_seed,
-        count(&|r| r.end == End::Won),
-        count(&|r| matches!(r.end, End::Died(_))),
-        count(&|r| r.end == End::TimedOut),
-        total_depth / n,
-        (total_depth * 10 / n) % 10,
-        total_turns / n,
     );
-    // Where runs end, and how long a win takes.
-    let mut by_depth = [0usize; root_cause_core::MAX_DEPTH as usize];
-    for r in reports.iter().filter(|r| matches!(r.end, End::Died(_))) {
-        if let Some(slot) = by_depth.get_mut(r.depth.saturating_sub(1) as usize) {
-            *slot += 1;
-        }
-    }
-    let line: Vec<String> = by_depth
-        .iter()
-        .enumerate()
-        .map(|(i, d)| format!("{}:{d}", i + 1))
-        .collect();
-    println!("  deaths by depth: {}", line.join(" "));
-    let mut win_turns: Vec<u32> = reports
-        .iter()
-        .filter(|r| r.end == End::Won)
-        .map(|r| r.turns)
-        .collect();
-    win_turns.sort_unstable();
-    if let Some(&median) = win_turns.get(win_turns.len() / 2) {
-        println!("  turns per win: median {median}");
-    }
-    let mut causes: std::collections::BTreeMap<Cause, usize> = std::collections::BTreeMap::new();
-    for r in &reports {
-        if let End::Died(cause) = r.end {
-            *causes.entry(cause).or_default() += 1;
-        }
-    }
-    for (cause, deaths) in causes {
-        println!("  killed by {}: {deaths}", cause.name());
-    }
+    print!("{}", report::render(&title, &runs));
     saved
 }
 
@@ -654,6 +672,20 @@ mod tests {
             Ok(Parsed::Run(o)) if o.runs == 5
         ));
         insta::assert_snapshot!("help", HELP);
+    }
+
+    /// Feature p6-balance: `--report` takes the files after it.
+    #[test]
+    fn report_takes_files() {
+        let parse_list = |list: &[&str]| parse(list.iter().map(|s| (*s).to_string()));
+        let Ok(Parsed::Run(o)) = parse_list(&["--report", "a.jsonl", "b.jsonl"]) else {
+            panic!("--report with files is a run");
+        };
+        assert_eq!(
+            o.report,
+            [std::path::PathBuf::from("a.jsonl"), "b.jsonl".into()]
+        );
+        assert!(parse_list(&["--report"]).is_err());
     }
 
     #[test]
