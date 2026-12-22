@@ -35,7 +35,8 @@ on the death or win screen watches the run that just ended (space pauses, `.`
 steps, `+` and `-` change the speed, `q` leaves). `h` on the title screen lists
 your last 200 runs (`history.jsonl` beside the keys, or the browser's storage)
 to watch one or play its seed again. The SSH server keeps each player's runs
-by their SSH key when started with `--data DIR`.
+by their SSH key when started with `--data DIR`. `c` opens the codex: a page
+for each bug and item, opened the first time you see one.
 
 Move with `hjkl` (`yubn` diagonals), the arrow keys or the number row; `.`
 waits, `>` takes the stairs (or walks to stairs you have seen), `x` explores

@@ -2,7 +2,7 @@
 source: crates/ui/src/play.rs
 expression: help_screen(&play)
 ---
-"Keys                                                                            "
+"Keys  up/down choose, Enter changes a key, Esc closes                           "
 " north      k 8 up        move, or hit a bug there                              "
 " south      j 2 down      move, or hit a bug there                              "
 " west       h 4 left      move, or hit a bug there                              "
@@ -23,6 +23,6 @@ expression: help_screen(&play)
 " look       ;             look around                                           "
 " help       ?             this list                                             "
 " options    o             motion, speed and colors                              "
+" codex      c             the codex: what each bug and item does                "
 " quit       q esc ctrl-c  quit                                                  "
-"up/down choose, Enter changes a key, Esc closes                                 "
 " HP 20/20 │ depth 1 │ turn 0 │ seed 0000-0001 │ ? keys  x explore  > descend  . "

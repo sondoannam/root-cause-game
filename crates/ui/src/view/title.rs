@@ -76,17 +76,28 @@ fn wide(area: Rect, rows: u16) -> bool {
     area.width >= 60 && area.height.saturating_sub(1) >= rows + 6
 }
 
+/// Rows from the top of the name to the first menu item: the logo's three
+/// rows, a line under it and a gap when wide; else the name and a gap, or
+/// on a screen too short for the gap, the name alone.
+fn lead(area: Rect, rows: u16) -> u16 {
+    if wide(area, rows) {
+        6
+    } else if area.height.saturating_sub(1) < rows + 3 {
+        1
+    } else {
+        3
+    }
+}
+
 /// Where the title screen puts each menu item on a screen of `area`: the
 /// row of each, and the columns they span.
 pub(super) fn menu_rows(area: Rect, quit: bool) -> (Vec<u16>, u16, u16) {
     let menu = TitleItem::menu(quit);
     let rows = u16::try_from(menu.len()).unwrap_or(0);
-    let wide = wide(area, rows);
-    // The logo's three rows and a line under it, then a gap, then the menu.
-    let logo = if wide { 5 } else { 2 };
-    let block = logo + 1 + rows;
+    let lead = lead(area, rows);
+    let block = lead + rows;
     let top = area.y + area.height.saturating_sub(1).saturating_sub(block) / 2;
-    let first = top + logo + 1;
+    let first = top + lead;
     let width = 16;
     let left = area.x + area.width.saturating_sub(width) / 2;
     ((first..first + rows).collect(), left, left + width)
@@ -127,7 +138,8 @@ impl GameView<'_> {
         // A quiet box round the name and the menu, so the log stays behind.
         let wide = wide(area, u16::try_from(rows.len()).unwrap_or(0));
         let box_w: u16 = if wide { 60 } else { 24 };
-        let box_top = first.saturating_sub(if wide { 6 } else { 3 }).max(area.y);
+        let lead = lead(area, u16::try_from(rows.len()).unwrap_or(0));
+        let box_top = first.saturating_sub(lead).max(area.y);
         let box_bottom = (rows.last().copied().unwrap_or(first) + 1).min(area.bottom() - 1);
         for y in box_top..=box_bottom {
             clear_row(buf, y, center(box_w), box_w);
@@ -150,8 +162,9 @@ impl GameView<'_> {
         } else {
             let text = "ROOT CAUSE";
             let w = u16::try_from(text.len()).unwrap_or(0);
-            clear_row(buf, first - 2, center(w).saturating_sub(1), w + 2);
-            Line::styled(text, name).render(Rect::new(center(w), first - 2, w, 1), buf);
+            let y = first - lead.min(2);
+            clear_row(buf, y, center(w).saturating_sub(1), w + 2);
+            Line::styled(text, name).render(Rect::new(center(w), y, w, 1), buf);
         }
         for ((y, item), i) in rows.iter().zip(TitleItem::menu(quit)).zip(0..) {
             // A screen too short for the whole menu shows what fits.
@@ -193,7 +206,7 @@ mod tests {
         for (w, h) in [(40, 10), (80, 10), (80, 11), (80, 24), (120, 40)] {
             let area = Rect::new(0, 0, w, h);
             let (rows, left, right) = menu_rows(area, true);
-            assert_eq!(rows.len(), 6);
+            assert_eq!(rows.len(), 7);
             assert!(rows.iter().all(|y| *y < h - 1), "{w}x{h}");
             assert!(right <= w && left < right);
         }
