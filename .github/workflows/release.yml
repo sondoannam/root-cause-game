@@ -1,0 +1,85 @@
+name: Release
+
+# A tag vX.Y.Z builds root-cause and root-cause-ssh for five targets, with
+# checksums, into a draft GitHub Release (feature p6-release). The owner
+# pushes the tag and publishes the draft; nothing here publishes on its own.
+#
+# A dry run builds and checks every archive without making a release: by
+# hand (Run workflow) and on any pull request that changes this file or the
+# packaging script.
+
+on:
+  push:
+    tags: ["v*.*.*"]
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - .github/workflows/release.yml
+      - scripts/package.sh
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: build (${{ matrix.target }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { target: x86_64-unknown-linux-gnu, os: ubuntu-22.04 }
+          - { target: aarch64-unknown-linux-gnu, os: ubuntu-22.04-arm }
+          - { target: aarch64-apple-darwin, os: macos-latest }
+          - { target: x86_64-apple-darwin, os: macos-latest }
+          - { target: x86_64-pc-windows-msvc, os: windows-latest }
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      # Pinned at least as new as the MSRV and new enough for the workspace
+      # publish check in p6-packages (cargo 1.90).
+      - uses: dtolnay/rust-toolchain@1.90
+        with:
+          targets: ${{ matrix.target }}
+      - name: The tag is the workspace version
+        if: startsWith(github.ref, 'refs/tags/')
+        shell: bash
+        run: |
+          version=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -1)
+          test "${GITHUB_REF_NAME}" = "v${version}" || {
+            echo "tag ${GITHUB_REF_NAME} is not v${version}, the workspace version"; exit 1; }
+      - name: Build
+        run: cargo build --release --locked --target ${{ matrix.target }} -p root-cause-tui -p root-cause-ssh
+      - name: Package and check
+        shell: bash
+        run: bash scripts/package.sh ${{ matrix.target }} dist/release
+      - uses: actions/upload-artifact@v4
+        with:
+          name: root-cause-${{ matrix.target }}
+          path: dist/release/*
+          if-no-files-found: error
+
+  release:
+    name: draft release
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Checksums
+        working-directory: dist
+        run: |
+          cat *.sha256 > SHA256SUMS
+          rm *.sha256
+          cat SHA256SUMS
+      - name: Draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" dist/* \
+            --repo "$GITHUB_REPOSITORY" --draft --verify-tag \
+            --title "Root Cause $GITHUB_REF_NAME" --generate-notes

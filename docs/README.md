@@ -15,6 +15,8 @@ decisions and the plan.
   rank.
 - [`product/visual-style.md`](product/visual-style.md): how the game looks,
   per layer, and the readability rules every screen keeps.
+- [`product/releasing.md`](product/releasing.md): what the release workflow
+  builds and the owner's steps to ship a version.
 
 ## Decisions
 
