@@ -1,0 +1,28 @@
+---
+source: crates/ui/src/play/staging.rs
+expression: screen(&play).backend()
+---
+"                                                      ╭─ Staging ──────────────╮"
+"                                                      │ HP ████████░░░░ 12/20  │"
+"                                                      │ Hot Reload ready       │"
+"                                                      │ stack □□□□□□□□         │"
+"                                                      ├────────────────────────┤"
+"                                                      │ In sight               │"
+"             ╭────────╮                               │ N NullPointer          │"
+"             │<.......│                               │   ●●●● 4/4             │"
+"             │.... ...│                               │   HITS YOU next        │"
+"    ╭────────╯...<.  .╰─                              │                        │"
+"    │... ....N@..... ....                             │                        │"
+"    ╰────────╮.... ...╭─                              │                        │"
+"             │... .. .│                               │                        │"
+"             │........│                               │                        │"
+"             ╰────────╯                               │                        │"
+"                                                      │                        │"
+"                                                      │                        │"
+"                                                      │                        │"
+"                                                      │                        │"
+"                                                      │                        │"
+"                                                      ╰────────────────────────╯"
+"▌ The NullPointer blinks.                                                       "
+"▌ The NullPointer hits you for 4. x2                                            "
+" HP 12/20 │ walk into the bug to hit it                                         "

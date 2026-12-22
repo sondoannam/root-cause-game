@@ -15,8 +15,11 @@ mouse, changeable keys and accessibility options. Waiting for playtests.
 cargo run -p root-cause-tui            # or: cargo run -p root-cause-tui -- --seed KQ3M-7XTA
 ```
 
-The first time, the title says which key starts a run. Every binary takes
-`--help` and `--version`.
+The first time, the title says which key starts a run, and after you pick a
+role the game offers staging: a quiet floor before depth 1 that shows how
+to move, fight, use a package and throw one, with a hint on the status
+line when you stall. Enter plays it, `s` or Esc skips it; `t` on the title
+plays it any time. Every binary takes `--help` and `--version`.
 
 Keys you change on the `?` screen are saved to `~/.config/root-cause/keys.conf`
 (or `$XDG_CONFIG_HOME`, or `%APPDATA%` on Windows; `--keys FILE` picks

@@ -69,6 +69,11 @@ async function playerColumn(page) {
     await page.keyboard.press("Enter");
     await page.waitForFunction(() => document.body.innerText.includes("Seed set: KQ3M-7XTA"), null, { timeout: 15000 });
     await page.keyboard.press("2");
+    // A first-time player is offered staging (feature p6-staging); s skips
+    // it to depth 1.
+    await page.waitForFunction(() => document.body.innerText.includes("skips to depth"), null, { timeout: 15000 });
+    await page.screenshot({ path: path.join(outDir, "0-staging.png") });
+    await page.keyboard.press("s");
     await page.waitForFunction(() => document.body.innerText.includes("@"), null, { timeout: 15000 });
   } catch (e) {
     await page.screenshot({ path: path.join(outDir, "0-failure.png") });

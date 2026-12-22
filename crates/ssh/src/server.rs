@@ -680,10 +680,14 @@ mod tests {
     fn started(cols: u32, rows: u32) -> (Connection, mpsc::UnboundedReceiver<Out>) {
         let conn = Connection::new(42);
         {
-            // Past the title and the role picker, into a run.
+            // Past the title, the role picker and the offer of staging, into
+            // a run.
             let mut s = lock(&conn.screen);
             s.play.key(root_cause_ui::Key::Char('n'), || 0);
             s.play.key(root_cause_ui::Key::Char('1'), || 0);
+            if matches!(s.play.mode(), root_cause_ui::Mode::OfferStaging { .. }) {
+                s.play.key(root_cause_ui::Key::Char('s'), || 0);
+            }
         }
         let rx = shell(&conn, cols, rows);
         (conn, rx)

@@ -103,7 +103,7 @@ and watching other players live stay in phase 7.
 ## Progress
 
 - [x] `p6-first-run`
-- [ ] `p6-staging`
+- [x] `p6-staging`
 - [ ] `p6-telemetry`
 - [ ] `p6-balance`
 - [ ] `p6-release`
