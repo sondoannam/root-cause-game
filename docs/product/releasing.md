@@ -30,6 +30,21 @@ archive's SHA-256, then unpacks it and checks that each binary in it prints
   `SHA256SUMS` file. A draft is visible only to people with write access
   until it is published.
 
+## Package managers and crates.io
+
+The `packages` job turns the checksums into `root-cause.rb` (a Homebrew
+formula: macOS and Linux, arm64 and x86_64) and `root-cause.json` (a Scoop
+manifest for Windows) with `scripts/package-managers.py`, and checks them
+with `brew style`, `brew audit --strict` and Scoop's JSON schema. Both go
+into the draft release; putting them in a tap or a bucket is the owner's
+call.
+
+Four crates are published, in this order: `root-cause-core`,
+`root-cause-ui`, `root-cause` (the terminal game, so
+`cargo install root-cause` gives `root-cause`) and `root-cause-ssh`. The web,
+sim and gallery crates are not. CI runs `cargo publish --dry-run --workspace`
+on every pull request, which packages and builds all four as one set.
+
 ## Steps for a release
 
 1. Set `version` in the root `Cargo.toml`, run `cargo build` so `Cargo.lock`
@@ -38,3 +53,6 @@ archive's SHA-256, then unpacks it and checks that each binary in it prints
    from step 1: `git tag vX.Y.Z && git push origin vX.Y.Z`. A test tag first
    (`vX.Y.Z-test.1`) runs everything except the release; delete it after.
 3. The owner reads the draft release, edits its notes and publishes it.
+4. If the owner wants them: `cargo publish --workspace` from the tagged
+   commit; the formula into a tap (`homebrew-tap/Formula/`); the manifest
+   into a Scoop bucket.

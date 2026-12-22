@@ -13,7 +13,7 @@ Phase 3 adds animation (hit flash, screen shake, projectiles, particles). We
 need to know what a frame costs before designing effects, on all three
 surfaces, and the SSH front end pays for every byte.
 
-Measured on 2026-12-19 with `cargo bench -p root-cause-tui --bench render`
+Measured on 2026-12-19 with `cargo bench -p root-cause --bench render`
 (release, Intel Xeon 2.3 GHz, 80x40, crossterm backend into memory), and a
 replay of worst-case frames into tmux 3.4:
 

@@ -1,12 +1,14 @@
 [package]
-name = "root-cause-tui"
-description = "Local terminal front end for Root Cause (Ratatui + crossterm)."
+name = "root-cause"
+description = "Root Cause, a roguelike about a production incident: descend a broken codebase to the bug behind it. Plays in a terminal."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
-publish.workspace = true
+keywords.workspace = true
+categories.workspace = true
+readme = "../../README.md"
 
 [[bin]]
 name = "root-cause"

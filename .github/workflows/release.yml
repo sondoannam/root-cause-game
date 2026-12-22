@@ -17,6 +17,7 @@ on:
     paths:
       - .github/workflows/release.yml
       - scripts/package.sh
+      - scripts/package-managers.py
 
 permissions:
   contents: read
@@ -50,7 +51,7 @@ jobs:
           test "${tag}" = "v${version}" || {
             echo "tag ${GITHUB_REF_NAME} is not v${version}, the workspace version"; exit 1; }
       - name: Build
-        run: cargo build --release --locked --target ${{ matrix.target }} -p root-cause-tui -p root-cause-ssh
+        run: cargo build --release --locked --target ${{ matrix.target }} -p root-cause -p root-cause-ssh
       - name: Package and check
         shell: bash
         run: bash scripts/package.sh ${{ matrix.target }} dist/release
@@ -60,17 +61,15 @@ jobs:
           path: dist/release/*
           if-no-files-found: error
 
-  release:
-    name: draft release
+  # Checksums, then the Homebrew formula and Scoop manifest made from them
+  # and checked with each tool's own linter (feature p6-packages). Neither is
+  # published anywhere: they ride along in the draft release.
+  packages:
+    name: checksums and package managers
     needs: build
-    # Only a pushed release tag: never a hand-started run, never a test tag.
-    if: >-
-      github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')
-      && !contains(github.ref_name, '-test')
     runs-on: ubuntu-latest
-    permissions:
-      contents: write
     steps:
+      - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
           path: dist
@@ -81,6 +80,43 @@ jobs:
           cat *.sha256 > SHA256SUMS
           rm *.sha256
           cat SHA256SUMS
+      - name: Formula and manifest
+        run: |
+          version=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -1)
+          python3 scripts/package-managers.py "$version" dist/SHA256SUMS dist
+      - name: brew style and brew audit
+        run: |
+          eval "$(/home/linuxbrew/.linuxbrew/bin/brew shellenv)"
+          brew style dist/root-cause.rb
+          brew tap-new --no-git rootcause/check
+          cp dist/root-cause.rb "$(brew --repository rootcause/check)/Formula/"
+          brew audit --strict --formula rootcause/check/root-cause
+      - name: Scoop schema
+        run: |
+          curl -sSfL https://raw.githubusercontent.com/ScoopInstaller/Scoop/master/schema.json -o "$RUNNER_TEMP/scoop.json"
+          python3 -m pip install --quiet jsonschema
+          python3 -I -c 'import json, sys, jsonschema; jsonschema.validate(json.load(open(sys.argv[1])), json.load(open(sys.argv[2]))); print("Scoop manifest is valid")' dist/root-cause.json "$RUNNER_TEMP/scoop.json"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-files
+          path: dist/*
+          if-no-files-found: error
+
+  release:
+    name: draft release
+    needs: packages
+    # Only a pushed release tag: never a hand-started run, never a test tag.
+    if: >-
+      github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')
+      && !contains(github.ref_name, '-test')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-files
+          path: dist
       - name: Draft release
         env:
           GH_TOKEN: ${{ github.token }}

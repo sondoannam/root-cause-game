@@ -61,9 +61,12 @@ jobs:
       - name: Gallery reaches every screen (feature p45-gallery)
         if: runner.os == 'Linux'
         run: cargo run --release --locked -p root-cause-gallery -- --out target/gallery
+      - name: Crates package as one set (feature p6-packages)
+        if: runner.os == 'Linux'
+        run: cargo publish --dry-run --workspace --locked
       - name: Frames stay within budget (decision 0007)
         if: runner.os == 'Linux'
-        run: cargo bench --locked -p root-cause-tui --bench render -- --check
+        run: cargo bench --locked -p root-cause --bench render -- --check
 
   web:
     name: web (wasm + headless browser)
