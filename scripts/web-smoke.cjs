@@ -82,6 +82,8 @@ async function playerColumn(page) {
     // Below 24 rows the map is a character a tile, where the player is `@`
     // (the cells are about 19 px tall).
     await page.setViewportSize({ width: 1100, height: 430 });
+    // Wait for the grid to be rebuilt at the new size before reading it.
+    await page.waitForFunction(() => document.querySelectorAll("#grid pre").length < 24, null, { timeout: 15000 });
     await page.waitForFunction(() => document.body.innerText.includes("@"), null, { timeout: 15000 });
   } catch (e) {
     await page.screenshot({ path: path.join(outDir, "0-failure.png") });
@@ -110,6 +112,7 @@ async function playerColumn(page) {
   // grid on resize).
   await page.setViewportSize({ width: 900, height: 420 });
   await page.waitForTimeout(300);
+  await page.waitForFunction(() => document.querySelectorAll("#grid pre").length < 24, null, { timeout: 15000 });
   await page.keyboard.press("h");
   await page.waitForFunction(() => document.body.innerText.includes("turn 2"), null, { timeout: 5000 });
   await page.screenshot({ path: path.join(outDir, "3-after-resize-and-h.png") });
