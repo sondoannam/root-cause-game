@@ -1175,10 +1175,21 @@ fn main() {
             bytes(Some(&a), &b)
         );
     }
+    for depth in [3u32, 6, 8] {
+        let play = floor_at(depth);
+        let a = closeup_screen(play.game(), 0.0);
+        let b = closeup_screen(play.game(), 0.1);
+        write(&format!("close-depth-{depth}"), &a);
+        println!("close-up, depth {depth}: full {} B, next frame {} B", bytes(None, &a), bytes(Some(&a), &b));
+    }
     // Frames for an animated preview.
     let anim = out.join("anim");
     std::fs::create_dir_all(&anim).expect("anim dir");
     let six = floor_at(6);
+    for i in 0..30 {
+        let f = closeup_screen(six.game(), i as f32 / 10.0);
+        std::fs::write(anim.join(format!("c{i:02}.cells")), dump(&f)).expect("write");
+    }
     for i in 0..30 {
         let f = topdown_screen(six.game(), i as f32 / 10.0);
         std::fs::write(anim.join(format!("a{i:02}.cells")), dump(&f)).expect("write");
@@ -1654,8 +1665,270 @@ fn diff_melt(old: &Buffer, new: &Buffer, p: f32, from: u32) -> Buffer {
     );
     out
 }
+#[allow(dead_code)]
 fn map_size_probe() {
     let play = floor_at(3);
     let m = play.game().map();
     println!("map {}x{}", m.width(), m.height());
+}
+
+// ---------------------------------------------------------------- close-up
+
+/// Four by four pixels a tile. '#' body, 'o' eye, 'x' dark, '.' clear.
+const SHAPES: [[&str; 4]; 6] = [
+    [".##.", "#oo#", "####", "#..#"],
+    ["#..#", ".##.", "#oo#", ".##."],
+    [".##.", "#o##", "####", ".#.#"],
+    ["####", "#oo#", "#xx#", "####"],
+    ["..#.", ".###", "#o#o", ".###"],
+    ["#.#.", "####", "#oo#", ".##."],
+];
+const PLAYER: [&str; 4] = [".##.", ".oo.", "####", ".#.#"];
+
+fn closeup(game: &Game, area: Rect, t: f32, buf: &mut Buffer) -> (i32, i32) {
+    let me = game.player_pos();
+    let map = game.map();
+    let (cols, rows) = (i32::from(area.width) / 4, i32::from(area.height) / 2);
+    let ox = (me.x - cols / 2).clamp(0, (map.width() - cols).max(0));
+    let oy = (me.y - rows / 2).clamp(0, (map.height() - rows).max(0));
+    let lights = lights_of(game, t);
+    let mut px = Pixels::new(usize::from(area.width), usize::from(area.height) * 2);
+    let depth = game.layer().depth();
+    let (cap, face, ground) = match depth {
+        1..=2 => (rgb(0x4a5a72), rgb(0x1a2130), rgb(0x171c25)),
+        3..=4 => (rgb(0x564c70), rgb(0x1e1a2c), rgb(0x19171f)),
+        5..=6 => (rgb(0x66523f), rgb(0x261d18), rgb(0x1d1915)),
+        _ => (rgb(0x663e50), rgb(0x2a141c), rgb(0x1e1316)),
+    };
+    let wall = |p: Pos| map.tile(p) == Tile::Wall;
+    let tele: Vec<Pos> = game
+        .entities()
+        .filter(|(_, e)| game.visible().is_visible(e.pos))
+        .filter_map(|(id, _)| game.intent(id))
+        .filter(|i| matches!(i.kind, root_cause_core::IntentKind::Attack))
+        .map(|i| i.target)
+        .collect();
+    for py in 0..px.h {
+        for pxx in 0..px.w {
+            let tile = Pos::new(ox + (pxx / 4) as i32, oy + (py / 4) as i32);
+            let (lx, ly) = (pxx % 4, py % 4);
+            let seen_now = game.visible().is_visible(tile);
+            if !game.explored().is_visible(tile) {
+                px.set(pxx, py, rgb(0x040508));
+                continue;
+            }
+            let (wx, wy) = (tile.x as f32 + (lx as f32 + 0.5) / 4.0, tile.y as f32 + (ly as f32 + 0.5) / 4.0);
+            let h = hash2(tile.x, tile.y, 11);
+            let (albedo, glow, lit_from) = if wall(tile) {
+                let below = Pos::new(tile.x, tile.y + 1);
+                let open_below = !wall(below);
+                if open_below && ly >= 2 {
+                    // The face: two lines of code in syntax colours.
+                    let ink = [0xc792ea, 0x89ddff, 0xc3e88d, 0xf78c6c];
+                    let run = hash2(tile.x * 4 + lx as i32, tile.y * 2 + ly as i32, 3);
+                    let a = if run % 3 != 0 {
+                        face.mix(rgb(ink[(run % 4) as usize]), 0.4)
+                    } else {
+                        face
+                    };
+                    (if ly == 3 { a.mul(0.7) } else { a }, V3::default(), below)
+                } else {
+                    // The top: a bevel lit on its upper edge.
+                    let mut a = cap.mul(0.92 + 0.1 * unit(hash2(pxx as i32, py as i32, 2)));
+                    if ly == 0 && !wall(Pos::new(tile.x, tile.y - 1)) {
+                        a = a.mul(1.3);
+                    }
+                    if lx == 0 && !wall(Pos::new(tile.x - 1, tile.y)) || lx == 3 && !wall(Pos::new(tile.x + 1, tile.y)) {
+                        a = a.mul(0.8);
+                    }
+                    let from = [Dir::S, Dir::N, Dir::E, Dir::W]
+                        .into_iter()
+                        .map(|d| {
+                            let (dx, dy) = d.delta();
+                            Pos::new(tile.x + dx, tile.y + dy)
+                        })
+                        .find(|p| !wall(*p))
+                        .unwrap_or(tile);
+                    (a, V3::default(), from)
+                }
+            } else {
+                let mut a = ground.mul(0.92 + 0.14 * unit(h));
+                if lx == 0 || ly == 0 {
+                    a = a.mul(0.8);
+                }
+                // Circuit traces on some tiles.
+                if h % 11 == 0 && (ly == 2 && lx >= 1 || lx == 2 && ly >= 2) {
+                    a = a.add(rgb(0x2a3a4a).mul(0.3));
+                }
+                // Contact shadow below walls and on the west of a wall.
+                if ly == 0 && wall(Pos::new(tile.x, tile.y - 1)) {
+                    a = a.mul(0.4);
+                } else if ly == 1 && wall(Pos::new(tile.x, tile.y - 1)) {
+                    a = a.mul(0.7);
+                }
+                let mut g = V3::default();
+                match map.tile(tile) {
+                    Tile::StairsDown => {
+                        // Steps going down, a light at the bottom.
+                        let step = 1.0 - ly as f32 / 4.0;
+                        a = rgb(0x1c2c3a).mul(0.5 + step);
+                        g = rgb(0x4fd0ff).mul((0.3 + 0.4 * (t * 3.0 - ly as f32).sin().max(0.0)) * (1.0 - step + 0.3));
+                    }
+                    Tile::Legacy => a = rgb(0x3a2a12).mul(0.85 + 0.3 * unit(hash2(pxx as i32, py as i32, 4))),
+                    Tile::Privileged => {
+                        a = rgb(0x3d1420);
+                        if (lx + ly) % 2 == 0 {
+                            g = rgb(0xff2b4a).mul(0.12);
+                        }
+                    }
+                    Tile::ConveyorEast | Tile::ConveyorWest => {
+                        let dir = if map.tile(tile) == Tile::ConveyorEast { -1.0 } else { 1.0 };
+                        let s = ((pxx as f32 + dir * t * 8.0 + ly as f32) / 2.0).floor() as i32;
+                        if s.rem_euclid(2) == 0 && ly % 3 != 0 {
+                            a = a.mul(1.8);
+                        }
+                    }
+                    _ => {}
+                }
+                if game.fields().is_flooded(tile) {
+                    let ripple = 0.5 + 0.5 * (wx * 5.0 + wy * 3.0 + t * 3.0).sin();
+                    a = a.mix(rgb(0x1d4f7a), 0.6).add(rgb(0x6ab8ff).mul(0.15 * ripple));
+                }
+                let fog = game.fields().fog(tile);
+                if fog > 0 {
+                    let n = unit(hash2(pxx as i32 / 2 + (t * 3.0) as i32, py as i32 / 2, 5));
+                    a = a.mix(rgb(0x8a93a6), (0.25 + 0.25 * n) * f32::from(fog.min(3)) / 3.0);
+                }
+                if game.fields().is_burning(tile) {
+                    let n = unit(hash2(pxx as i32, py as i32 + (t * 12.0) as i32, 9));
+                    let up = 1.0 - ly as f32 / 4.0;
+                    g = g.add(rgb(0xff5a1f).mix(rgb(0xffe03d), n * up).mul(0.7 + 0.8 * n));
+                }
+                if tele.contains(&tile) && (lx == 0 || ly == 0 || lx == 3 || ly == 3) {
+                    g = g.add(rgb(0xff2b4a).mul(0.5 + 0.4 * (t * 8.0).sin().max(0.0)));
+                }
+                (a, g, tile)
+            };
+            let c = if seen_now {
+                let l = light_at(game, &lights, lit_from, wx, wy).add(V3(0.2, 0.21, 0.25));
+                albedo.hadamard(l).mul(1.8).add(glow)
+            } else {
+                desaturate(albedo, 0.8).hadamard(rgb(0x8a9ad0)).mul(1.0)
+            };
+            px.set(pxx, py, c);
+        }
+    }
+    px.bloom(0.55, 0.14, 2);
+    // Things, as small sprites with a shadow and a dark outline.
+    let mut sprite = |p: Pos, shape: &[&str; 4], body: V3, bob: usize| {
+        let (sx, sy) = ((p.x - ox) * 4, (p.y - oy) * 4);
+        if sx < 0 || sy < 0 || sx >= cols * 4 || sy >= rows * 4 {
+            return;
+        }
+        let (sx, sy) = (sx as usize, sy as usize);
+        // Shadow under the feet.
+        for dx in 0..4 {
+            let (x, y) = (sx + dx, sy + 3);
+            if y < px.h && x < px.w {
+                px.set(x, y, px.get(x, y).mul(0.55));
+            }
+        }
+        let solid = |r: i32, c: i32| {
+            (0..4).contains(&r) && (0..4).contains(&c) && shape[r as usize].as_bytes()[c as usize] != b'.'
+        };
+        for r in 0..4i32 {
+            for c in 0..4i32 {
+                if solid(r, c) {
+                    continue;
+                }
+                let near = [(0, 1), (0, -1), (1, 0), (-1, 0)].iter().any(|(dr, dc)| solid(r + dr, c + dc));
+                if near {
+                    let (x, y) = (sx + c as usize, (sy + r as usize).saturating_sub(bob));
+                    if x < px.w && y < px.h {
+                        px.set(x, y, px.get(x, y).mul(0.35));
+                    }
+                }
+            }
+        }
+        for (r, row) in shape.iter().enumerate() {
+            for (c, ch) in row.chars().enumerate() {
+                let (x, y) = (sx + c, (sy + r).saturating_sub(bob));
+                let col = match ch {
+                    '#' => {
+                        // Lit from the top-left, as the panel portrait.
+                        let k = 1.05 - 0.12 * (r + c) as f32 / 3.0;
+                        body.mul(k)
+                    }
+                    'o' => rgb(0xffffff),
+                    'x' => rgb(0x07080c),
+                    _ => continue,
+                };
+                px.set(x, y, col);
+            }
+        }
+    };
+    for (pos, item) in game.items() {
+        if game.visible().is_visible(pos) {
+            let c = if format!("{item:?}").starts_with("Package") { rgb(0xc792ea) } else { rgb(0xf2e86c) };
+            sprite(pos, &["....", ".##.", ".##.", "...."], c.mul(1.3), 0);
+        }
+    }
+    let bobbing = ((t * 4.0) as usize) % 2;
+    for (_, e) in game.entities() {
+        if e.kind == Kind::Player {
+            sprite(e.pos, &PLAYER, rgb(0xffcf6a).mul(1.2), 0);
+        } else if game.visible().is_visible(e.pos) {
+            let shape = &SHAPES[(e.kind as usize) % SHAPES.len()];
+            sprite(e.pos, shape, kind_color(e.kind).mul(1.15), bobbing * ((e.kind as usize) % 2));
+        }
+    }
+    px.blit(area, buf);
+    (ox, oy)
+}
+
+fn closeup_screen(game: &Game, t: f32) -> Buffer {
+    let mut buf = Buffer::empty(Rect::new(0, 0, W, H));
+    closeup(game, Rect::new(0, 0, 84, 30), t, &mut buf);
+    for x in 0..84 {
+        buf[(x, 30)].set_symbol(" ").set_bg(Color::Rgb(10, 12, 16));
+    }
+    let side = Rect::new(84, 0, 36, 31);
+    frame_box(&mut buf, side, "ON CALL", Color::Rgb(255, 214, 102));
+    let dim = Style::new().fg(Color::Rgb(120, 130, 148)).bg(Color::Rgb(10, 12, 16));
+    let bright = Style::new().fg(Color::Rgb(230, 234, 240)).bg(Color::Rgb(10, 12, 16));
+    let (hp, max) = game.player_hp();
+    text(&mut buf, 86, 1, "HP", dim);
+    bar(&mut buf, 89, 1, 22, hp as f32 / max.max(1) as f32, rgb(0x6cf2c2));
+    text(&mut buf, 112, 1, &format!("{hp}/{max}"), bright);
+    text(&mut buf, 86, 2, &format!("depth {}   turn {}   z: whole floor", game.layer().depth(), game.turn()), dim);
+    braille_map(game, Rect::new(86, 3, 32, 9), &mut buf);
+    let me = game.player_pos();
+    let focus = game
+        .entities()
+        .filter(|(_, e)| e.kind != Kind::Player && game.visible().is_visible(e.pos))
+        .min_by_key(|(_, e)| e.pos.chebyshev(me));
+    if let Some((id, e)) = focus {
+        portrait(e.kind, t, 32, 22).blit(Rect::new(86, 13, 32, 11), &mut buf);
+        let tint = color(kind_color(e.kind));
+        text(&mut buf, 86, 25, &kind_name(e.kind), Style::new().fg(tint).bg(Color::Rgb(10, 12, 16)).add_modifier(Modifier::BOLD));
+        bar(&mut buf, 86, 26, 30, e.hp as f32 / game.max_hp_of(e.kind).max(1) as f32, kind_color(e.kind));
+        let what = match game.intent(id).map(|i| i.kind) {
+            Some(root_cause_core::IntentKind::Attack) => "about to hit the outlined tile",
+            Some(root_cause_core::IntentKind::Step) => "moving",
+            _ => "watching",
+        };
+        text(&mut buf, 86, 27, what, dim);
+    }
+    let log = Rect::new(0, 31, W, 9);
+    frame_box(&mut buf, log, "LOG", Color::Rgb(79, 208, 255));
+    let lines = [
+        ("The corridor hums. Somewhere ahead, a test keeps failing.", 0x9aa4b2),
+        ("You hear a Flaky Test pass, then fail, then pass.", 0xf2e86c),
+        ("The Null Pointer turns towards you.", 0xff5c7a),
+    ];
+    for (i, (s, c)) in lines.iter().enumerate() {
+        text(&mut buf, 2, 33 + i as u16, s, Style::new().fg(color(rgb(*c))).bg(Color::Rgb(10, 12, 16)));
+    }
+    text(&mut buf, 2, 38, "hjkl move   x explore   z whole floor   ; look   ? keys", dim);
+    buf
 }
