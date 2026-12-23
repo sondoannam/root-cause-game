@@ -41,6 +41,17 @@ and `scripts/gallery` shows the result.
 10. **Glyphs from common fonts only:** ASCII, box drawing, block elements and
    a few geometric shapes. Nothing wider than one cell.
 
+11. **Pixels are half blocks.** The close-up (phase 7) draws two pixels a
+   cell with `▀`: the top pixel in front, the bottom one behind
+   (`crates/ui/src/pixels.rs`). Pixels hold light; a color at full
+   brightness shows as itself and anything brighter fades toward white.
+   Locally and in the browser every pixel keeps its own color; over SSH and
+   in 256 colors each depth draws from its own small palette (its surfaces
+   under its light, its light, the shared colors at full strength) with a
+   4x4 ordered dither, kept far enough apart that a flat area never
+   speckles. `scripts/gallery` shows each depth's sample scene, full color
+   on the left and the palette on the right.
+
 ## Layers
 
 | Depth | Layer | Walls | Main color | Light | Code dust |

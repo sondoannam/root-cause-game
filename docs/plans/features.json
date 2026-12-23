@@ -661,12 +661,12 @@
         "Same scene gives the same cells",
         "Gallery pictures of every depth"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "p7-closeup-map",
       "phase": 7,
-      "priority": 2,
+      "priority": 3,
       "description": "The close-up board: 4x2 cells per tile, dead-zone camera, walls with lit cap and code-striped face, seeded floor texture, every special tile, cold remembered areas, faint code in the unknown",
       "verify": [
         "Every tile kind is drawn",
@@ -679,7 +679,7 @@
     {
       "id": "p7-light",
       "phase": 7,
-      "priority": 3,
+      "priority": 4,
       "description": "Light per pixel with wall shadows from the player, bugs in sight, stairs and fire, worked out once per turn and flickered per frame",
       "verify": [
         "Light tests: falloff, shadow behind a wall, colors add",
@@ -691,7 +691,7 @@
     {
       "id": "p7-sprites",
       "phase": 7,
-      "priority": 4,
+      "priority": 5,
       "description": "A 4x4 sprite with outline, shadow and idle motion for the 27 codex bugs and the Leaked Block, each role and every item; the Root Cause as a 2x2-tile sprite; attack telegraphs as a pulsing red tile outline",
       "verify": [
         "No two bug kinds share shape and color",
@@ -703,7 +703,7 @@
     {
       "id": "p7-fields",
       "phase": 7,
-      "priority": 5,
+      "priority": 8,
       "description": "Fire, flood and fog drawn per pixel and moving",
       "verify": [
         "Effect tests with a fixed clock",
@@ -740,7 +740,7 @@
     {
       "id": "p7-transitions",
       "phase": 7,
-      "priority": 8,
+      "priority": 9,
       "description": "A diff-melt between depths with hunk header and +/- gutter, bugs dissolving into pixels, a raymarched title",
       "verify": [
         "Effect tests with a fixed clock",
@@ -752,7 +752,7 @@
     {
       "id": "p7-budget",
       "phase": 7,
-      "priority": 9,
+      "priority": 2,
       "description": "SSH stays fast: palette-indexed colors, dead-zone camera, flicker and idle motion off or slowed over SSH, overview on slow links; decision 0008 records the byte budget for this look",
       "verify": [
         "Render bench measures bytes per move, per frame and per second of effect at 80x24 and 120x40",

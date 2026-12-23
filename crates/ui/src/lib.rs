@@ -17,6 +17,7 @@ mod light;
 mod log;
 mod options;
 mod palette;
+pub mod pixels;
 mod play;
 pub mod style;
 mod telemetry;

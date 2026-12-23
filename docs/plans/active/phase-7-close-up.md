@@ -111,7 +111,9 @@ One PR per feature, each with gallery pictures before and after.
   a rebindable binding, small terminals scroll the overview, the portrait
   shows only visible bugs, the sprite set is named, and the budget checks
   bytes per second too.
-- [ ] `p7-pixels`
+- [x] `p7-pixels` (sample scene, 120x40, depth 3: full color 91 KB a full
+  frame and 74 KB when the light moves; the depth's dithered palette 36 KB
+  and 9.5 KB; as 256-color indices 20 KB and 4 KB)
 - [ ] `p7-closeup-map`
 - [ ] `p7-light`
 - [ ] `p7-sprites`
