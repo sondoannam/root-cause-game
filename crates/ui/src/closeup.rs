@@ -3,9 +3,9 @@
 //!
 //! Walls stand up with a lit cap and, where a floor lies in front of them, a
 //! face of code; floors carry a grain from the run's seed; each special tile
-//! has its own small picture. What is in sight is lit by the same light as
-//! the map (`crate::light`); what is remembered is cold and flat; the
-//! unknown is dark, with faint code drifting through it.
+//! has its own small picture. What is in sight is lit pixel by pixel by the
+//! lamps (`crate::lamps`), walls casting shadows; what is remembered is cold
+//! and flat; the unknown is dark, with faint code drifting through it.
 //!
 //! A camera with a dead zone picks which tiles show: it moves only when the
 //! player comes near an edge of the view, so most moves change only the few
@@ -16,7 +16,8 @@ use ratatui::style::Color;
 use root_cause_core::{Game, Pos, Tile};
 
 use crate::floors::{cell_hash, mix};
-use crate::light::{Light, to_rgb};
+use crate::lamps::Lamps;
+use crate::light::to_rgb;
 use crate::palette::Palette;
 use crate::pixels::{Canvas, Rgb};
 use crate::style::{BACKGROUND, LayerStyle};
@@ -139,11 +140,6 @@ impl Inks {
 const VOID: Rgb = Rgb::new(0.04, 0.047, 0.063);
 /// What a remembered tile is seen through: cold and dim.
 const COLD: Rgb = Rgb::new(0.36, 0.42, 0.6);
-/// Light every tile in sight has, however far from a lamp.
-const AMBIENT: f32 = 0.35;
-/// The brightness of the last ring of the player's light (`crate::light`),
-/// which the close-up shows as only the ambient light.
-const EDGE: f32 = 150.0 / 256.0;
 
 /// A number from 0 to 1, from `h`.
 #[allow(clippy::cast_precision_loss)]
@@ -152,14 +148,14 @@ fn unit(h: u64) -> f32 {
 }
 
 /// The whole board seen from `origin`: `cols` by `rows` tiles of `game`,
-/// lit by `light`. `phase` moves what drifts (code in the unknown,
+/// lit by `lamps`. `phase` moves what drifts (code in the unknown,
 /// conveyors, fire, water); it is 0 on a still screen.
 #[allow(clippy::cast_possible_wrap, clippy::cast_possible_truncation)]
 pub fn paint(
     game: &Game,
     origin: Pos,
     (cols, rows): (u16, u16),
-    light: &Light,
+    lamps: &Lamps,
     style: &LayerStyle,
     palette: &Palette,
     phase: u64,
@@ -185,20 +181,6 @@ pub fn paint(
             let near = Near::of(at, &known);
             let fog_edge = tile.is_none() && !seen && fog_edge(game, at);
             let h = cell_hash(seed, depth, at);
-            let (lit, back) = if seen {
-                let lit = AMBIENT + 1.15 * ((light.brightness(at) - EDGE) / (1.0 - EDGE)).max(0.0);
-                let back = if tile.is_some_and(Tile::is_walkable) {
-                    let [r, g, b] = light.glow_at(at);
-                    #[allow(clippy::cast_precision_loss)]
-                    let back = Rgb::new(r as f32, g as f32, b as f32) * (0.45 / 255.0);
-                    back
-                } else {
-                    Rgb::BLACK
-                };
-                (lit, back)
-            } else {
-                (0.0, Rgb::BLACK)
-            };
             for ly in 0..PX {
                 for lx in 0..PX {
                     let (x, y) = (tx as usize * PX + lx, ty as usize * PX + ly);
@@ -217,7 +199,12 @@ pub fn paint(
                             };
                             if seen {
                                 let (albedo, glow) = surface(tile, &here, &near, &inks);
-                                let c = albedo * lit + glow + back;
+                                #[allow(clippy::cast_precision_loss)]
+                                let (wx, wy) = (
+                                    at.x as f32 + (lx as f32 + 0.5) / 4.0,
+                                    at.y as f32 + (ly as f32 + 0.5) / 4.0,
+                                );
+                                let c = albedo.tint(lamps.at(game, at, wx, wy)) * 1.3 + glow;
                                 if calm {
                                     c
                                 } else {
@@ -467,8 +454,8 @@ mod tests {
     fn painted(game: &Game) -> Canvas {
         let palette = Palette::new(ColorMode::TrueColor);
         let style = crate::style::layer_style(game.layer());
-        let light = Light::of(game, palette.mode).with_glow(style.light, palette.stairs);
-        paint(game, Pos::new(0, 0), (11, 6), &light, &style, &palette, 0)
+        let lamps = Lamps::of(game, &palette, style.light, 0);
+        paint(game, Pos::new(0, 0), (11, 6), &lamps, &style, &palette, 0)
     }
 
     /// The 16 pixels of `at`'s tile, as bytes.

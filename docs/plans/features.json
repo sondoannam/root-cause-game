@@ -686,7 +686,7 @@
         "A bug is always brighter than the floor under it",
         "CPU per frame inside decision 0007"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "p7-sprites",

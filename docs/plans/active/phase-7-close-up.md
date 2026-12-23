@@ -118,7 +118,10 @@ One PR per feature, each with gallery pictures before and after.
   middle until `p7-sprites`; light is per tile until `p7-light`. SSH one
   move: 6 KB at 80x24, 7 KB at 120x40, from the light rings moving with
   the player)
-- [ ] `p7-light`
+- [x] `p7-light` (lamps reach what they see by the same shadowcasting
+  as sight; light depends on the turn only, fire flickers. SSH one move
+  rose to 10 KB at 80x24 and 12 KB at 120x40: smooth falloff changes every
+  lit pixel; `p7-budget` decides whether light goes per tile over SSH)
 - [ ] `p7-sprites`
 - [ ] `p7-fields`
 - [ ] `p7-overview`
