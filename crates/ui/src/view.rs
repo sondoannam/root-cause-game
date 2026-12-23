@@ -2284,6 +2284,11 @@ impl Widget for GameView<'_> {
         if self.shows_closeup(area) {
             self.render_closeup(map_area, buf);
         } else {
+            // A character a tile: the mouse reads this map, not the last
+            // close-up.
+            if let Some(cell) = self.drawn {
+                cell.set(None);
+            }
             self.render_map(map_area, buf);
         }
         if sidebar {

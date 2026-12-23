@@ -1,9 +1,10 @@
 #!/usr/bin/env node
 // Headless-browser smoke test of the web build (feature p0-walk-web).
 // Opens the built site, clicks New run on the title screen, types a seed code
-// in the role picker, picks a role, checks the map and the player are drawn, presses `l`,
-// checks the player moved, checks the mouse describes the tile under it, and
-// saves screenshots.
+// in the role picker, picks a role, checks the close-up board is drawn, then
+// on a window too short for it (a character a tile) checks the player is
+// drawn, presses `l`, checks the player moved, checks the mouse describes the
+// tile under it, and saves screenshots.
 //
 // Needs playwright-core (no bundled browser) and a Chrome or Chromium binary:
 //   CHROME_PATH=/usr/bin/google-chrome node scripts/web-smoke.cjs http://127.0.0.1:8080/ out/
@@ -74,6 +75,13 @@ async function playerColumn(page) {
     await page.waitForFunction(() => document.body.innerText.includes("skips to depth"), null, { timeout: 15000 });
     await page.screenshot({ path: path.join(outDir, "0-staging.png") });
     await page.keyboard.press("s");
+    // A tall enough window shows the close-up board: half-block pixels
+    // (feature p7-closeup-map).
+    await page.waitForFunction(() => document.body.innerText.includes("turn 0") && document.body.innerText.includes("\u2580"), null, { timeout: 15000 });
+    await page.screenshot({ path: path.join(outDir, "1-closeup.png") });
+    // Below 24 rows the map is a character a tile, where the player is `@`
+    // (the cells are about 19 px tall).
+    await page.setViewportSize({ width: 1100, height: 430 });
     await page.waitForFunction(() => document.body.innerText.includes("@"), null, { timeout: 15000 });
   } catch (e) {
     await page.screenshot({ path: path.join(outDir, "0-failure.png") });
@@ -100,7 +108,7 @@ async function playerColumn(page) {
 
   // Keys must still work after the window is resized (Ratzilla rebuilds its
   // grid on resize).
-  await page.setViewportSize({ width: 900, height: 480 });
+  await page.setViewportSize({ width: 900, height: 420 });
   await page.waitForTimeout(300);
   await page.keyboard.press("h");
   await page.waitForFunction(() => document.body.innerText.includes("turn 2"), null, { timeout: 5000 });
