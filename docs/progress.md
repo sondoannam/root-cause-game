@@ -3,6 +3,13 @@
 One entry per session, newest first, five lines at most: what changed, what was
 verified and how, what is next.
 
+## 2026-12-23: phase 7, sprites
+
+- `p7-sprites`: `ui::sprites` masks for 28 bugs, 4 roles, 20 items, the Root
+  Cause 8x8; outline, shadow, bob, red frames on tiles about to be hit.
+  Verified: shape and color tests, crowded-fight snapshot, look names them.
+  The browser smoke test now checks the board, then the `@` at 22 rows.
+
 ## 2026-12-23: phase 7, light
 
 - `p7-light`: `ui::lamps` lights the close-up per pixel: torch, bugs in

@@ -21,6 +21,7 @@ mod options;
 mod palette;
 pub mod pixels;
 mod play;
+mod sprites;
 pub mod style;
 mod telemetry;
 mod view;

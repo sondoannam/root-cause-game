@@ -120,8 +120,9 @@ async fn play_over_ssh() {
     );
     channel.data_bytes(&b"s"[..]).await.unwrap();
     assert!(
+        // The map: the player's `@`, or on the close-up its pixels.
         read_until(&mut channel, &mut screen, |s| s.contains("turn 0")
-            && s.contains('@')
+            && (s.contains('@') || s.contains('▀'))
             && s.contains("Retry"))
         .await
     );

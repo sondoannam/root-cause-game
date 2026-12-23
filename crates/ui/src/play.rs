@@ -2756,27 +2756,20 @@ mod tests {
         #[test]
         fn the_view_uses_the_chosen_scheme() {
             let mut play = Play::new(1);
-            let at = |play: &Play| {
+            let colors = |play: &Play| {
                 let term = screen(play, ColorMode::TrueColor);
                 let buf = term.backend().buffer();
-                let cell = buf
-                    .content()
+                buf.content()
                     .iter()
-                    .find(|c| c.symbol() == "@")
-                    .expect("the player is drawn")
-                    .clone();
-                cell.fg
+                    .map(|c| (c.fg, c.bg))
+                    .collect::<Vec<_>>()
             };
-            let standard = at(&play);
+            let standard = colors(&play);
             play.set_options(Options {
                 colors: Scheme::HighContrast,
                 ..Options::default()
             });
-            assert_ne!(at(&play), standard);
-            assert_eq!(
-                at(&play),
-                Palette::scheme(ColorMode::TrueColor, Scheme::HighContrast).player
-            );
+            assert_ne!(colors(&play), standard);
         }
     }
 

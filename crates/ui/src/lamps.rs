@@ -1,7 +1,7 @@
 //! Light per pixel for the close-up, with shadows.
 //!
 //! Every lamp is a point: the player's torch in the layer's light color, each
-//! bug in sight in the bug color, the stairs in sight, and fire. A lamp
+//! bug in sight in its own color, the stairs in sight, and fire. A lamp
 //! reaches the tiles it can see (the same shadowcasting as the player's
 //! sight, so walls cast real shadows), and its light falls off smoothly with
 //! the distance to each pixel. Lamps add.
@@ -67,9 +67,11 @@ impl Lamps {
         }];
         for (id, e) in game.entities() {
             if e.kind != Kind::Player && game.shows(id) && visible.is_visible(e.pos) {
+                // Each bug glows in its own sprite's color.
+                let body = crate::sprites::of_kind(e.kind, None).body;
                 lamps.push(Lamp {
                     at: e.pos,
-                    color: of(palette.bug) * 0.9,
+                    color: Rgb::from_bytes(body) * 0.8,
                     radius: 2.5,
                     reach: Some(reach(e.pos, 3)),
                 });
