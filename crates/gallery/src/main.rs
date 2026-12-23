@@ -141,6 +141,11 @@ fn scenes() -> Vec<(&'static str, Scene)> {
         ("16-depth-6", || play(layer(6))),
         ("17-depth-7", || play(layer(7))),
         ("18-root-cause", || play(boss())),
+        ("19-overview-depth-3", || {
+            let mut play = layer(3)?;
+            play.key(Key::Char('z'), || 0);
+            Some(Shot::Play(Box::new(play)))
+        }),
         ("30-death", || play(death())),
         ("31-win", || play(win())),
         ("40-keys", || {

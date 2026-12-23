@@ -22,11 +22,31 @@ use crate::palette::Palette;
 use crate::pixels::{Canvas, Rgb};
 use crate::style::{BACKGROUND, LayerStyle};
 
-/// Cells across one tile.
-pub const TILE_COLS: u16 = 4;
-/// Cells down one tile (two pixels each).
-pub const TILE_ROWS: u16 = 2;
-/// Pixels a side of one tile.
+/// How big a tile is drawn.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Scale {
+    /// Cells across one tile.
+    pub cols: u16,
+    /// Cells down one tile (two pixels each).
+    pub rows: u16,
+    /// Pixels a side of one tile.
+    pub px: usize,
+}
+
+/// The close-up: 4x4 pixels a tile.
+pub const CLOSE: Scale = Scale {
+    cols: 4,
+    rows: 2,
+    px: 4,
+};
+/// The whole floor: 2x2 pixels a tile.
+pub const WHOLE: Scale = Scale {
+    cols: 2,
+    rows: 1,
+    px: 2,
+};
+
+/// Pixels a side of a close-up tile, which tile pictures are drawn for.
 const PX: usize = 4;
 
 /// Where the close-up was last drawn, so the camera can stay put and a
@@ -39,21 +59,21 @@ pub struct Drawn {
     pub origin: Pos,
     /// The screen area of the map.
     pub area: Rect,
+    /// How big a tile was drawn.
+    pub scale: Scale,
 }
 
 impl Drawn {
     /// The tile under screen cell `col`, `row`, if it is on the board.
     pub fn tile_at(&self, col: u16, row: u16) -> Option<Pos> {
-        let a = self.area;
-        let (cols, rows) = view_tiles(a);
-        let inside = col >= a.x
-            && row >= a.y
-            && col < a.x + cols * TILE_COLS
-            && row < a.y + rows * TILE_ROWS;
+        let (a, s) = (self.area, self.scale);
+        let (cols, rows) = view_tiles(a, s);
+        let inside =
+            col >= a.x && row >= a.y && col < a.x + cols * s.cols && row < a.y + rows * s.rows;
         inside.then(|| {
             Pos::new(
-                self.origin.x + i32::from((col - a.x) / TILE_COLS),
-                self.origin.y + i32::from((row - a.y) / TILE_ROWS),
+                self.origin.x + i32::from((col - a.x) / s.cols),
+                self.origin.y + i32::from((row - a.y) / s.rows),
             )
         })
     }
@@ -61,19 +81,18 @@ impl Drawn {
     /// The screen cell at the top left of `at`'s tile, if it shows.
     #[cfg(test)]
     pub fn cell_of(&self, at: Pos) -> Option<(u16, u16)> {
-        let (cols, rows) = view_tiles(self.area);
+        let (s, (cols, rows)) = (self.scale, view_tiles(self.area, self.scale));
         let (tx, ty) = (at.x - self.origin.x, at.y - self.origin.y);
         let (Ok(tx), Ok(ty)) = (u16::try_from(tx), u16::try_from(ty)) else {
             return None;
         };
-        (tx < cols && ty < rows)
-            .then(|| (self.area.x + tx * TILE_COLS, self.area.y + ty * TILE_ROWS))
+        (tx < cols && ty < rows).then(|| (self.area.x + tx * s.cols, self.area.y + ty * s.rows))
     }
 }
 
-/// How many whole tiles fit across and down `area`.
-pub const fn view_tiles(area: Rect) -> (u16, u16) {
-    (area.width / TILE_COLS, area.height / TILE_ROWS)
+/// How many whole tiles fit across and down `area` at `scale`.
+pub const fn view_tiles(area: Rect, scale: Scale) -> (u16, u16) {
+    (area.width / scale.cols, area.height / scale.rows)
 }
 
 /// The view's top left tile for a player at `player`, given where it was
@@ -150,18 +169,24 @@ fn unit(h: u64) -> f32 {
 /// The whole board seen from `origin`: `cols` by `rows` tiles of `game`,
 /// lit by `lamps`. `phase` moves what drifts (code in the unknown,
 /// conveyors, fire, water); it is 0 on a still screen.
-#[allow(clippy::cast_possible_wrap, clippy::cast_possible_truncation)]
+#[allow(
+    clippy::cast_possible_wrap,
+    clippy::cast_possible_truncation,
+    clippy::too_many_arguments
+)]
 pub fn paint(
     game: &Game,
     origin: Pos,
     (cols, rows): (u16, u16),
+    scale: Scale,
     lamps: &Lamps,
     style: &LayerStyle,
     palette: &Palette,
     phase: u64,
 ) -> Canvas {
     let inks = Inks::new(style, palette);
-    let mut canvas = Canvas::new(usize::from(cols) * PX, usize::from(rows) * PX);
+    let n = scale.px;
+    let mut canvas = Canvas::new(usize::from(cols) * n, usize::from(rows) * n);
     let map = game.map();
     let known = |at: Pos| {
         (map.contains(at) && (game.explored().is_visible(at) || game.visible().is_visible(at)))
@@ -181,9 +206,12 @@ pub fn paint(
             let near = Near::of(at, &known);
             let fog_edge = tile.is_none() && !seen && fog_edge(game, at);
             let h = cell_hash(seed, depth, at);
-            for ly in 0..PX {
-                for lx in 0..PX {
-                    let (x, y) = (tx as usize * PX + lx, ty as usize * PX + ly);
+            for py in 0..n {
+                for px_ in 0..n {
+                    let (x, y) = (tx as usize * n + px_, ty as usize * n + py);
+                    // The tile's picture is drawn for 4x4; a smaller scale
+                    // samples it.
+                    let (lx, ly) = (px_ * PX / n + PX / n / 2, py * PX / n + PX / n / 2);
                     let c = match tile {
                         None if fog_edge => inks.fog * 0.55,
                         None => unknown(at, lx, ly, phase, &inks),
@@ -201,8 +229,8 @@ pub fn paint(
                                 let (albedo, glow) = surface(tile, &here, &near, &inks);
                                 #[allow(clippy::cast_precision_loss)]
                                 let (wx, wy) = (
-                                    at.x as f32 + (lx as f32 + 0.5) / 4.0,
-                                    at.y as f32 + (ly as f32 + 0.5) / 4.0,
+                                    at.x as f32 + (px_ as f32 + 0.5) / n as f32,
+                                    at.y as f32 + (py as f32 + 0.5) / n as f32,
                                 );
                                 let c = albedo.tint(lamps.at(game, at, wx, wy)) * 1.3 + glow;
                                 if calm {
@@ -532,7 +560,16 @@ mod tests {
         let palette = Palette::new(ColorMode::TrueColor);
         let style = crate::style::layer_style(game.layer());
         let lamps = Lamps::of(game, &palette, style.light, 0);
-        paint(game, Pos::new(0, 0), (11, 6), &lamps, &style, &palette, 0)
+        paint(
+            game,
+            Pos::new(0, 0),
+            (11, 6),
+            CLOSE,
+            &lamps,
+            &style,
+            &palette,
+            0,
+        )
     }
 
     /// The 16 pixels of `at`'s tile, as bytes.
@@ -670,6 +707,7 @@ mod tests {
             depth: 1,
             origin: Pos::new(10, 5),
             area: Rect::new(2, 1, 41, 9),
+            scale: CLOSE,
         };
         assert_eq!(drawn.tile_at(2, 1), Some(Pos::new(10, 5)));
         assert_eq!(drawn.tile_at(5, 2), Some(Pos::new(10, 5)));

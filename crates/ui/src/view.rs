@@ -10,7 +10,7 @@ use root_cause_core::{
     Outcome, Pos, Score, Tile, seed,
 };
 
-use crate::closeup::{self, Drawn, TILE_COLS, TILE_ROWS};
+use crate::closeup::{self, Drawn, Scale};
 use crate::fx::{Effect, Effects, FrameRate, Tone};
 use crate::keymap::{Binding, Keymap, key_name};
 use crate::light::Light;
@@ -58,6 +58,10 @@ enum Pass {
 pub struct GameView<'a> {
     /// Where the close-up was last drawn, kept by the session.
     drawn: Option<&'a std::cell::Cell<Option<Drawn>>>,
+    /// How much craft goes into the map.
+    style_look: Look,
+    /// Whether the player asked for the whole floor.
+    overview: bool,
     game: &'a Game,
     log: Option<&'a MessageLog>,
     effects: Option<&'a Effects>,
@@ -101,6 +105,8 @@ impl<'a> GameView<'a> {
     pub const fn new(game: &'a Game, palette: Palette) -> Self {
         Self {
             drawn: None,
+            style_look: Look::Crafted,
+            overview: false,
             game,
             log: None,
             effects: None,
@@ -130,6 +136,8 @@ impl<'a> GameView<'a> {
     pub fn of(play: &'a Play, palette: Palette) -> Self {
         Self {
             drawn: Some(play.drawn()),
+            style_look: play.options().look,
+            overview: play.overview(),
             log: Some(play.log()),
             effects: Some(play.effects()),
             look: match play.mode() {
@@ -154,10 +162,20 @@ impl<'a> GameView<'a> {
             staging_hint: play.staging_hint(),
             ..Self::new(play.game(), {
                 let mut p = Palette::scheme(palette.mode, play.options().colors);
-                p.crafted &= play.options().look == Look::Crafted;
+                p.crafted &= play.options().look != Look::Plain;
                 p
             })
         }
+    }
+
+    /// The same view in `look`: crafted pixels, crafted letters or plain.
+    #[must_use]
+    pub const fn with_look(mut self, look: Look) -> Self {
+        self.style_look = look;
+        if matches!(look, Look::Plain) {
+            self.palette.crafted = false;
+        }
+        self
     }
 
     /// Shows the last lines of `log` under the map.
@@ -2114,26 +2132,33 @@ fn state_note(e: &root_cause_core::Entity) -> Option<String> {
 }
 
 impl GameView<'_> {
-    /// Whether the map is drawn close up: the crafted look, more than 16
-    /// colors, and a screen of at least 80x24.
-    fn shows_closeup(&self, area: Rect) -> bool {
-        self.palette.crafted
-            && self.palette.mode != crate::palette::ColorMode::Ansi16
-            && area.width >= CLOSEUP_MIN_WIDTH
-            && area.height >= CLOSEUP_MIN_HEIGHT
+    /// How the map is drawn in pixels, if it is: the crafted look with more
+    /// than 16 colors draws close up on a screen of at least 80x24, and the
+    /// whole floor when the player asks for it or the screen is smaller.
+    fn board_scale(&self, area: Rect) -> Option<Scale> {
+        let pixels = self.style_look == Look::Crafted
+            && self.palette.crafted
+            && self.palette.mode != crate::palette::ColorMode::Ansi16;
+        let fits = area.width >= CLOSEUP_MIN_WIDTH && area.height >= CLOSEUP_MIN_HEIGHT;
+        pixels.then_some(if fits && !self.overview {
+            closeup::CLOSE
+        } else {
+            closeup::WHOLE
+        })
     }
 
     /// The close-up board in `area`: the tiles painted as pixels, then
     /// whatever stands on them (bugs, items, plans, effects, cursors) from
     /// the map drawn a character a tile, until each has a sprite of its own.
-    fn render_closeup(&self, area: Rect, buf: &mut Buffer) {
+    fn render_pixels(&self, area: Rect, buf: &mut Buffer, scale: Scale) {
         let game = self.game;
         let map = game.map();
-        let (cols, rows) = closeup::view_tiles(area);
+        let (cols, rows) = closeup::view_tiles(area, scale);
+        let n = scale.px;
         let last = self
             .drawn
             .and_then(std::cell::Cell::get)
-            .filter(|d| d.depth == game.depth() && d.area == area)
+            .filter(|d| d.depth == game.depth() && d.area == area && d.scale == scale)
             .map(|d| d.origin);
         let origin = closeup::follow(
             last,
@@ -2145,6 +2170,7 @@ impl GameView<'_> {
             depth: game.depth(),
             origin,
             area,
+            scale,
         };
         if let Some(cell) = self.drawn {
             cell.set(Some(drawn));
@@ -2160,18 +2186,19 @@ impl GameView<'_> {
         let style = style::layer_style(game.layer());
         let phase = self.effects.map_or(0, |fx| fx.phase(4));
         let lamps = crate::lamps::Lamps::of(game, &p, style.light, phase);
-        let mut canvas = closeup::paint(game, origin, (cols, rows), &lamps, &style, &p, phase);
+        let mut canvas =
+            closeup::paint(game, origin, (cols, rows), scale, &lamps, &style, &p, phase);
         let sprited = self.stamp_sprites(&mut canvas, drawn, phase);
         let mark = crate::light::to_rgb(p.item).map_or(Rgb::new(1.0, 1.0, 1.0), Rgb::from_bytes);
         for ty in 0..rows {
             for tx in 0..cols {
                 let (was, now) = (&terrain[(tx, ty)], &things[(tx, ty)]);
-                let (x0, y0) = (usize::from(tx) * 4, usize::from(ty) * 4);
+                let (x0, y0) = (usize::from(tx) * n, usize::from(ty) * n);
                 // An effect that blanks a tile (the sweep into a new depth)
                 // blanks all of it.
                 if now.symbol() == " " && was.symbol().trim() != "" {
-                    for y in y0..y0 + 4 {
-                        for x in x0..x0 + 4 {
+                    for y in y0..y0 + n {
+                        for x in x0..x0 + n {
                             canvas.set(x, y, Rgb::BLACK);
                         }
                     }
@@ -2183,8 +2210,8 @@ impl GameView<'_> {
                     && let Some(rgb) = crate::light::to_rgb(now.bg)
                 {
                     let wash = Rgb::from_bytes(rgb);
-                    for y in y0..y0 + 4 {
-                        for x in x0..x0 + 4 {
+                    for y in y0..y0 + n {
+                        for x in x0..x0 + n {
                             canvas.set(x, y, canvas.get(x, y).mix(wash, 0.5));
                         }
                     }
@@ -2193,28 +2220,15 @@ impl GameView<'_> {
                 // the pointer underlines it.
                 let added = now.modifier - was.modifier;
                 if now.symbol() == was.symbol() {
-                    let edge: &[(usize, usize)] = if added.contains(Modifier::REVERSED) {
-                        &[
-                            (0, 0),
-                            (1, 0),
-                            (2, 0),
-                            (3, 0),
-                            (0, 1),
-                            (3, 1),
-                            (0, 2),
-                            (3, 2),
-                            (0, 3),
-                            (1, 3),
-                            (2, 3),
-                            (3, 3),
-                        ]
-                    } else if added.contains(Modifier::UNDERLINED) {
-                        &[(0, 3), (1, 3), (2, 3), (3, 3)]
-                    } else {
-                        &[]
-                    };
-                    for (dx, dy) in edge {
-                        canvas.set(x0 + dx, y0 + dy, mark * 1.1);
+                    let frame = added.contains(Modifier::REVERSED);
+                    let under = added.contains(Modifier::UNDERLINED);
+                    for dy in 0..n {
+                        for dx in 0..n {
+                            let edge = dx == 0 || dy == 0 || dx == n - 1 || dy == n - 1;
+                            if (frame && edge) || (under && dy == n - 1) {
+                                canvas.set(x0 + dx, y0 + dy, mark * 1.1);
+                            }
+                        }
                     }
                 }
             }
@@ -2227,8 +2241,8 @@ impl GameView<'_> {
             DepthPalette::empty()
         };
         let board = Rect {
-            width: cols * TILE_COLS,
-            height: rows * TILE_ROWS,
+            width: cols * scale.cols,
+            height: rows * scale.rows,
             ..area
         };
         canvas.blit(board, buf, Grade::for_mode(p.mode, slow, &colors));
@@ -2246,7 +2260,10 @@ impl GameView<'_> {
                 {
                     continue;
                 }
-                let cell = &mut buf[(area.x + tx * TILE_COLS + 1, area.y + ty * TILE_ROWS + 1)];
+                // The tile's middle: a close-up tile's second column of its
+                // lower row; an overview tile's first cell.
+                let (cx, cy) = (scale.cols / 2 - 1, scale.rows - 1);
+                let cell = &mut buf[(area.x + tx * scale.cols + cx, area.y + ty * scale.rows + cy)];
                 let bg = cell.bg;
                 cell.set_symbol(now.symbol())
                     .set_style(Style::new().fg(now.fg).bg(bg).add_modifier(now.modifier));
@@ -2278,7 +2295,9 @@ impl GameView<'_> {
         let danger = rgb(p.danger);
         let mut sprited: std::collections::HashMap<(u16, u16), Vec<&'static str>> =
             std::collections::HashMap::new();
-        let (cols, rows) = closeup::view_tiles(drawn.area);
+        let scale = drawn.scale;
+        let n = scale.px;
+        let (cols, rows) = closeup::view_tiles(drawn.area, scale);
         let tile_of = |at: Pos| {
             let (tx, ty) = (at.x - drawn.origin.x, at.y - drawn.origin.y);
             let (Ok(tx), Ok(ty)) = (u16::try_from(tx), u16::try_from(ty)) else {
@@ -2286,7 +2305,42 @@ impl GameView<'_> {
             };
             (tx < cols && ty < rows).then_some((tx, ty))
         };
-        let px = |(tx, ty): (u16, u16)| (usize::from(tx) * 4, usize::from(ty) * 4);
+        let px = |(tx, ty): (u16, u16)| (usize::from(tx) * n, usize::from(ty) * n);
+        // The masks are 4x4; the whole floor's tiles 2x2 take one pixel a
+        // quarter of the mask.
+        let shrink = |rows: &[&'static str]| -> Vec<String> {
+            let k = rows.len() * n / closeup::CLOSE.px;
+            let step = rows.len() / k;
+            (0..k)
+                .map(|r| {
+                    (0..k)
+                        .map(|c| {
+                            let block = (0..step).flat_map(|dr| {
+                                (0..step)
+                                    .map(move |dc| rows[r * step + dr].as_bytes()[c * step + dc])
+                            });
+                            let mut best = b'.';
+                            for ch in block {
+                                if ch == b'#'
+                                    || (ch == b'+' && best == b'.')
+                                    || (ch == b'o' && best == b'.')
+                                {
+                                    best = b'#';
+                                }
+                            }
+                            char::from(best)
+                        })
+                        .collect()
+                })
+                .collect()
+        };
+        let mask = |rows: &[&'static str]| -> Vec<String> {
+            if n == closeup::CLOSE.px {
+                rows.iter().map(|r| (*r).to_string()).collect()
+            } else {
+                shrink(rows)
+            }
+        };
         let item = crate::light::to_rgb(p.item).unwrap_or([96, 180, 255]);
         for (pos, kind) in game.items() {
             if !game.visible().is_visible(pos) {
@@ -2294,14 +2348,14 @@ impl GameView<'_> {
             }
             if let Some(t) = tile_of(pos) {
                 let s = sprites::of_item(kind, item);
-                stamp(
-                    canvas,
-                    px(t),
-                    &s.rows,
-                    Rgb::from_bytes(s.body),
-                    Edge::Dark,
-                    0,
-                );
+                let rows = mask(&s.rows);
+                let rows: Vec<&str> = rows.iter().map(String::as_str).collect();
+                let edge = if n < closeup::CLOSE.px {
+                    Edge::None
+                } else {
+                    Edge::Dark
+                };
+                stamp(canvas, px(t), &rows, Rgb::from_bytes(s.body), edge, 0);
                 sprited.entry(t).or_default().push(item_glyph(kind));
             }
         }
@@ -2324,12 +2378,12 @@ impl GameView<'_> {
             }
             if let Some(t) = tile_of(intent.target) {
                 let (x0, y0) = px(t);
-                for i in 0..4 {
+                for i in 0..n {
                     for (x, y) in [
                         (x0 + i, y0),
-                        (x0 + i, y0 + 3),
+                        (x0 + i, y0 + n - 1),
                         (x0, y0 + i),
-                        (x0 + 3, y0 + i),
+                        (x0 + n - 1, y0 + i),
                     ] {
                         canvas.set(x, y, danger * pulse);
                     }
@@ -2361,17 +2415,34 @@ impl GameView<'_> {
             let lift = usize::from(bob && s.bobs && !e.asleep);
             if e.kind == Kind::RootCause {
                 let (x0, y0) = px(t);
-                let rows: Vec<&str> = sprites::ROOT_CAUSE.to_vec();
+                let rows = mask(&sprites::ROOT_CAUSE);
+                let rows: Vec<&str> = rows.iter().map(String::as_str).collect();
+                let half = rows.len().saturating_sub(n) / 2;
                 stamp(
                     canvas,
-                    (x0.saturating_sub(2), y0.saturating_sub(2)),
+                    (x0.saturating_sub(half), y0.saturating_sub(half)),
                     &rows,
                     Rgb::from_bytes(sprites::ROOT_CAUSE_BODY) * 1.1,
                     edge,
                     0,
                 );
             } else {
-                stamp(canvas, px(t), &s.rows, body, edge, lift);
+                let rows = mask(&s.rows);
+                let rows: Vec<&str> = rows.iter().map(String::as_str).collect();
+                // The whole floor is too small to bob or outline.
+                let (edge, lift) = if n < closeup::CLOSE.px {
+                    (
+                        if matches!(edge, Edge::Colored(_)) {
+                            edge
+                        } else {
+                            Edge::None
+                        },
+                        0,
+                    )
+                } else {
+                    (edge, lift)
+                };
+                stamp(canvas, px(t), &rows, body, edge, lift);
             }
             sprited
                 .entry(t)
@@ -2417,8 +2488,8 @@ impl Widget for GameView<'_> {
             self.render_screens(area, buf);
             return;
         }
-        if self.shows_closeup(area) {
-            self.render_closeup(map_area, buf);
+        if let Some(scale) = self.board_scale(area) {
+            self.render_pixels(map_area, buf, scale);
         } else {
             // A character a tile: the mouse reads this map, not the last
             // close-up.
@@ -2434,7 +2505,8 @@ impl Widget for GameView<'_> {
                 ..map_area
             };
             if self.palette.crafted {
-                self.render_panel(sidebar_area, buf);
+                let minimap = self.board_scale(area) == Some(closeup::CLOSE);
+                self.render_panel(sidebar_area, buf, minimap);
             } else {
                 self.render_sidebar(sidebar_area, buf);
             }
@@ -2730,12 +2802,28 @@ mod tests {
     use ratatui::backend::TestBackend;
     use root_cause_core::{Action, Dir};
 
-    fn draw(game: &Game, w: u16, h: u16) -> Terminal<TestBackend> {
+    /// The screen in the crafted look: pixels, close up from 80x24.
+    fn draw_pixels(game: &Game, w: u16, h: u16) -> Terminal<TestBackend> {
         let mut terminal = Terminal::new(TestBackend::new(w, h)).unwrap();
         terminal
             .draw(|f| {
                 f.render_widget(
                     GameView::new(game, Palette::new(ColorMode::TrueColor)),
+                    f.area(),
+                )
+            })
+            .unwrap();
+        terminal
+    }
+
+    /// The screen a character a tile, in the crafted letters look.
+    fn draw(game: &Game, w: u16, h: u16) -> Terminal<TestBackend> {
+        let mut terminal = Terminal::new(TestBackend::new(w, h)).unwrap();
+        terminal
+            .draw(|f| {
+                f.render_widget(
+                    GameView::new(game, Palette::new(ColorMode::TrueColor))
+                        .with_look(Look::Letters),
                     f.area(),
                 )
             })
@@ -2811,7 +2899,14 @@ mod tests {
         let mut terminal = Terminal::new(TestBackend::new(120, 12)).unwrap();
         let palette = Palette::new(ColorMode::TrueColor);
         terminal
-            .draw(|f| f.render_widget(GameView::new(&game, palette).without_quit_hint(), f.area()))
+            .draw(|f| {
+                f.render_widget(
+                    GameView::new(&game, palette)
+                        .with_look(Look::Letters)
+                        .without_quit_hint(),
+                    f.area(),
+                )
+            })
             .unwrap();
         let buf = terminal.backend().buffer();
         let last: String = (0..120).map(|x| buf[(x, 11)].symbol()).collect();
@@ -2847,7 +2942,7 @@ mod tests {
                 && c.modifier.contains(Modifier::UNDERLINED)
         }));
         // Close up, its sprite is outlined in the danger color.
-        let close = draw(&game, 100, 30);
+        let close = draw_pixels(&game, 100, 30);
         let map = map_area(Rect::new(0, 0, 100, 30));
         let buf = close.backend().buffer();
         let outlined = (map.top()..map.bottom())
@@ -2875,7 +2970,7 @@ mod tests {
         }
         assert_snapshot!("panel_80x24", draw(&game, 80, 24).backend());
         // Feature p7-closeup-map: the close-up board at a roomy size too.
-        assert_snapshot!("closeup_120x40", draw(&game, 120, 40).backend());
+        assert_snapshot!("closeup_120x40", draw_pixels(&game, 120, 40).backend());
         assert_snapshot!("panel_40x10", draw(&game, 40, 10).backend());
         // A short screen keeps the bugs in the panel, and drops the rest.
         let short = draw(&game, 80, 10);
@@ -2950,7 +3045,7 @@ mod tests {
         for (kind, at) in kinds.iter().zip(&spots) {
             game.put_bug(*kind, *at, false);
         }
-        let screen = draw(&game, 100, 30);
+        let screen = draw_pixels(&game, 100, 30);
         assert_snapshot!("crowded_fight_closeup", screen.backend());
         let buf = screen.backend().buffer();
         let map = map_area(Rect::new(0, 0, 100, 30));
@@ -3014,7 +3109,12 @@ mod tests {
                     // A character a tile: below the close-up's width.
                     let mut terminal = Terminal::new(TestBackend::new(79, 30)).unwrap();
                     terminal
-                        .draw(|f| f.render_widget(GameView::new(game, palette), f.area()))
+                        .draw(|f| {
+                            f.render_widget(
+                                GameView::new(game, palette).with_look(Look::Letters),
+                                f.area(),
+                            )
+                        })
                         .unwrap();
                     terminal.backend().buffer().clone()
                 };
@@ -3078,7 +3178,9 @@ mod tests {
             let mut terminal = Terminal::new(TestBackend::new(W, H)).unwrap();
             terminal
                 .draw(|f| {
-                    let view = GameView::new(game, Palette::new(mode)).with_effects(fx);
+                    let view = GameView::new(game, Palette::new(mode))
+                        .with_look(Look::Letters)
+                        .with_effects(fx);
                     f.render_widget(view, f.area());
                 })
                 .unwrap();
@@ -3241,7 +3343,12 @@ mod tests {
             let t = {
                 let mut terminal = Terminal::new(TestBackend::new(60, 18)).unwrap();
                 terminal
-                    .draw(|f| f.render_widget(GameView::new(game, Palette::new(mode)), f.area()))
+                    .draw(|f| {
+                        f.render_widget(
+                            GameView::new(game, Palette::new(mode)).with_look(Look::Letters),
+                            f.area(),
+                        )
+                    })
                     .unwrap();
                 terminal
             };
@@ -3278,7 +3385,12 @@ mod tests {
             let draw_in = |palette| {
                 let mut terminal = Terminal::new(TestBackend::new(60, 18)).unwrap();
                 terminal
-                    .draw(|f| f.render_widget(GameView::new(&game, palette), f.area()))
+                    .draw(|f| {
+                        f.render_widget(
+                            GameView::new(&game, palette).with_look(Look::Letters),
+                            f.area(),
+                        )
+                    })
                     .unwrap();
                 terminal.backend().buffer().clone()
             };

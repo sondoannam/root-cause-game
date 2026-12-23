@@ -3,6 +3,13 @@
 One entry per session, newest first, five lines at most: what changed, what was
 verified and how, what is next.
 
+## 2026-12-23: phase 7, overview
+
+- `p7-overview`: `z` (rebindable, steps aside for an old keys file that
+  uses it) toggles the whole floor at 2x2 pixels; below 80x24 it is the
+  default; braille minimap in the panel; new `letters` look keeps the
+  phase 4.5 map. Verified: key, mouse, look and small-screen tests.
+
 ## 2026-12-23: phase 7, sprites
 
 - `p7-sprites`: `ui::sprites` masks for 28 bugs, 4 roles, 20 items, the Root

@@ -568,7 +568,7 @@ mod tests {
         load_keys(&mut play, &path);
         assert_eq!(play.keymap(), &Keymap::default(), "no file, default keys");
         let mut keys = Keymap::default();
-        keys.bind(root_cause_ui::Binding::Explore, Key::Char('z'))
+        keys.bind(root_cause_ui::Binding::Explore, Key::Char('v'))
             .unwrap();
         save(&path, &keys.to_text()).unwrap();
         load_keys(&mut play, &path);

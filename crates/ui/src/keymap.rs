@@ -49,13 +49,15 @@ pub enum Binding {
     Options,
     /// The codex: a page per bug and item seen.
     Codex,
+    /// The whole floor, or close up.
+    Overview,
     /// Leave the game.
     Quit,
 }
 
 impl Binding {
     /// Every binding, in the order the help screen lists them.
-    pub const ALL: [Binding; 22] = [
+    pub const ALL: [Binding; 23] = [
         Binding::Move(Dir::N),
         Binding::Move(Dir::S),
         Binding::Move(Dir::W),
@@ -74,6 +76,7 @@ impl Binding {
         Binding::Reap,
         Binding::Skill,
         Binding::Look,
+        Binding::Overview,
         Binding::Help,
         Binding::Options,
         Binding::Codex,
@@ -104,6 +107,7 @@ impl Binding {
             Binding::Help => "help",
             Binding::Options => "options",
             Binding::Codex => "codex",
+            Binding::Overview => "overview",
             Binding::Quit => "quit",
         }
     }
@@ -125,6 +129,7 @@ impl Binding {
             Binding::Help => "this list",
             Binding::Options => "motion, speed and colors",
             Binding::Codex => "the codex: what each bug and item does",
+            Binding::Overview => "the whole floor, or close up",
             Binding::Quit => "quit",
         }
     }
@@ -146,6 +151,7 @@ impl Binding {
             Binding::Help => Command::Help,
             Binding::Options => Command::Options,
             Binding::Codex => Command::Codex,
+            Binding::Overview => Command::Overview,
             Binding::Quit => Command::Quit,
         }
     }
@@ -206,7 +212,8 @@ pub struct Keymap {
 impl Default for Keymap {
     /// vi-keys (`hjkl`, `yubn`), arrows and the number row to move; `.` or
     /// `5` waits, `>` descends, `x` explores, `g` or `,` picks up, `i` or `a`
-    /// uses, `t` throws, `d` drops, `r` reaps, `s` uses the skill, `;` looks, `?` shows the
+    /// uses, `t` throws, `d` drops, `r` reaps, `s` uses the skill, `;` looks, `z` shows
+    /// the whole floor, `?` shows the
     /// keys, `o` the options, `q`, Esc or Ctrl+C quit.
     fn default() -> Self {
         use Key::{Char as C, CtrlC, Down, Esc, Left, Right, Up};
@@ -235,6 +242,7 @@ impl Default for Keymap {
                     Binding::Help => vec![C('?')],
                     Binding::Options => vec![C('o')],
                     Binding::Codex => vec![C('c')],
+                    Binding::Overview => vec![C('z')],
                     Binding::Quit => vec![C('q'), Esc, CtrlC],
                 };
                 (b, keys)
@@ -385,11 +393,11 @@ mod tests {
     #[test]
     fn a_changed_keymap_round_trips_too() {
         let mut map = Keymap::default();
-        map.bind(Binding::Explore, Key::Char('z')).unwrap();
+        map.bind(Binding::Explore, Key::Char('v')).unwrap();
         map.bind(Binding::Move(Dir::N), Key::Char('w')).unwrap();
         let back = Keymap::parse(&map.to_text()).unwrap();
         assert_eq!(back, map);
-        assert_eq!(back.command(Key::Char('z')), Some(Command::Explore));
+        assert_eq!(back.command(Key::Char('v')), Some(Command::Explore));
         assert_eq!(back.command(Key::Char('x')), None);
         assert_eq!(
             back.keys_of(Binding::Move(Dir::N)),
@@ -458,6 +466,16 @@ mod tests {
             Some(Command::Act(Action::Move(Dir::N)))
         );
         assert_eq!(map.command(Key::Esc), Some(Command::Quit));
-        assert_eq!(map.command(Key::Char('z')), None);
+        assert_eq!(map.command(Key::Char('z')), Some(Command::Overview));
+        assert_eq!(map.command(Key::Char('v')), None);
+    }
+
+    /// Feature p7-overview: a keys file saved before `z` was the overview's
+    /// still loads; the new default steps aside.
+    #[test]
+    fn an_old_keys_file_that_uses_z_keeps_it() {
+        let map = Keymap::parse("explore = z\n").unwrap();
+        assert_eq!(map.command(Key::Char('z')), Some(Command::Explore));
+        assert!(map.keys_of(Binding::Overview).is_empty());
     }
 }

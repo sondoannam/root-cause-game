@@ -1,6 +1,6 @@
 ---
 source: crates/ui/src/view.rs
-expression: "draw(&game, 120, 40).backend()"
+expression: "draw_pixels(&game, 120, 40).backend()"
 ---
 "  ▀                              ▀                   ▀       ▀ ▀      ▀                       ╭─ Frontend 1/8 ─────────╮"
 "                           ▀                                    ▀                             │ HP ████████████ 20/20  │"
@@ -32,8 +32,8 @@ expression: "draw(&game, 120, 40).backend()"
 "                            ▀▀▀▀▀▀▀▀        ▀                                                 │                        │"
 "                            ▀▀▀▀                                                   ▀          │                        │"
 "                            ▀+▀▀   ▀ ▀                                                        │                        │"
-"                               ▀                ▀   ▀    ▀        ▀          ▀                │                        │"
-"                                    ▀                    ▀                              ▀     │                        │"
+"                               ▀                ▀   ▀    ▀        ▀          ▀                │  ⠰⢶⠶⠦⠄                 │"
+"                                    ▀                    ▀                              ▀     │   ⢸                    │"
 "          ▀                                                            ▀        ▀       ▀     │                        │"
 "         ▀                                                                    ▀               │                        │"
 "               ▀                            ▀ ▀                     ▀            ▀▀       ▀   │                        │"

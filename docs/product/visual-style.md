@@ -22,7 +22,9 @@ and `scripts/gallery` shows the result.
    every layer.
 6. **Plain is always there.** `o` → look → plain draws `#` walls and `.`
    floors in the palette's colors: for slow links, fonts that draw box
-   characters with gaps, and taste.
+   characters with gaps, and taste. `o` → look → letters keeps each layer's
+   crafted style a character a tile (the phase 4.5 map); the default,
+   crafted, draws in pixels.
 7. **Walls are lines the player has seen.** A wall links to the walls
    beside it only where both face the same known floor, so a thick wall
    between two rooms is two lines and the rock behind a face stays blank.
@@ -69,6 +71,11 @@ and `scripts/gallery` shows the result.
    Root Cause 8x8. A bug from deeper down, or the player about to be hit, is
    outlined in red; a tile about to be hit has a pulsing red frame. Some
    bugs bob a pixel when awake.
+14. **The whole floor is 2x2 pixels a tile**: `z` switches between it and
+   the close-up, and screens below 80x24 always show it. Sprites shrink to
+   their 2x2 shapes; the same dead-zone camera scrolls it. Close up, the
+   panel shows the floor in braille under the bug list when there is room,
+   the player's cell in their color and the stairs' in theirs.
 
 ## Layers
 

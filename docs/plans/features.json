@@ -723,7 +723,7 @@
         "Terminals below 80x24 start in the overview",
         "Snapshots at 80x24 and 40x10"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "p7-panel",
