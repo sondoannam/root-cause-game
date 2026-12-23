@@ -8,7 +8,12 @@
 //! 3. a typical turn: the player moves one cell;
 //! 4. a screen shake: the whole game screen shifts one column and back;
 //! 5. an effect frame: a hit flash appears and goes;
-//! 6. being hurt: the map tint locally, the edge pulse over SSH.
+//! 6. being hurt: the map tint locally, the edge pulse over SSH;
+//! 7. motion over SSH;
+//! 8. the pixel canvas (feature p7-pixels): a full scene and a frame where its
+//!    light moves, in full color, dithered to the depth's palette, and as
+//!    256-color indices. Its bytes are printed, not yet held to a limit
+//!    (that comes with decision 0008).
 //!
 //! With `--check` it runs fewer iterations and fails if any median is over
 //! the 4 ms frame budget, or an effect frame is over the SSH byte budget
@@ -28,6 +33,7 @@ use ratatui::style::Color;
 use ratatui::widgets::Widget;
 use ratatui::{Terminal, TerminalOptions, Viewport};
 use root_cause_core::{Action, Dir, Game};
+use root_cause_ui::pixels::{DepthPalette, Grade, sample};
 use root_cause_ui::{ColorMode, Effect, FrameRate, GameView, Palette, Play, SSH_FRAME_BUDGET};
 
 const W: u16 = 80;
@@ -301,6 +307,40 @@ fn main() {
         Play::titled(42),
         &scroll,
     ) > SSH_FRAME_BUDGET;
+
+    // 8. The pixel canvas: a scene drawn and blitted, then its light moved.
+    let depth_palette = DepthPalette::for_depth(3);
+    for (name, grade) in [
+        ("pixels: full color", Grade::Full),
+        (
+            "pixels: depth palette, dithered",
+            Grade::Palette(&depth_palette),
+        ),
+        (
+            "pixels: depth palette, 256 colors",
+            Grade::Indexed(&depth_palette),
+        ),
+    ] {
+        let (mut term, out) = terminal();
+        let (w, h) = (usize::from(W), usize::from(H) * 2);
+        out.take();
+        term.draw(|f| sample(3, w, h, 0.0).blit(f.area(), f.buffer_mut(), grade))
+            .unwrap();
+        let full = out.take();
+        let mut samples = Vec::with_capacity(iterations);
+        let mut moved = 0;
+        for i in 0..iterations {
+            let t = if i % 2 == 0 { 1.5 } else { 0.0 };
+            out.take();
+            let start = Instant::now();
+            term.draw(|f| sample(3, w, h, t).blit(f.area(), f.buffer_mut(), grade))
+                .unwrap();
+            samples.push(start.elapsed());
+            moved = moved.max(out.take());
+        }
+        within &= report(&format!("{name}, light moves"), samples, Some(moved));
+        println!("{:<44} {full} bytes", format!("{name}, full scene"));
+    }
 
     if over_ssh {
         println!("an SSH effect frame is over the budget of {SSH_FRAME_BUDGET} bytes");

@@ -650,6 +650,115 @@
         "it is made from a golden replay in CI"
       ],
       "passes": false
+    },
+    {
+      "id": "p7-pixels",
+      "phase": 7,
+      "priority": 1,
+      "description": "A pixel canvas: two pixels per cell with half blocks, tone curve, bloom, a palette per depth with ordered dithering, and the gallery drawing half blocks exactly",
+      "verify": [
+        "Canvas tests: blit, bloom, palette mapping",
+        "Same scene gives the same cells",
+        "Gallery pictures of every depth"
+      ],
+      "passes": true
+    },
+    {
+      "id": "p7-closeup-map",
+      "phase": 7,
+      "priority": 3,
+      "description": "The close-up board: 4x2 cells per tile, dead-zone camera, walls with lit cap and code-striped face, seeded floor texture, every special tile, cold remembered areas, faint code in the unknown",
+      "verify": [
+        "Every tile kind is drawn",
+        "Same seed gives the same texture on all surfaces",
+        "Camera tests: no scroll inside the dead zone",
+        "Snapshots at 80x24 and 120x40"
+      ],
+      "passes": false
+    },
+    {
+      "id": "p7-light",
+      "phase": 7,
+      "priority": 4,
+      "description": "Light per pixel with wall shadows from the player, bugs in sight, stairs and fire, worked out once per turn and flickered per frame",
+      "verify": [
+        "Light tests: falloff, shadow behind a wall, colors add",
+        "A bug is always brighter than the floor under it",
+        "CPU per frame inside decision 0007"
+      ],
+      "passes": false
+    },
+    {
+      "id": "p7-sprites",
+      "phase": 7,
+      "priority": 5,
+      "description": "A 4x4 sprite with outline, shadow and idle motion for the 27 codex bugs and the Leaked Block, each role and every item; the Root Cause as a 2x2-tile sprite; attack telegraphs as a pulsing red tile outline",
+      "verify": [
+        "No two bug kinds share shape and color",
+        "Look still names everything",
+        "Snapshots of a crowded fight"
+      ],
+      "passes": false
+    },
+    {
+      "id": "p7-fields",
+      "phase": 7,
+      "priority": 8,
+      "description": "Fire, flood and fog drawn per pixel and moving",
+      "verify": [
+        "Effect tests with a fixed clock",
+        "Reduced motion shows them still",
+        "Snapshots"
+      ],
+      "passes": false
+    },
+    {
+      "id": "p7-overview",
+      "phase": 7,
+      "priority": 6,
+      "description": "A rebindable key (default z) toggles the whole floor at 2x2 pixels a tile, scrolling where the floor is wider than the screen; a braille minimap in close-up; travel, mouse and look work in both; a saved keys file using z keeps it",
+      "verify": [
+        "Key and mouse tests in both views",
+        "A saved explore = z still loads",
+        "Terminals below 80x24 start in the overview",
+        "Snapshots at 80x24 and 40x10"
+      ],
+      "passes": false
+    },
+    {
+      "id": "p7-panel",
+      "phase": 7,
+      "priority": 7,
+      "description": "A large lit portrait of the nearest visible bug (or the one under look) in the side panel with its HP and intent; the HUD restyled to match",
+      "verify": [
+        "Snapshots",
+        "The portrait follows the look cursor",
+        "A bug out of sight is never shown"
+      ],
+      "passes": false
+    },
+    {
+      "id": "p7-transitions",
+      "phase": 7,
+      "priority": 9,
+      "description": "A diff-melt between depths with hunk header and +/- gutter, bugs dissolving into pixels, a raymarched title",
+      "verify": [
+        "Effect tests with a fixed clock",
+        "Any key skips",
+        "Reduced motion shows a cut"
+      ],
+      "passes": false
+    },
+    {
+      "id": "p7-budget",
+      "phase": 7,
+      "priority": 2,
+      "description": "SSH stays fast: palette-indexed colors, dead-zone camera, flicker and idle motion off or slowed over SSH, overview on slow links; decision 0008 records the byte budget for this look",
+      "verify": [
+        "Render bench measures bytes per move, per frame and per second of effect at 80x24 and 120x40",
+        "The bench fails over the limits in decision 0008"
+      ],
+      "passes": false
     }
   ]
 }
