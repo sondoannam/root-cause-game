@@ -108,7 +108,7 @@ and watching other players live stay in phase 7.
 - [x] `p6-balance`
 - [ ] `p6-release` (built; the test-tag run waits for the owner)
 - [x] `p6-packages`
-- [ ] `p6-web-deploy`
+- [x] `p6-web-deploy`
 - [ ] `p6-trailer`
 
 ## Decisions

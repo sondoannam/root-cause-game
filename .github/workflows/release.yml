@@ -18,6 +18,8 @@ on:
       - .github/workflows/release.yml
       - scripts/package.sh
       - scripts/package-managers.py
+      - scripts/build-web.sh
+      - scripts/web-smoke.cjs
 
 permissions:
   contents: read
@@ -61,12 +63,53 @@ jobs:
           path: dist/release/*
           if-no-files-found: error
 
+  # The browser build as a static site (feature p6-web-deploy): served from a
+  # subfolder, the way GitHub Pages serves a project site, by a plain static
+  # server, and played in a headless browser before it is packed.
+  web:
+    name: build (web)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@1.90
+        with:
+          targets: wasm32-unknown-unknown
+      - name: Install wasm-bindgen-cli at the Cargo.lock version
+        run: |
+          v="$(awk '/^name = "wasm-bindgen"$/{getline; gsub(/version = |"/,""); print; exit}' Cargo.lock)"
+          curl -sSfL "https://github.com/rustwasm/wasm-bindgen/releases/download/${v}/wasm-bindgen-${v}-x86_64-unknown-linux-musl.tar.gz" \
+            | sudo tar -xz --strip-components=1 -C /usr/local/bin "wasm-bindgen-${v}-x86_64-unknown-linux-musl/wasm-bindgen"
+      - name: Build the site
+        run: bash scripts/build-web.sh
+      - name: Play it from a subfolder with no server code
+        run: |
+          mkdir -p "$RUNNER_TEMP/host"
+          cp -r dist/web "$RUNNER_TEMP/host/root-cause-game"
+          npm install --no-save --prefix "$RUNNER_TEMP/pw" playwright-core@1
+          python3 -m http.server -d "$RUNNER_TEMP/host" 8080 >/dev/null 2>&1 &
+          sleep 1
+          CHROME_PATH="$(command -v google-chrome || command -v chromium)" \
+            NODE_PATH="$RUNNER_TEMP/pw/node_modules" node scripts/web-smoke.cjs http://127.0.0.1:8080/root-cause-game/ web-smoke
+      - name: Pack
+        run: |
+          version=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -1)
+          name="root-cause-v${version}-web"
+          mkdir -p dist/release
+          cp -r dist/web "dist/release/$name"
+          (cd dist/release && zip -qr "$name.zip" "$name" && rm -r "$name" && sha256sum "$name.zip" > "$name.zip.sha256")
+          cat dist/release/*.sha256
+      - uses: actions/upload-artifact@v4
+        with:
+          name: root-cause-web
+          path: dist/release/*
+          if-no-files-found: error
+
   # Checksums, then the Homebrew formula and Scoop manifest made from them
   # and checked with each tool's own linter (feature p6-packages). Neither is
   # published anywhere: they ride along in the draft release.
   packages:
     name: checksums and package managers
-    needs: build
+    needs: [build, web]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
