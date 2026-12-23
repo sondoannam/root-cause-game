@@ -9,6 +9,7 @@
 mod board;
 mod closeup;
 mod codex;
+mod emblem;
 mod floors;
 mod fx;
 mod history;

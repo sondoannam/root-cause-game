@@ -1,5 +1,6 @@
 //! The title screen: the name in half blocks over a quiet incident log, and
-//! a menu that works by key and by mouse.
+//! a menu that works by key and by mouse; in pixels, a raymarched emblem
+//! (roots round a red core) turning slowly beside it.
 
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
@@ -149,6 +150,57 @@ impl GameView<'_> {
         for y in box_top..=box_bottom {
             clear_row(buf, y, center(box_w), box_w);
         }
+        // In pixels, the emblem: above the name where there is room, else
+        // beside the box.
+        if self.board_scale(area).is_some() {
+            let above = box_top.saturating_sub(area.y + 1);
+            let side = area.width.saturating_sub(box_w) / 2;
+            let spot = if above >= 8 {
+                // Down to the blank row over the name.
+                let rows = (above + 1).min(16);
+                let w = rows * 2;
+                Some(Rect::new(center(w), box_top + 1 - rows, w, rows))
+            } else if side >= 18 {
+                let w = (side - 2).min(40);
+                let rows = (w / 2).min(area.height.saturating_sub(2));
+                let mid = (box_top + box_bottom) / 2;
+                let y = mid.saturating_sub(rows / 2).max(area.y);
+                Some(Rect::new(center(box_w) + box_w + 1, y, w, rows))
+            } else {
+                None
+            };
+            if let Some(spot) = spot {
+                let slow = self
+                    .effects
+                    .is_some_and(|fx| fx.rate() == crate::fx::FrameRate::SSH);
+                let step = if slow {
+                    0
+                } else {
+                    self.effects.map_or(0, |fx| fx.phase(4))
+                };
+                let art = crate::emblem::emblem(
+                    usize::from(spot.width),
+                    usize::from(spot.height) * 2,
+                    step,
+                );
+                let colors = crate::pixels::DepthPalette::for_depth(root_cause_core::MAX_DEPTH);
+                let behind: Vec<_> = spot.positions().map(|at| (at, buf[at].clone())).collect();
+                art.blit(
+                    spot,
+                    buf,
+                    crate::pixels::Grade::for_mode(p.mode, slow, &colors),
+                );
+                // Where both of a cell's pixels are the dark behind the
+                // emblem, the log shows through.
+                for (at, cell) in behind {
+                    let (x, y) = (usize::from(at.x - spot.x), usize::from(at.y - spot.y) * 2);
+                    let dark = |c: crate::pixels::Rgb| c.r + c.g + c.b < 0.16;
+                    if dark(art.get(x, y)) && dark(art.get(x, y + 1)) {
+                        buf[at] = cell;
+                    }
+                }
+            }
+        }
         let name = Style::new().fg(p.bug).add_modifier(Modifier::BOLD);
         let tagline = "find it before it finds you";
         if wide {
@@ -219,6 +271,28 @@ mod tests {
             assert!(rows.iter().all(|y| *y < h - 1), "{w}x{h}");
             assert!(right <= w && left < right);
         }
+    }
+
+    /// Feature p7-transitions: in pixels the emblem sits over the name; in
+    /// the letters look there is none.
+    #[test]
+    fn the_emblem_shows_over_the_name_in_pixels() {
+        let palette = crate::Palette::new(crate::ColorMode::TrueColor);
+        let blocks = |look: crate::options::Look| {
+            let play = crate::Play::titled(1);
+            let mut terminal =
+                ratatui::Terminal::new(ratatui::backend::TestBackend::new(120, 40)).unwrap();
+            terminal
+                .draw(|f| f.render_widget(GameView::of(&play, palette).with_look(look), f.area()))
+                .unwrap();
+            let buf = terminal.backend().buffer();
+            (0..12)
+                .flat_map(|y| (40..80).map(move |x| (x, y)))
+                .filter(|&(x, y)| buf[(x, y)].symbol() == "\u{2580}")
+                .count()
+        };
+        assert!(blocks(crate::options::Look::Crafted) > 100);
+        assert_eq!(blocks(crate::options::Look::Letters), 0);
     }
 
     /// Every small size the game allows draws the title, with Quit and

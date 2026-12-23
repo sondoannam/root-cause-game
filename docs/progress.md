@@ -3,6 +3,14 @@
 One entry per session, newest first, five lines at most: what changed, what was
 verified and how, what is next.
 
+## 2026-12-23: phase 7, transitions
+
+- `p7-transitions`: the diff melt into a new depth (card from halfway, card
+  alone over SSH), bugs coming apart in pixels, the raymarched title
+  emblem. Fixed: close up, the depth card was drawn into the scratch map
+  and came out as scattered letters. Verified: melt, SSH, dissolve and
+  emblem tests; bench within budget.
+
 ## 2026-12-23: phase 7, fields
 
 - `p7-fields`: fire, water and fog drawn per pixel and moving across tiles.

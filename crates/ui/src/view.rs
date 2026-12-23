@@ -749,7 +749,7 @@ impl<'a> GameView<'a> {
             };
             buf[cell].set_symbol(glyph).set_style(style);
         }
-        self.render_effects(area, &to_screen, buf);
+        self.render_effects(area, &to_screen, buf, pass != Pass::All);
         if let Some((at, cursor)) = self.look
             && let Some(cell) = to_screen(at)
         {
@@ -1705,11 +1705,14 @@ impl GameView<'_> {
     /// already drawn or put a glyph on a floor tile, so a frame costs a few
     /// bytes; the hurt tint is the one that repaints the map, and it pulses
     /// the edges instead over SSH and in 16 colors.
+    /// `pixels` is set when drawing the scratch maps under the pixel
+    /// board, which draws the depth card and a dying bug itself.
     fn render_effects(
         &self,
         area: Rect,
         to_screen: &impl Fn(Pos) -> Option<(u16, u16)>,
         buf: &mut Buffer,
+        pixels: bool,
     ) {
         let Some(effects) = self.effects else { return };
         let p = self.palette;
@@ -1727,6 +1730,12 @@ impl GameView<'_> {
         };
         for (effect, frame) in effects.active() {
             match effect {
+                // Close up, the board draws these itself.
+                Effect::Dissolve { .. } | Effect::DepthCard { .. } if pixels => {}
+                Effect::Burst {
+                    tone: Tone::Bug, ..
+                } if pixels => {}
+                Effect::Dissolve { .. } => {}
                 Effect::DepthCard { depth } => {
                     if p.crafted {
                         // The new map sweeps in from the left, then the
@@ -2154,6 +2163,48 @@ impl GameView<'_> {
         })
     }
 
+    /// The diff's margin while the old floor melts away: a hunk header on
+    /// the board's top row, then `-` on each row still the old floor and
+    /// `+` on each row the new floor has reached (`rows`, per pixel column).
+    fn render_hunk(&self, depth: u32, rows: &[usize], board: Rect, buf: &mut Buffer) {
+        let p = self.palette;
+        let name = |d: u32| {
+            root_cause_core::Layer::ALL
+                .get(usize::try_from(d).unwrap_or(0).wrapping_sub(1))
+                .map_or("staging", |l| l.name())
+        };
+        let (minus, plus) = (
+            Style::new().fg(p.danger).add_modifier(Modifier::BOLD),
+            Style::new().fg(p.stairs).add_modifier(Modifier::BOLD),
+        );
+        let gutter = rows.get(1).copied().unwrap_or(0);
+        for y in board.top() + 1..board.bottom() {
+            let px = usize::from(y - board.y) * 2;
+            let (glyph, style) = if px + 1 < gutter {
+                ("+", plus)
+            } else {
+                ("-", minus)
+            };
+            buf[(board.x, y)]
+                .set_symbol(glyph)
+                .set_style(style.bg(Color::Black));
+        }
+        let header = format!(
+            " @@ -{},1 +{depth},1 @@ {} \u{2192} {} ",
+            depth.saturating_sub(1),
+            name(depth.saturating_sub(1)),
+            name(depth)
+        );
+        Line::styled(
+            header,
+            Style::new()
+                .fg(p.status)
+                .bg(Color::Black)
+                .add_modifier(Modifier::BOLD),
+        )
+        .render(Rect { height: 1, ..board }, buf);
+    }
+
     /// The close-up board in `area`: the tiles painted as pixels, then
     /// whatever stands on them (bugs, items, plans, effects, cursors) from
     /// the map drawn a character a tile, until each has a sprite of its own.
@@ -2195,7 +2246,39 @@ impl GameView<'_> {
         let lamps = crate::lamps::Lamps::of(game, &p, style.light, phase);
         let mut canvas =
             closeup::paint(game, origin, (cols, rows), scale, &lamps, &style, &p, phase);
+        // A dying bug comes apart under whoever still stands.
+        for (effect, frame) in self.effects.iter().flat_map(|fx| fx.active()) {
+            if let Effect::Dissolve { at, kind, seed } = effect {
+                closeup::dissolve(&mut canvas, &drawn, at, kind, seed, frame);
+            }
+        }
         let sprited = self.stamp_sprites(&mut canvas, drawn, phase);
+        let slow = self.effects.is_some_and(|fx| fx.rate() == FrameRate::SSH);
+        // A new depth melts the old floor away as a diff (not over SSH,
+        // where the card alone shows the change).
+        let mut card = None;
+        let mut melted = None;
+        for (effect, frame) in self.effects.iter().flat_map(|fx| fx.active()) {
+            match effect {
+                Effect::DepthCard { depth } if p.crafted => {
+                    let melting = !slow && frame < crate::fx::MELT_FRAMES;
+                    if melting {
+                        let rows = closeup::melt_rows(
+                            canvas.width(),
+                            canvas.height(),
+                            frame,
+                            game.seed() ^ u64::from(depth),
+                        );
+                        closeup::melt(&mut canvas, &rows, game.seed());
+                        melted = Some((depth, rows));
+                    }
+                    if !melting || frame >= crate::fx::MELT_FRAMES / 2 {
+                        card = Some(depth);
+                    }
+                }
+                _ => {}
+            }
+        }
         let mark = crate::light::to_rgb(p.item).map_or(Rgb::new(1.0, 1.0, 1.0), Rgb::from_bytes);
         for ty in 0..rows {
             for tx in 0..cols {
@@ -2240,7 +2323,6 @@ impl GameView<'_> {
                 }
             }
         }
-        let slow = self.effects.is_some_and(|fx| fx.rate() == FrameRate::SSH);
         // The palette only where it is used: over SSH and in 256 colors.
         let colors = if slow || p.mode != crate::palette::ColorMode::TrueColor {
             DepthPalette::for_depth(game.depth())
@@ -2278,6 +2360,12 @@ impl GameView<'_> {
                     cell.set_bg(now.bg);
                 }
             }
+        }
+        if let Some((depth, rows)) = melted {
+            self.render_hunk(depth, &rows, board, buf);
+        }
+        if let Some(depth) = card {
+            self.render_depth_card(depth, board, buf);
         }
     }
 }
