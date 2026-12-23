@@ -81,6 +81,12 @@ and `scripts/gallery` shows the result.
    a pixel (the Root Cause two) on a glow of its color, lit from the top
    left, with its name, health and plan under it. Only bugs the list shows
    are drawn there.
+16. **Fields move across tiles, not inside them**: flames scroll up and go
+   white-hot at their tips with dark scorch between tongues, two ripples
+   cross on water with light on their crests, fog drifts east in banks. All
+   of it is hash noise and triangle waves (no sines), so every machine
+   draws the same frame, at four steps a second; reduced motion holds it
+   still.
 
 ## Layers
 

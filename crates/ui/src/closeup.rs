@@ -438,24 +438,83 @@ fn surface(tile: Tile, h: &Here, near: &Near, inks: &Inks) -> (Rgb, Rgb) {
     }
 }
 
-/// `c` with the fields on its tile: fire glowing and moving up, water
-/// rippling, fog over it.
+/// Smooth noise in 0..1 over the plane, one lattice point every `cell`
+/// pixels, blended between them: what moves fog and flames. Only sums and
+/// products of hashes, so it is the same on every machine.
+#[allow(clippy::cast_precision_loss, clippy::cast_possible_wrap)]
+fn smooth(seed: u64, x: i64, y: i64, cell: i64) -> f32 {
+    let (cx, cy) = (x.div_euclid(cell), y.div_euclid(cell));
+    let (fx, fy) = (
+        x.rem_euclid(cell) as f32 / cell as f32,
+        y.rem_euclid(cell) as f32 / cell as f32,
+    );
+    let corner = |dx: i64, dy: i64| {
+        let k = ((cx + dx) as u64).wrapping_mul(0x9E37_79B9) ^ ((cy + dy) as u64).rotate_left(29);
+        unit(mix(seed ^ k))
+    };
+    // Smoothstep, so the lattice does not show.
+    let (sx, sy) = (fx * fx * (3.0 - 2.0 * fx), fy * fy * (3.0 - 2.0 * fy));
+    let top = corner(0, 0) + (corner(1, 0) - corner(0, 0)) * sx;
+    let bottom = corner(0, 1) + (corner(1, 1) - corner(0, 1)) * sx;
+    top + (bottom - top) * sy
+}
+
+/// A triangle wave in -1..1 with period `period`: a ripple, without sines.
 #[allow(clippy::cast_precision_loss)]
+fn wave(v: i64, period: i64) -> f32 {
+    let t = v.rem_euclid(period) as f32 / period as f32;
+    4.0 * (t - 0.5).abs() - 1.0
+}
+
+/// `c` with the fields on its tile: flames that rise, water that ripples,
+/// fog that drifts. Each is worked out on the whole floor's pixels, so it
+/// flows across tiles; `h.phase` (four steps a second, 0 on a still screen)
+/// moves it.
+#[allow(
+    clippy::cast_precision_loss,
+    clippy::cast_possible_wrap,
+    clippy::cast_possible_truncation
+)]
 fn fields(game: &Game, h: &Here, c: Rgb, inks: &Inks) -> Rgb {
     let fields = game.fields();
     let mut c = c;
+    let wx = i64::from(h.at.x) * PX as i64 + h.lx as i64;
+    let wy = i64::from(h.at.y) * PX as i64 + h.ly as i64;
+    let t = h.phase as i64;
     if fields.is_flooded(h.at) {
-        let ripple = ((h.lx + h.ly + usize::try_from(h.phase).unwrap_or(0)) % 4) as f32 / 3.0;
-        c = c.mix(inks.water, 0.6) + inks.water * (0.25 * ripple);
+        // Two ripples crossing, slow and slanted; their crests catch light
+        // and the troughs go dark.
+        let a = wave(wx * 2 + wy + t, 11);
+        let b = wave(wy * 3 - wx - t * 2, 13);
+        let swell = (a + b) * 0.5;
+        let deep = 0.6 + 0.1 * f32::from(fields.flood(h.at).min(4)) / 4.0;
+        c = c.mix(inks.water * (0.95 + 0.4 * swell), deep);
+        if swell > 0.45 {
+            c += Rgb::new(0.3, 0.45, 0.55) * ((swell - 0.45) * 2.0);
+        }
     }
     let fog = fields.fog(h.at);
     if fog > 0 {
-        c = c.mix(inks.fog * 0.8, 0.2 + 0.1 * f32::from(fog.min(3)));
+        // Banks of fog sliding east: thick in some places, thin in others,
+        // thicker overall where it is denser.
+        let n = smooth(0xF06, wx - t, wy, 6) * 0.65 + smooth(0xF07, wx - t * 2, wy * 2, 3) * 0.35;
+        let thick = 0.1 * f32::from(fog.min(3));
+        c = c.mix(inks.fog * (0.7 + 0.4 * n), (thick + 0.8 * n * n).min(0.9));
     }
     if fields.is_burning(h.at) {
-        let n = unit(mix(h.px ^ h.phase.wrapping_mul(0x9E37)));
-        let up = 1.0 - h.ly as f32 / 4.0;
-        c = c * 0.6 + inks.ember.mix(inks.fire, n * up) * (0.8 + 0.6 * n);
+        // Tongues of flame: noise scrolling up, hottest at the tile's foot;
+        // between the tongues the floor shows dark and scorched, and the
+        // tips go white-hot where the noise peaks.
+        let n = smooth(0xF1E, wx * 2, wy + t * 2, 3) * 0.75
+            + unit(mix(h.px ^ (t as u64).wrapping_mul(0x9E37))) * 0.25;
+        let foot = (h.ly as f32 + 1.0) / PX as f32;
+        let heat = (n * 1.1 + foot * 0.4 - 0.2).clamp(0.0, 1.0);
+        let flame = if heat > 0.75 {
+            inks.fire + Rgb::new(0.6, 0.5, 0.3) * ((heat - 0.75) * 4.0)
+        } else {
+            inks.ember.mix(inks.fire, heat / 0.75)
+        };
+        c = c * (0.4 * (1.0 - heat)) + flame * (0.5 + 0.9 * heat);
     }
     c
 }

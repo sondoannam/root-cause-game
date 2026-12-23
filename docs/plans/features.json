@@ -710,7 +710,7 @@
         "Reduced motion shows them still",
         "Snapshots"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "p7-overview",
