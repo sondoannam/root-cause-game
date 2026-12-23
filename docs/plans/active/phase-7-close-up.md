@@ -121,4 +121,7 @@ One PR per feature, each with gallery pictures before and after.
 - [ ] `p7-overview`
 - [ ] `p7-panel`
 - [ ] `p7-transitions`
-- [ ] `p7-budget`
+- [ ] `p7-budget` (measurement in: the render bench prints bytes per move,
+  the largest effect frame and bytes per second of effect at 80x24 and
+  120x40, and fails over 0007's 8 KB a frame and 64 KB a second; the limits
+  for the close-up come with decision 0008)

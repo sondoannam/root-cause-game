@@ -3,6 +3,13 @@
 One entry per session, newest first, five lines at most: what changed, what was
 verified and how, what is next.
 
+## 2026-12-23: phase 7, budget measurement
+
+- `p7-budget` (first part): the render bench measures the SSH budget at
+  80x24 and 120x40: bytes per move, the largest effect frame and bytes per
+  second of each effect, and fails over decision 0007's 64 KB a second too.
+  Verified: `render --check`. `passes` stays false until decision 0008.
+
 ## 2026-12-23: phase 7, pixels
 
 - `p7-pixels`: `ui::pixels` canvas (two pixels a cell with `▀`, tone curve,
