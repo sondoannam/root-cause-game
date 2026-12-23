@@ -1,0 +1,14 @@
+[package]
+name = "root-cause-visual-lab"
+description = "Throwaway prototypes for the next visual direction: not part of the game."
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+# Kept out of the game's workspace on purpose: research code, no CI.
+[workspace]
+
+[dependencies]
+root-cause-core = { path = "../../crates/core" }
+root-cause-ui = { path = "../../crates/ui" }
+ratatui = { version = "0.30", default-features = false, features = ["std", "crossterm"] }

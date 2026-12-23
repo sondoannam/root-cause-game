@@ -1,0 +1,1145 @@
+//! Prototypes for a bolder look, drawn with the game's real floors where it
+//! matters. Each scene is written as a gallery `.cells` dump, so
+//! `scripts/gallery-render.py` turns it into a PNG.
+//!
+//!     cargo run --release -- OUT_DIR
+//!
+//! Also prints how many bytes each scene and each animation step would send
+//! to a real terminal, through Ratatui's own crossterm backend.
+
+use std::fmt::Write as _;
+use std::path::PathBuf;
+
+use ratatui::backend::{CrosstermBackend, TestBackend};
+use ratatui::buffer::Buffer;
+use ratatui::layout::Rect;
+use ratatui::style::{Color, Modifier, Style};
+use ratatui::{Terminal, TerminalOptions, Viewport};
+use root_cause_core::{Dir, Game, Kind, Pos, Tile};
+use root_cause_ui::{ColorMode, GameView, Key, Motion, Options, Palette, Play};
+
+const W: u16 = 120;
+const H: u16 = 40;
+
+// ---------------------------------------------------------------- pixels
+
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+struct V3(f32, f32, f32);
+
+impl V3 {
+    fn add(self, o: V3) -> V3 {
+        V3(self.0 + o.0, self.1 + o.1, self.2 + o.2)
+    }
+    fn sub(self, o: V3) -> V3 {
+        V3(self.0 - o.0, self.1 - o.1, self.2 - o.2)
+    }
+    fn mul(self, k: f32) -> V3 {
+        V3(self.0 * k, self.1 * k, self.2 * k)
+    }
+    fn hadamard(self, o: V3) -> V3 {
+        V3(self.0 * o.0, self.1 * o.1, self.2 * o.2)
+    }
+    fn dot(self, o: V3) -> f32 {
+        self.0 * o.0 + self.1 * o.1 + self.2 * o.2
+    }
+    fn len(self) -> f32 {
+        self.dot(self).sqrt()
+    }
+    fn norm(self) -> V3 {
+        let l = self.len().max(1e-6);
+        self.mul(1.0 / l)
+    }
+    fn mix(self, o: V3, t: f32) -> V3 {
+        self.mul(1.0 - t).add(o.mul(t))
+    }
+    fn luma(self) -> f32 {
+        0.2126 * self.0 + 0.7152 * self.1 + 0.0722 * self.2
+    }
+}
+
+fn rgb(hex: u32) -> V3 {
+    V3(
+        ((hex >> 16) & 255) as f32 / 255.0,
+        ((hex >> 8) & 255) as f32 / 255.0,
+        (hex & 255) as f32 / 255.0,
+    )
+}
+
+fn color(c: V3) -> Color {
+    // A soft tone curve, so bright light rolls off instead of clipping.
+    let tone = |x: f32| {
+        let x = x.max(0.0);
+        let y = x / (1.0 + 0.35 * x) * 1.35;
+        let v = (y.min(1.0).powf(1.0 / 1.1) * 255.0).round() as u8;
+        // ROOT_CAUSE_LAB_STEP=24 rounds colours, to see what that saves.
+        let step: u8 = std::env::var("ROOT_CAUSE_LAB_STEP").ok().and_then(|s| s.parse().ok()).unwrap_or(1);
+        v / step * step
+    };
+    Color::Rgb(tone(c.0), tone(c.1), tone(c.2))
+}
+
+struct Pixels {
+    w: usize,
+    h: usize,
+    px: Vec<V3>,
+}
+
+impl Pixels {
+    fn new(w: usize, h: usize) -> Self {
+        Self { w, h, px: vec![V3::default(); w * h] }
+    }
+    fn get(&self, x: usize, y: usize) -> V3 {
+        self.px[y * self.w + x]
+    }
+    fn set(&mut self, x: usize, y: usize, c: V3) {
+        if x < self.w && y < self.h {
+            self.px[y * self.w + x] = c;
+        }
+    }
+    fn add(&mut self, x: usize, y: usize, c: V3) {
+        if x < self.w && y < self.h {
+            let i = y * self.w + x;
+            self.px[i] = self.px[i].add(c);
+        }
+    }
+
+    /// Two pixels a cell, top in the foreground of `▀`, bottom behind it.
+    fn blit(&self, area: Rect, buf: &mut Buffer) {
+        for cy in 0..area.height {
+            for cx in 0..area.width {
+                let (x, y) = (usize::from(cx), usize::from(cy) * 2);
+                if x >= self.w || y + 1 >= self.h {
+                    continue;
+                }
+                let top = color(self.get(x, y));
+                let bottom = color(self.get(x, y + 1));
+                let cell = &mut buf[(area.x + cx, area.y + cy)];
+                if top == bottom {
+                    cell.set_symbol(" ").set_bg(bottom);
+                } else {
+                    cell.set_symbol("▀").set_fg(top).set_bg(bottom);
+                }
+            }
+        }
+    }
+
+    /// A cheap bloom: what is bright bleeds into its neighbours.
+    fn bloom(&mut self, threshold: f32, strength: f32, radius: i32) {
+        let src = self.px.clone();
+        for y in 0..self.h as i32 {
+            for x in 0..self.w as i32 {
+                let c = src[(y as usize) * self.w + x as usize];
+                let over = c.luma() - threshold;
+                if over <= 0.0 {
+                    continue;
+                }
+                for dy in -radius..=radius {
+                    for dx in -radius..=radius {
+                        let d2 = (dx * dx + dy * dy) as f32;
+                        let k = strength * over * (-d2 / (radius as f32)).exp();
+                        if x + dx >= 0 && y + dy >= 0 {
+                            self.add((x + dx) as usize, (y + dy) as usize, c.mul(k));
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn hash(mut x: u32) -> u32 {
+    x ^= x >> 16;
+    x = x.wrapping_mul(0x7feb_352d);
+    x ^= x >> 15;
+    x = x.wrapping_mul(0x846c_a68b);
+    x ^ (x >> 16)
+}
+
+fn hash2(a: i32, b: i32, c: u32) -> u32 {
+    hash((a as u32).wrapping_mul(73_856_093) ^ (b as u32).wrapping_mul(19_349_663) ^ c)
+}
+
+fn unit(h: u32) -> f32 {
+    (h & 0xffff) as f32 / 65535.0
+}
+
+// ---------------------------------------------------------------- text
+
+fn text(buf: &mut Buffer, x: u16, y: u16, s: &str, style: Style) {
+    buf.set_string(x, y, s, style);
+}
+
+/// Text over pixels: each glyph keeps the picture behind it as its
+/// background.
+fn label(buf: &mut Buffer, x: u16, y: u16, s: &str, fg: Color, bold: bool) {
+    for (i, ch) in s.chars().enumerate() {
+        let cell = &mut buf[(x + i as u16, y)];
+        let bg = match (cell.fg, cell.bg, cell.symbol()) {
+            (Color::Rgb(a, b, c), Color::Rgb(d, e, f), "▀") => Color::Rgb(
+                ((u16::from(a) + u16::from(d)) / 2) as u8,
+                ((u16::from(b) + u16::from(e)) / 2) as u8,
+                ((u16::from(c) + u16::from(f)) / 2) as u8,
+            ),
+            (_, bg, _) => bg,
+        };
+        cell.set_char(ch).set_fg(fg).set_bg(bg);
+        if bold {
+            cell.modifier.insert(Modifier::BOLD);
+        }
+    }
+}
+
+// ---------------------------------------------------------------- scene 1
+
+const KIND_COLORS: [u32; 8] = [
+    0xff5c7a, 0x6cf2c2, 0xffb454, 0x8f7bff, 0x4fd0ff, 0xf2e86c, 0xff7bd5, 0x9dff6c,
+];
+
+fn kind_color(kind: Kind) -> V3 {
+    rgb(KIND_COLORS[(kind as usize) % KIND_COLORS.len()])
+}
+
+struct Camera {
+    pos: (f32, f32),
+    dir: (f32, f32),
+    plane: (f32, f32),
+}
+
+fn camera(game: &Game, facing: Dir, forward: f32) -> Camera {
+    let me = game.player_pos();
+    let (dx, dy) = match facing {
+        Dir::N => (0.0, -1.0),
+        Dir::S => (0.0, 1.0),
+        Dir::E => (1.0, 0.0),
+        _ => (-1.0, 0.0),
+    };
+    Camera {
+        pos: (me.x as f32 + 0.5 + dx * forward, me.y as f32 + 0.5 + dy * forward),
+        dir: (dx, dy),
+        // A wide lens: roughly 80 degrees, so side passages show.
+        plane: (-dy * 0.84, dx * 0.84),
+    }
+}
+
+/// Towards the nearest bug in sight, else the longest run of floor ahead.
+fn best_facing(game: &Game) -> Dir {
+    let me = game.player_pos();
+    if let Some((_, e)) = game
+        .entities()
+        .filter(|(_, e)| e.kind != Kind::Player && game.visible().is_visible(e.pos))
+        .min_by_key(|(_, e)| e.pos.chebyshev(me))
+    {
+        let (dx, dy) = (e.pos.x - me.x, e.pos.y - me.y);
+        return if dx.abs() >= dy.abs() {
+            if dx > 0 { Dir::E } else { Dir::W }
+        } else if dy > 0 {
+            Dir::S
+        } else {
+            Dir::N
+        };
+    }
+    let mut best = (0, Dir::E);
+    for d in [Dir::N, Dir::E, Dir::S, Dir::W] {
+        let (dx, dy) = d.delta();
+        let mut n = 0;
+        while game.map().tile(Pos::new(me.x + dx * (n + 1), me.y + dy * (n + 1))).is_walkable() {
+            n += 1;
+        }
+        if n > best.0 {
+            best = (n, d);
+        }
+    }
+    best.1
+}
+
+/// Walls are listings: lines of code in panels, coloured like syntax.
+fn wall_texture(tile: Pos, side: u8, u: f32, v: f32, depth: u32) -> V3 {
+    let base = match depth {
+        1..=2 => rgb(0x1d2633),
+        3..=4 => rgb(0x262033),
+        5..=6 => rgb(0x2e2420),
+        _ => rgb(0x311a22),
+    };
+    let frame = u < 0.035 || u > 0.965 || v < 0.03;
+    if frame {
+        return base.mul(0.45);
+    }
+    if v > 0.9 {
+        // A skirting board that carries a thin status light.
+        let led = (u * 10.0).fract() < 0.12 && hash2(tile.x, tile.y, u32::from(side)) % 3 == 0;
+        return if led { rgb(0x6cf2c2).mul(1.1) } else { base.mul(0.6) };
+    }
+    let lines = 13.0;
+    let row = (v * lines) as i32;
+    let fy = (v * lines).fract();
+    let h = hash2(tile.x * 4 + i32::from(side), tile.y * 31 + row, 7);
+    if fy < 0.22 || fy > 0.7 {
+        return base;
+    }
+    let indent = 0.08 + (h % 4) as f32 * 0.07;
+    let len = 0.15 + unit(hash(h)) * 0.6;
+    if u < indent || u > indent + len {
+        return base.mul(1.05);
+    }
+    // Tokens: gaps between words, each word its own colour.
+    let word = ((u - indent) * 18.0) as i32;
+    let wh = hash2(row, word, h);
+    if wh % 7 == 0 {
+        return base;
+    }
+    let ink = match wh % 5 {
+        0 => rgb(0xc792ea),
+        1 => rgb(0x89ddff),
+        2 => rgb(0xc3e88d),
+        3 => rgb(0xf78c6c),
+        _ => rgb(0x9aa4b2),
+    };
+    base.mix(ink, 0.55)
+}
+
+fn floor_texture(tile: Tile, fx: f32, fy: f32, wx: i32, wy: i32, t: f32) -> (V3, V3) {
+    // (albedo, emitted light)
+    let grid = fx < 0.04 || fy < 0.04;
+    let plain = if grid { rgb(0x2b3442) } else { rgb(0x151a22) };
+    match tile {
+        Tile::StairsDown => {
+            let ring = ((fx - 0.5).hypot(fy - 0.5) * 9.0 - t * 2.0).sin() * 0.5 + 0.5;
+            (rgb(0x0c2a33), rgb(0x4fd0ff).mul(0.9 + ring * 1.4))
+        }
+        Tile::Legacy => (rgb(0x3a2a10), rgb(0xffb454).mul(0.15 * (hash2(wx, wy, 3) % 3) as f32)),
+        Tile::Privileged => (rgb(0x3a1018), rgb(0xff5c7a).mul(0.35)),
+        Tile::ConveyorEast | Tile::ConveyorWest => {
+            let stripe = ((fx + fy * 0.0 + t) * 4.0).fract() < 0.5;
+            (if stripe { rgb(0x30303a) } else { rgb(0x1a1a22) }, V3::default())
+        }
+        _ => (plain, V3::default()),
+    }
+}
+
+fn raycast(game: &Game, facing: Dir, forward: f32, t: f32, px: &mut Pixels) -> Vec<f32> {
+    let cam = camera(game, facing, forward);
+    let (w, h) = (px.w, px.h);
+    let mut zbuf = vec![f32::MAX; w];
+    let depth = game.layer().depth();
+    let fog = rgb(0x07090d);
+    let flicker = 1.0 + 0.06 * (t * 13.0).sin() + 0.04 * (t * 29.0).sin();
+    let torch = |d: f32| flicker * 1.6 / (1.0 + 0.09 * d * d);
+    let horizon = h as f32 * 0.5;
+    // Every bug in sight is a coloured light; so is the way down.
+    let mut lights: Vec<((f32, f32), V3)> = game
+        .entities()
+        .filter(|(_, e)| e.kind != Kind::Player && game.visible().is_visible(e.pos))
+        .map(|(_, e)| ((e.pos.x as f32 + 0.5, e.pos.y as f32 + 0.5), kind_color(e.kind).mul(1.4)))
+        .collect();
+    let (mw, mh) = (game.map().width(), game.map().height());
+    for y in 0..mh {
+        for x in 0..mw {
+            let at = Pos::new(x, y);
+            if game.map().tile(at) == Tile::StairsDown && game.explored().is_visible(at) {
+                lights.push(((x as f32 + 0.5, y as f32 + 0.5), rgb(0x4fd0ff).mul(1.6)));
+            }
+        }
+    }
+    let lit_by = |wx: f32, wy: f32| {
+        lights.iter().fold(V3::default(), |acc, ((lx, ly), c)| {
+            let d2 = (wx - lx).powi(2) + (wy - ly).powi(2);
+            acc.add(c.mul(0.6 / (1.0 + d2 * 0.9)))
+        })
+    };
+    // Floor and ceiling first, row by row.
+    for y in 0..h {
+        let p = y as f32 - horizon + 0.5;
+        let row_dist = (h as f32 * 0.5) / p.abs();
+        for x in 0..w {
+            let camx = 2.0 * x as f32 / w as f32 - 1.0;
+            let rx = cam.dir.0 + cam.plane.0 * camx;
+            let ry = cam.dir.1 + cam.plane.1 * camx;
+            let wx = cam.pos.0 + rx * row_dist;
+            let wy = cam.pos.1 + ry * row_dist;
+            let (tx, ty) = (wx.floor() as i32, wy.floor() as i32);
+            let (fx, fy) = (wx - wx.floor(), wy - wy.floor());
+            let at = Pos::new(tx, ty);
+            let lit = torch(row_dist);
+            let c = if p > 0.0 {
+                let (albedo, glow) = floor_texture(game.map().tile(at), fx, fy, tx, ty, t);
+                let seen = game.explored().is_visible(at);
+                let k = if seen { 1.0 } else { 0.35 };
+                let extra = lit_by(wx, wy);
+                albedo.mul(lit * k).add(albedo.hadamard(extra).mul(1.6)).add(glow.mul(k))
+            } else {
+                // Ceiling: cable trays every other tile.
+                let tray = (fx - 0.5).abs() < 0.05 && tx % 2 == 0;
+                let base = if tray { rgb(0x262c36) } else { rgb(0x0e1117) };
+                base.mul(lit * 0.8)
+            };
+            let f = 1.0 - (-row_dist * 0.11).exp();
+            px.set(x, y, c.mix(fog, f));
+        }
+    }
+    // Walls, one ray a column.
+    for x in 0..w {
+        let camx = 2.0 * x as f32 / w as f32 - 1.0;
+        let rx = cam.dir.0 + cam.plane.0 * camx;
+        let ry = cam.dir.1 + cam.plane.1 * camx;
+        let (mut mx, mut my) = (cam.pos.0.floor() as i32, cam.pos.1.floor() as i32);
+        let ddx = if rx == 0.0 { f32::MAX } else { (1.0 / rx).abs() };
+        let ddy = if ry == 0.0 { f32::MAX } else { (1.0 / ry).abs() };
+        let (sx, mut sdx) = if rx < 0.0 {
+            (-1, (cam.pos.0 - mx as f32) * ddx)
+        } else {
+            (1, (mx as f32 + 1.0 - cam.pos.0) * ddx)
+        };
+        let (sy, mut sdy) = if ry < 0.0 {
+            (-1, (cam.pos.1 - my as f32) * ddy)
+        } else {
+            (1, (my as f32 + 1.0 - cam.pos.1) * ddy)
+        };
+        let mut side = 0u8;
+        let mut hit = false;
+        for _ in 0..64 {
+            if sdx < sdy {
+                sdx += ddx;
+                mx += sx;
+                side = 0;
+            } else {
+                sdy += ddy;
+                my += sy;
+                side = 1;
+            }
+            if game.map().tile(Pos::new(mx, my)) == Tile::Wall {
+                hit = true;
+                break;
+            }
+        }
+        if !hit {
+            continue;
+        }
+        let dist = if side == 0 { sdx - ddx } else { sdy - ddy };
+        zbuf[x] = dist;
+        let line_h = h as f32 / dist;
+        let top = horizon - line_h * 0.5;
+        let mut u = if side == 0 { cam.pos.1 + dist * ry } else { cam.pos.0 + dist * rx };
+        u -= u.floor();
+        if (side == 0 && rx > 0.0) || (side == 1 && ry < 0.0) {
+            u = 1.0 - u;
+        }
+        let tile = Pos::new(mx, my);
+        let seen = game.explored().is_visible(tile);
+        let shade = if side == 1 { 0.78 } else { 1.0 };
+        for y in 0..h {
+            let fy = y as f32 + 0.5;
+            if fy < top || fy > top + line_h {
+                continue;
+            }
+            let v = (fy - top) / line_h;
+            let alb = wall_texture(tile, side + if rx < 0.0 { 2 } else { 0 }, u, v, depth);
+            let ao = 1.0 - 0.35 * (1.0 - (v.min(1.0 - v) * 8.0).min(1.0));
+            let k = if seen { 1.0 } else { 0.3 };
+            let (hx, hy) = (cam.pos.0 + rx * dist, cam.pos.1 + ry * dist);
+            let extra = lit_by(hx, hy).mul(shade * 1.2);
+            let mut c = alb.mul(torch(dist) * shade * ao * k).add(alb.hadamard(extra));
+            // Syntax ink glows a little on its own.
+            if alb.luma() > 0.3 && seen {
+                c = c.add(alb.mul(0.25));
+            }
+            let f = 1.0 - (-dist * 0.11).exp();
+            px.set(x, y, c.mix(fog, f));
+        }
+    }
+    zbuf
+}
+
+/// Bugs as glowing sprites, with the game's letter floating above each.
+fn sprites(
+    game: &Game,
+    facing: Dir,
+    forward: f32,
+    t: f32,
+    zbuf: &[f32],
+    px: &mut Pixels,
+) -> Vec<(usize, usize, Kind)> {
+    let cam = camera(game, facing, forward);
+    let (w, h) = (px.w as f32, px.h as f32);
+    let inv = 1.0 / (cam.plane.0 * cam.dir.1 - cam.dir.0 * cam.plane.1);
+    let mut list: Vec<_> = game
+        .entities()
+        .filter(|(_, e)| e.kind != Kind::Player && game.visible().is_visible(e.pos))
+        .map(|(_, e)| (e.kind, e.pos))
+        .collect();
+    let dist = |p: &Pos| {
+        (p.x as f32 + 0.5 - cam.pos.0).hypot(p.y as f32 + 0.5 - cam.pos.1)
+    };
+    list.sort_by(|a, b| dist(&b.1).total_cmp(&dist(&a.1)));
+    let mut labels = Vec::new();
+    for (kind, pos) in list {
+        let (rx, ry) = (pos.x as f32 + 0.5 - cam.pos.0, pos.y as f32 + 0.5 - cam.pos.1);
+        let tx = inv * (cam.dir.1 * rx - cam.dir.0 * ry);
+        let ty = inv * (-cam.plane.1 * rx + cam.plane.0 * ry);
+        if ty <= 0.2 {
+            continue;
+        }
+        let sx = (w / 2.0) * (1.0 + tx / ty);
+        let size = (h / ty) * 0.42;
+        let bob = (t * 3.0 + pos.x as f32).sin() * size * 0.04;
+        let cy = h * 0.5 + size * 0.18 + bob;
+        let tint = kind_color(kind);
+        let x0 = (sx - size).max(0.0) as usize;
+        let x1 = (sx + size).min(w - 1.0) as usize;
+        let y0 = (cy - size).max(0.0) as usize;
+        let y1 = (cy + size).min(h - 1.0) as usize;
+        for x in x0..=x1 {
+            if zbuf[x] < ty {
+                continue;
+            }
+            for y in y0..=y1 {
+                let nx = (x as f32 + 0.5 - sx) / (size * 0.5);
+                let ny = (y as f32 + 0.5 - cy) / (size * 0.5);
+                let ang = ny.atan2(nx);
+                let spikes = match (kind as usize) % 3 {
+                    0 => 1.0,
+                    1 => 1.0 + 0.16 * (ang * 7.0 + t * 2.0).sin(),
+                    _ => 1.0 + 0.08 * (ang * 3.0).sin(),
+                };
+                let r = nx.hypot(ny * 1.15) / spikes;
+                let fog_k = (-ty * 0.09).exp();
+                if r < 1.0 {
+                    // A lit blob: brighter towards its top-left, a dark rim.
+                    let light = 0.55 + 0.45 * (-(nx + ny) * 0.7).max(-1.0);
+                    let mut c = tint.mul(light * 0.9);
+                    if r > 0.85 {
+                        c = c.mul(0.4);
+                    }
+                    let eyes: &[f32] = match (kind as usize) % 4 {
+                        0 => &[-0.32, 0.32],
+                        1 => &[0.0],
+                        2 => &[-0.4, 0.0, 0.4],
+                        _ => &[-0.25, 0.25],
+                    };
+                    if eyes.iter().any(|ex| (nx - ex).hypot(ny + 0.15) < 0.15) {
+                        c = rgb(0xffffff).mul(1.6);
+                    }
+                    if (nx.abs() < 0.3) && (ny - 0.38).abs() < 0.05 {
+                        c = rgb(0x05060a);
+                    }
+                    px.set(x, y, c.mul(fog_k).add(px.get(x, y).mul(1.0 - fog_k)));
+                } else if r < 1.6 {
+                    let halo = (1.6 - r) / 0.6;
+                    px.add(x, y, tint.mul(0.25 * halo * halo * fog_k));
+                }
+            }
+        }
+        if sx < 0.0 || sx >= w {
+            continue;
+        }
+        let lx = sx as usize;
+        let ly = ((cy - size * 0.75) / 2.0).max(0.0) as usize;
+        labels.push((lx, ly, kind));
+    }
+    labels
+}
+
+fn braille_map(game: &Game, area: Rect, buf: &mut Buffer) {
+    // Each cell holds 2x4 tiles; a dot is a tile you have seen.
+    let me = game.player_pos();
+    let (mw, mh) = (game.map().width(), game.map().height());
+    let cols = i32::from(area.width);
+    let rows = i32::from(area.height);
+    let ox = (me.x - cols).clamp(0, (mw - cols * 2).max(0));
+    let oy = (me.y - rows * 2).clamp(0, (mh - rows * 4).max(0));
+    const BITS: [[u32; 2]; 4] = [[0x01, 0x08], [0x02, 0x10], [0x04, 0x20], [0x40, 0x80]];
+    for cy in 0..rows {
+        for cx in 0..cols {
+            let mut bits = 0u32;
+            let mut wall = false;
+            let mut here = false;
+            let mut stairs = false;
+            for (dy, row) in BITS.iter().enumerate() {
+                for (dx, bit) in row.iter().enumerate() {
+                    let p = Pos::new(ox + cx * 2 + dx as i32, oy + cy * 4 + dy as i32);
+                    if !game.explored().is_visible(p) {
+                        continue;
+                    }
+                    let tile = game.map().tile(p);
+                    if tile == Tile::Wall {
+                        bits |= bit;
+                        wall = true;
+                    }
+                    if tile == Tile::StairsDown {
+                        bits |= bit;
+                        stairs = true;
+                    }
+                    if p == me {
+                        bits |= bit;
+                        here = true;
+                    }
+                }
+            }
+            let ch = char::from_u32(0x2800 + bits).unwrap_or(' ');
+            let fg = if here {
+                Color::Rgb(255, 214, 102)
+            } else if stairs {
+                Color::Rgb(79, 208, 255)
+            } else if wall {
+                Color::Rgb(90, 104, 128)
+            } else {
+                Color::Rgb(40, 46, 56)
+            };
+            let cell = &mut buf[(area.x + cx as u16, area.y + cy as u16)];
+            cell.set_char(ch).set_fg(fg).set_bg(Color::Rgb(10, 12, 16));
+        }
+    }
+}
+
+fn bar(buf: &mut Buffer, x: u16, y: u16, width: u16, frac: f32, hot: V3) {
+    // Eight steps a cell with the left blocks.
+    const STEPS: [&str; 9] = [" ", "▏", "▎", "▍", "▌", "▋", "▊", "▉", "█"];
+    let fill = frac.clamp(0.0, 1.0) * f32::from(width) * 8.0;
+    for i in 0..width {
+        let k = (fill - f32::from(i) * 8.0).clamp(0.0, 8.0) as usize;
+        let g = f32::from(i) / f32::from(width);
+        let c = rgb(0xff5c7a).mix(hot, g);
+        buf[(x + i, y)]
+            .set_symbol(STEPS[k])
+            .set_fg(color(c))
+            .set_bg(Color::Rgb(24, 27, 34));
+    }
+}
+
+fn frame_box(buf: &mut Buffer, area: Rect, title: &str, accent: Color) {
+    let dim = Style::new().fg(Color::Rgb(58, 66, 82)).bg(Color::Rgb(10, 12, 16));
+    for x in area.x..area.right() {
+        for y in area.y..area.bottom() {
+            buf[(x, y)].set_symbol(" ").set_style(dim);
+        }
+    }
+    for x in area.x + 1..area.right() - 1 {
+        buf[(x, area.y)].set_symbol("─");
+        buf[(x, area.bottom() - 1)].set_symbol("─");
+    }
+    for y in area.y + 1..area.bottom() - 1 {
+        buf[(area.x, y)].set_symbol("│");
+        buf[(area.right() - 1, y)].set_symbol("│");
+    }
+    buf[(area.x, area.y)].set_symbol("╭");
+    buf[(area.right() - 1, area.y)].set_symbol("╮");
+    buf[(area.x, area.bottom() - 1)].set_symbol("╰");
+    buf[(area.right() - 1, area.bottom() - 1)].set_symbol("╯");
+    text(
+        buf,
+        area.x + 2,
+        area.y,
+        &format!(" {title} "),
+        Style::new().fg(accent).bg(Color::Rgb(10, 12, 16)).add_modifier(Modifier::BOLD),
+    );
+}
+
+fn kind_name(kind: Kind) -> String {
+    let s = format!("{kind:?}");
+    let mut out = String::new();
+    for (i, ch) in s.chars().enumerate() {
+        if i > 0 && ch.is_uppercase() {
+            out.push(' ');
+        }
+        out.push(ch);
+    }
+    out
+}
+
+fn first_person(game: &Game, facing: Dir, forward: f32, t: f32) -> Buffer {
+    let mut buf = Buffer::empty(Rect::new(0, 0, W, H));
+    let view = Rect::new(0, 0, 84, 31);
+    let mut px = Pixels::new(usize::from(view.width), usize::from(view.height) * 2);
+    let zbuf = raycast(game, facing, forward, t, &mut px);
+    let labels = sprites(game, facing, forward, t, &zbuf, &mut px);
+    px.bloom(0.55, 0.22, 2);
+    // A vignette pulls the eye to the centre.
+    for y in 0..px.h {
+        for x in 0..px.w {
+            let nx = x as f32 / px.w as f32 - 0.5;
+            let ny = y as f32 / px.h as f32 - 0.5;
+            let k = 1.0 - 0.9 * (nx * nx + ny * ny);
+            px.set(x, y, px.get(x, y).mul(k));
+        }
+    }
+    px.blit(view, &mut buf);
+    for (x, y, kind) in &labels {
+        let name = kind_name(*kind);
+        let tint = color(kind_color(*kind));
+        let x = (*x as u16).saturating_sub(name.len() as u16 / 2).min(view.width - name.len() as u16);
+        label(&mut buf, x, (*y as u16).min(view.height - 1), &name, tint, true);
+    }
+    // A crosshair-free compass along the top edge.
+    let heading = match facing {
+        Dir::N => "N",
+        Dir::E => "E",
+        Dir::S => "S",
+        _ => "W",
+    };
+    label(&mut buf, 40, 0, &format!("◂ {heading} ▸"), Color::Rgb(255, 214, 102), true);
+
+    // Side panel.
+    let side = Rect::new(84, 0, 36, 31);
+    frame_box(&mut buf, side, "ON CALL", Color::Rgb(255, 214, 102));
+    let dim = Style::new().fg(Color::Rgb(120, 130, 148)).bg(Color::Rgb(10, 12, 16));
+    let bright = Style::new().fg(Color::Rgb(230, 234, 240)).bg(Color::Rgb(10, 12, 16));
+    let (hp, max) = game.player_hp();
+    text(&mut buf, 86, 2, "HP", dim);
+    bar(&mut buf, 89, 2, 22, hp as f32 / max.max(1) as f32, rgb(0x6cf2c2));
+    text(&mut buf, 112, 2, &format!("{hp}/{max}"), bright);
+    text(&mut buf, 86, 3, &format!("depth {}   turn {}", game.layer().depth(), game.turn()), dim);
+    braille_map(game, Rect::new(86, 5, 32, 13), &mut buf);
+    text(&mut buf, 86, 19, "in sight", dim);
+    let mut row = 20;
+    for (_, e) in game.entities().filter(|(_, e)| {
+        e.kind != Kind::Player && game.visible().is_visible(e.pos)
+    }) {
+        if row > 28 {
+            break;
+        }
+        let tint = color(kind_color(e.kind));
+        text(&mut buf, 86, row, "●", Style::new().fg(tint).bg(Color::Rgb(10, 12, 16)));
+        text(&mut buf, 88, row, &kind_name(e.kind), bright);
+        bar(&mut buf, 108, row, 9, e.hp as f32 / game.max_hp_of(e.kind).max(1) as f32, tint_v(e.kind));
+        row += 1;
+    }
+
+    // Log.
+    let log = Rect::new(0, 31, W, 9);
+    frame_box(&mut buf, log, "LOG", Color::Rgb(79, 208, 255));
+    let lines = [
+        ("The corridor hums. Somewhere ahead, a test keeps failing.", 0x9aa4b2),
+        ("You hear a Flaky Test pass, then fail, then pass.", 0xf2e86c),
+        ("The Null Pointer turns towards you.", 0xff5c7a),
+    ];
+    for (i, (s, c)) in lines.iter().enumerate() {
+        text(&mut buf, 2, 33 + i as u16, s, Style::new().fg(color(rgb(*c))).bg(Color::Rgb(10, 12, 16)));
+    }
+    text(
+        &mut buf,
+        2,
+        38,
+        "w/↑ step   a d turn   q e strafe   f hit   i inventory   tab top-down map",
+        dim,
+    );
+    buf
+}
+
+fn tint_v(kind: Kind) -> V3 {
+    kind_color(kind)
+}
+
+// ---------------------------------------------------------------- scene 2
+
+/// A 5x7 font, only the letters the title needs.
+fn glyph5x7(ch: char) -> [u8; 7] {
+    match ch {
+        'R' => [0b11110, 0b10001, 0b10001, 0b11110, 0b10100, 0b10010, 0b10001],
+        'O' => [0b01110, 0b10001, 0b10001, 0b10001, 0b10001, 0b10001, 0b01110],
+        'T' => [0b11111, 0b00100, 0b00100, 0b00100, 0b00100, 0b00100, 0b00100],
+        'C' => [0b01111, 0b10000, 0b10000, 0b10000, 0b10000, 0b10000, 0b01111],
+        'A' => [0b01110, 0b10001, 0b10001, 0b11111, 0b10001, 0b10001, 0b10001],
+        'U' => [0b10001, 0b10001, 0b10001, 0b10001, 0b10001, 0b10001, 0b01110],
+        'S' => [0b01111, 0b10000, 0b10000, 0b01110, 0b00001, 0b00001, 0b11110],
+        'E' => [0b11111, 0b10000, 0b10000, 0b11110, 0b10000, 0b10000, 0b11111],
+        _ => [0; 7],
+    }
+}
+
+fn smin(a: f32, b: f32, k: f32) -> f32 {
+    let h = (0.5 + 0.5 * (b - a) / k).clamp(0.0, 1.0);
+    b * (1.0 - h) + a * h - k * h * (1.0 - h)
+}
+
+fn capsule(p: V3, a: V3, b: V3, r: f32) -> f32 {
+    let pa = p.sub(a);
+    let ba = b.sub(a);
+    let h = (pa.dot(ba) / ba.dot(ba)).clamp(0.0, 1.0);
+    pa.sub(ba.mul(h)).len() - r
+}
+
+/// Roots that grow from a core, writhing slowly with `t`.
+fn roots_sdf(p: V3, t: f32) -> (f32, f32) {
+    let core = V3(0.0, 0.55, 0.0);
+    let wob = 0.05 * (p.1 * 6.0 + t * 2.0).sin() * (p.0 * 5.0 + t).cos();
+    let mut d = p.sub(core).len() - 0.42 - wob;
+    let mut glow_d = d;
+    for i in 0..7 {
+        let a0 = i as f32 * std::f32::consts::TAU / 7.0 + 0.3;
+        let mut prev = core;
+        let mut r = 0.15;
+        for s in 1..7 {
+            let s = s as f32;
+            let spread = 0.33 * s;
+            let ang = a0 + 0.35 * (s * 0.9 + t * 0.7 + i as f32).sin();
+            let next = V3(
+                ang.cos() * spread,
+                0.55 - 0.32 * s + 0.08 * (s + t + i as f32 * 1.7).sin(),
+                ang.sin() * spread,
+            );
+            let seg = capsule(p, prev, next, r);
+            d = smin(d, seg, 0.12);
+            prev = next;
+            r *= 0.78;
+        }
+        glow_d = glow_d.min(d);
+    }
+    // The floor the roots break through.
+    let floor = p.1 + 1.25 + 0.03 * (p.0 * 3.0).sin() * (p.2 * 3.0).cos();
+    let _ = glow_d;
+    (d.min(floor), if floor < d { 1.0 } else { 0.0 })
+}
+
+fn roots_scene(t: f32) -> Buffer {
+    let mut buf = Buffer::empty(Rect::new(0, 0, W, H));
+    let (w, h) = (usize::from(W), usize::from(H) * 2);
+    let mut px = Pixels::new(w, h);
+    let ang = 0.6 + t * 0.15;
+    let eye = V3(ang.sin() * 3.6, 0.9, ang.cos() * 3.6);
+    let target = V3(0.0, -0.35, 0.0);
+    let fwd = target.sub(eye).norm();
+    let right = V3(fwd.2, 0.0, -fwd.0).norm();
+    let up = V3(
+        right.1 * fwd.2 - right.2 * fwd.1,
+        right.2 * fwd.0 - right.0 * fwd.2,
+        right.0 * fwd.1 - right.1 * fwd.0,
+    )
+    .mul(-1.0);
+    let core = V3(0.0, 0.55, 0.0);
+    let pulse = 1.0 + 0.25 * (t * 3.0).sin();
+    let core_light = rgb(0xff4d6d).mul(2.2 * pulse);
+    // Cells are about twice as tall as wide, so a pixel is roughly square.
+    let aspect = w as f32 / h as f32;
+    for y in 0..h {
+        for x in 0..w {
+            let u = (2.0 * (x as f32 + 0.5) / w as f32 - 1.0) * aspect * 0.55;
+            let v = -(2.0 * (y as f32 + 0.5) / h as f32 - 1.0) * 0.55;
+            let dir = fwd.add(right.mul(u)).add(up.mul(v)).norm();
+            let mut dist = 0.0;
+            let mut glow = 0.0;
+            let mut hit = None;
+            for _ in 0..90 {
+                let p = eye.add(dir.mul(dist));
+                let (d, mat) = roots_sdf(p, t);
+                let to_core = p.sub(core).len();
+                glow += 0.018 / (0.08 + to_core * to_core);
+                if d < 0.002 {
+                    hit = Some((p, mat));
+                    break;
+                }
+                dist += d * 0.8;
+                if dist > 9.0 {
+                    break;
+                }
+            }
+            let mut c = rgb(0x05060b).mix(rgb(0x120a1c), (1.0 - y as f32 / h as f32) * 0.8);
+            if let Some((p, mat)) = hit {
+                let e = 0.002;
+                let n = V3(
+                    roots_sdf(V3(p.0 + e, p.1, p.2), t).0 - roots_sdf(V3(p.0 - e, p.1, p.2), t).0,
+                    roots_sdf(V3(p.0, p.1 + e, p.2), t).0 - roots_sdf(V3(p.0, p.1 - e, p.2), t).0,
+                    roots_sdf(V3(p.0, p.1, p.2 + e), t).0 - roots_sdf(V3(p.0, p.1, p.2 - e), t).0,
+                )
+                .norm();
+                let l = core.sub(p);
+                let ld = l.len();
+                let diff = n.dot(l.norm()).max(0.0);
+                let fall = 1.0 / (1.0 + ld * ld * 1.2);
+                let rim = (1.0 - n.dot(dir.mul(-1.0)).max(0.0)).powf(3.0);
+                if mat > 0.5 {
+                    // Floor: a faint grid lit by the core.
+                    let grid = ((p.0 * 4.0).fract() < 0.04) || ((p.2 * 4.0).fract() < 0.04);
+                    let alb = if grid { rgb(0x2a2440) } else { rgb(0x0d0b14) };
+                    c = alb.add(core_light.hadamard(alb).mul(diff * fall * 3.0));
+                } else {
+                    let inside = p.sub(core).len() < 0.5;
+                    let bark = rgb(0x1c1424).mul(0.8 + 0.4 * (p.1 * 40.0).sin().abs());
+                    // Veins: thin bright lines that crawl along the roots.
+                    let vein = ((p.1 * 18.0 - t * 4.0 + p.0 * 6.0).sin()).abs() < 0.06;
+                    c = bark.add(core_light.hadamard(rgb(0x6a5080)).mul(diff * fall * 2.5));
+                    c = c.add(rgb(0x8f7bff).mul(rim * 0.6));
+                    if vein {
+                        c = c.add(rgb(0xff5c7a).mul(1.4 * fall));
+                    }
+                    if inside {
+                        c = core_light.mul(0.8 + 0.6 * (1.0 - n.dot(dir.mul(-1.0)).max(0.0)));
+                    }
+                }
+                let f = 1.0 - (-(dist - 2.0).max(0.0) * 0.25).exp();
+                c = c.mix(rgb(0x05060b), f);
+            }
+            c = c.add(rgb(0xff4d6d).mul(glow * 0.5 * pulse));
+            // Dust in the beam.
+            if hash2(x as i32, y as i32, (t * 8.0) as u32) % 997 == 0 {
+                c = c.add(rgb(0xffd6a0).mul(0.6));
+            }
+            px.set(x, y, c);
+        }
+    }
+    // The logo, in light.
+    let title = "ROOT CAUSE";
+    let scale = 2usize;
+    let tw = title.len() * 6 * scale - scale;
+    let ox = (w - tw) / 2;
+    let oy = h - 30;
+    for (i, ch) in title.chars().enumerate() {
+        let g = glyph5x7(ch);
+        for (row, bits) in g.iter().enumerate() {
+            for col in 0..5 {
+                if bits & (1 << (4 - col)) == 0 {
+                    continue;
+                }
+                for sy in 0..scale {
+                    for sx in 0..scale {
+                        let x = ox + (i * 6 + col) * scale + sx;
+                        let y = oy + row * scale + sy;
+                        let shine = 0.85 + 0.4 * (((x as f32) * 0.08 - t * 2.0).sin()).max(0.0);
+                        px.set(x, y, rgb(0xffe6b0).mul(shine));
+                    }
+                }
+            }
+        }
+    }
+    px.bloom(0.75, 0.12, 2);
+    px.blit(Rect::new(0, 0, W, H), &mut buf);
+    let sub = "a roguelike about the bug under every bug";
+    label(&mut buf, (W - sub.len() as u16) / 2, 35, sub, Color::Rgb(200, 180, 220), false);
+    let keys = "Enter start    d daily    c codex    o options    q quit";
+    label(&mut buf, (W - keys.len() as u16) / 2, 38, keys, Color::Rgb(255, 214, 102), true);
+    buf
+}
+
+// ---------------------------------------------------------------- scene 3
+
+fn game_frame(play: &Play) -> Buffer {
+    let palette = Palette::new(ColorMode::TrueColor);
+    let mut terminal = Terminal::new(TestBackend::new(W, H)).expect("terminal");
+    terminal
+        .draw(|f| f.render_widget(GameView::of(play, palette), f.area()))
+        .expect("draw");
+    terminal.backend().buffer().clone()
+}
+
+fn v3_of(c: Color) -> V3 {
+    match c {
+        Color::Rgb(r, g, b) => V3(f32::from(r) / 255.0, f32::from(g) / 255.0, f32::from(b) / 255.0),
+        _ => V3(0.08, 0.09, 0.1),
+    }
+}
+
+/// The floor tears apart on its way down: a deploy that breaks prod.
+fn glitch(src: &Buffer, t: f32) -> Buffer {
+    let mut out = src.clone();
+    let area = src.area;
+    for y in 0..area.height {
+        let band = hash2(i32::from(y) / 3, 0, (t * 10.0) as u32);
+        let shift = if band % 3 == 0 { (band % 13) as i32 - 6 } else { 0 };
+        let shift = (shift as f32 * t.min(1.0) * 1.6) as i32;
+        for x in 0..area.width {
+            let sx = (i32::from(x) - shift).rem_euclid(i32::from(area.width)) as u16;
+            let cell = src[(sx, y)].clone();
+            // Split red and blue apart on torn rows.
+            let left = &src[(sx.saturating_sub(1), y)];
+            let right = &src[((sx + 1).min(area.width - 1), y)];
+            let mut fg = v3_of(cell.fg);
+            if shift != 0 {
+                fg = V3(v3_of(left.fg).0.max(fg.0), fg.1, v3_of(right.fg).2.max(fg.2));
+            }
+            let mut bg = v3_of(cell.bg);
+            if shift != 0 {
+                bg = bg.add(V3(0.06, 0.0, 0.09));
+            }
+            // Scanlines.
+            let scan = if y % 2 == 1 { 0.82 } else { 1.0 };
+            let o = &mut out[(x, y)];
+            o.set_symbol(cell.symbol());
+            o.set_fg(color(fg.mul(scan)));
+            o.set_bg(color(bg.mul(scan)));
+            o.modifier = cell.modifier;
+        }
+    }
+    // Corrupted blocks.
+    for i in 0..14 {
+        let h = hash2(i, (t * 10.0) as i32, 99);
+        let x = (h % u32::from(area.width - 12)) as u16;
+        let y = ((h >> 8) % u32::from(area.height)) as u16;
+        let len = 4 + (h >> 16) % 9;
+        for k in 0..len as u16 {
+            let g = ["▓", "▒", "░", "█", "▚", "▞"][(hash(h + u32::from(k)) % 6) as usize];
+            let c = if h % 2 == 0 { Color::Rgb(255, 92, 122) } else { Color::Rgb(79, 208, 255) };
+            out[(x + k, y)].set_symbol(g).set_fg(c);
+        }
+    }
+    let banner = " BREAKING CHANGE  ·  depth 4 → 5  ·  migrating… ";
+    let bx = (area.width - banner.chars().count() as u16) / 2;
+    text(
+        &mut out,
+        bx,
+        area.height / 2,
+        banner,
+        Style::new()
+            .fg(Color::Rgb(10, 12, 16))
+            .bg(Color::Rgb(255, 214, 102))
+            .add_modifier(Modifier::BOLD),
+    );
+    out
+}
+
+// ---------------------------------------------------------------- output
+
+fn hex(c: Color) -> String {
+    match c {
+        Color::Rgb(r, g, b) => format!("#{r:02x}{g:02x}{b:02x}"),
+        Color::Reset => "-".into(),
+        other => {
+            let v = v3_of(other);
+            format!("#{:02x}{:02x}{:02x}", (v.0 * 255.0) as u8, (v.1 * 255.0) as u8, (v.2 * 255.0) as u8)
+        }
+    }
+}
+
+fn dump(buf: &Buffer) -> String {
+    let mut out = String::new();
+    for y in 0..buf.area.height {
+        for x in 0..buf.area.width {
+            let cell = &buf[(x, y)];
+            let m = cell.modifier;
+            let flag = |f: Modifier| u8::from(m.contains(f));
+            let _ = writeln!(
+                out,
+                "{x}\t{y}\t{}\t{}\t{}\t{}\t{}\t{}\t{}",
+                hex(cell.fg),
+                hex(cell.bg),
+                flag(Modifier::BOLD),
+                flag(Modifier::REVERSED),
+                flag(Modifier::UNDERLINED),
+                flag(Modifier::DIM),
+                cell.symbol().replace(['\t', '\n'], " "),
+            );
+        }
+    }
+    out
+}
+
+/// Bytes a real terminal gets for `next`, after it already shows `prev`.
+fn bytes(prev: Option<&Buffer>, next: &Buffer) -> usize {
+    let area = next.area;
+    let options = TerminalOptions { viewport: Viewport::Fixed(area) };
+    let sink = Sink::default();
+    let mut term =
+        Terminal::with_options(CrosstermBackend::new(sink.clone()), options).expect("terminal");
+    let paint = |term: &mut Terminal<CrosstermBackend<Sink>>, b: &Buffer| {
+        term.draw(|f| {
+            let dst = f.buffer_mut();
+            for y in 0..area.height {
+                for x in 0..area.width {
+                    dst[(x, y)] = b[(x, y)].clone();
+                }
+            }
+        })
+        .expect("draw");
+    };
+    if let Some(p) = prev {
+        paint(&mut term, p);
+    }
+    let before = sink.0.borrow().len();
+    paint(&mut term, next);
+    let after = sink.0.borrow().len();
+    after - before
+}
+
+#[derive(Clone, Default)]
+struct Sink(std::rc::Rc<std::cell::RefCell<Vec<u8>>>);
+
+impl std::io::Write for Sink {
+    fn write(&mut self, b: &[u8]) -> std::io::Result<usize> {
+        self.0.borrow_mut().extend_from_slice(b);
+        Ok(b.len())
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+/// How far behind the player the camera may stand, so a bug two tiles away
+/// is not filling the screen: up to two tiles, never inside a wall.
+fn pull_back(game: &Game, facing: Dir) -> f32 {
+    let me = game.player_pos();
+    let (dx, dy) = facing.delta();
+    let mut back = 0.0;
+    for n in 1..=2 {
+        if game.map().tile(Pos::new(me.x - dx * n, me.y - dy * n)).is_walkable() {
+            back = -(n as f32);
+        } else {
+            break;
+        }
+    }
+    back
+}
+
+fn floor_at(depth: u32) -> Play {
+    let mut play = Play::choosing(5);
+    play.key(Key::Char('1'), || 0);
+    play.key(Key::Char('s'), || 0);
+    play.set_options(Options { motion: Motion::Still, ..Options::default() });
+    if depth > 1 {
+        play.skip_to(depth);
+    }
+    // Walk on until a bug is in sight, as a player would meet one.
+    for _ in 0..60 {
+        let game = play.game();
+        let sighted = game
+            .entities()
+            .any(|(_, e)| e.kind != Kind::Player && game.visible().is_visible(e.pos));
+        if sighted {
+            break;
+        }
+        play.key(Key::Char('x'), || 0);
+        for step in 1..200u64 {
+            play.tick(step * 100);
+        }
+    }
+    play
+}
+
+fn main() {
+    let out: PathBuf = std::env::args().nth(1).unwrap_or_else(|| "target/lab".into()).into();
+    std::fs::create_dir_all(&out).expect("out dir");
+    let write = |name: &str, buf: &Buffer| {
+        std::fs::write(out.join(format!("{name}.cells")), dump(buf)).expect("write");
+    };
+
+    for depth in [1u32, 3, 6] {
+        let play = floor_at(depth);
+        let game = play.game();
+        let facing = best_facing(game);
+        let back = pull_back(game, facing);
+        let a = first_person(game, facing, back, 0.0);
+        let b = first_person(game, facing, back, 0.1);
+        let step = first_person(game, facing, back + 1.0, 0.2);
+        write(&format!("fp-depth-{depth}"), &a);
+        println!(
+            "first person, depth {depth}: full {} B, torch flicker {} B, one step {} B",
+            bytes(None, &a),
+            bytes(Some(&a), &b),
+            bytes(Some(&a), &step)
+        );
+        let top = game_frame(&play);
+        if depth == 3 {
+            write("topdown-depth-3", &top);
+            println!("today's top-down view, depth 3: full {} B", bytes(None, &top));
+        }
+    }
+    let r0 = roots_scene(0.0);
+    let r1 = roots_scene(1.0 / 15.0);
+    write("title-roots", &r0);
+    println!(
+        "title: full {} B, next frame at 15 fps {} B",
+        bytes(None, &r0),
+        bytes(Some(&r0), &r1)
+    );
+    let play = floor_at(4);
+    let frame = game_frame(&play);
+    let g = glitch(&frame, 0.8);
+    write("breaking-change", &g);
+    println!("glitch transition frame: {} B over the old floor", bytes(Some(&frame), &g));
+}
