@@ -1,7 +1,9 @@
 //! `root-cause-gallery [--out DIR] [--size WxH] [--mode truecolor|256|16]`
 //!
 //! Plays to a fixed set of screens (the title, the role picker, one scene per depth with
-//! a bug in sight, the Root Cause, a death, a win, the keys) and writes each
+//! a bug in sight, the Root Cause, a death, a win, the keys, and the pixel
+//! canvas's sample scene for every depth: full color on the left, the depth's
+//! dithered palette as sent over SSH on the right) and writes each
 //! as a cell dump, `NAME.cells`, that `scripts/gallery-render.py` turns into a
 //! PNG. Every scene comes from fixed seeds, so two builds give comparable
 //! pictures: run it on `main` and on a branch for a before and after.
@@ -17,9 +19,11 @@ use std::process::ExitCode;
 
 use ratatui::Terminal;
 use ratatui::backend::TestBackend;
+use ratatui::layout::Rect;
 use ratatui::style::{Color, Modifier};
 use root_cause_core::cli::{Parsed, version_line};
 use root_cause_core::{Action, Dir, Game, Kind, MAX_DEPTH, Outcome, Pos};
+use root_cause_ui::pixels::{DepthPalette, Grade, sample};
 use root_cause_ui::{ColorMode, Command, GameView, Key, Motion, Options, Palette, Play};
 
 struct Args {
@@ -96,9 +100,9 @@ fn main() -> ExitCode {
     let mut missing = Vec::new();
     for (name, scene) in scenes() {
         match scene() {
-            Some(play) => {
+            Some(shot) => {
                 let path = args.out.join(format!("{name}.cells"));
-                let dump = dump(&play, &args);
+                let dump = dump(&shot, &args);
                 if let Err(e) = std::fs::write(&path, dump) {
                     eprintln!("can't write {}: {e}", path.display());
                     return ExitCode::FAILURE;
@@ -116,29 +120,47 @@ fn main() -> ExitCode {
     }
 }
 
-type Scene = fn() -> Option<Play>;
+/// What a scene shows: a session's screen, or the pixel sample of a depth.
+enum Shot {
+    Play(Box<Play>),
+    Pixels(u32),
+}
+
+type Scene = fn() -> Option<Shot>;
 
 fn scenes() -> Vec<(&'static str, Scene)> {
     vec![
-        ("00-title", || Some(Play::titled(7))),
-        ("01-role-picker", || Some(Play::choosing(7))),
-        ("02-start", || Some(start(7, '1', 1))),
-        ("11-depth-1", || layer(1)),
-        ("12-depth-2", || layer(2)),
-        ("13-depth-3", || layer(3)),
-        ("14-depth-4", || layer(4)),
-        ("15-depth-5", || layer(5)),
-        ("16-depth-6", || layer(6)),
-        ("17-depth-7", || layer(7)),
-        ("18-root-cause", boss),
-        ("30-death", death),
-        ("31-win", win),
+        ("00-title", || play(Some(Play::titled(7)))),
+        ("01-role-picker", || play(Some(Play::choosing(7)))),
+        ("02-start", || play(Some(start(7, '1', 1)))),
+        ("11-depth-1", || play(layer(1))),
+        ("12-depth-2", || play(layer(2))),
+        ("13-depth-3", || play(layer(3))),
+        ("14-depth-4", || play(layer(4))),
+        ("15-depth-5", || play(layer(5))),
+        ("16-depth-6", || play(layer(6))),
+        ("17-depth-7", || play(layer(7))),
+        ("18-root-cause", || play(boss())),
+        ("30-death", || play(death())),
+        ("31-win", || play(win())),
         ("40-keys", || {
             let mut play = start(7, '1', 1);
             play.key(Key::Char('?'), || 0);
-            Some(play)
+            Some(Shot::Play(Box::new(play)))
         }),
+        ("51-pixels-depth-1", || Some(Shot::Pixels(1))),
+        ("52-pixels-depth-2", || Some(Shot::Pixels(2))),
+        ("53-pixels-depth-3", || Some(Shot::Pixels(3))),
+        ("54-pixels-depth-4", || Some(Shot::Pixels(4))),
+        ("55-pixels-depth-5", || Some(Shot::Pixels(5))),
+        ("56-pixels-depth-6", || Some(Shot::Pixels(6))),
+        ("57-pixels-depth-7", || Some(Shot::Pixels(7))),
+        ("58-pixels-depth-8", || Some(Shot::Pixels(8))),
     ]
+}
+
+fn play(play: Option<Play>) -> Option<Shot> {
+    play.map(|p| Shot::Play(Box::new(p)))
 }
 
 /// A run as `role_key` from the picker, with still motion so walks finish
@@ -391,14 +413,46 @@ fn hex(color: Color) -> String {
     format!("#{r:02x}{g:02x}{b:02x}")
 }
 
-/// The screen `play` draws, one line per cell.
-fn dump(play: &Play, args: &Args) -> String {
+/// The screen `shot` draws, one line per cell.
+fn dump(shot: &Shot, args: &Args) -> String {
     let palette = Palette::new(args.mode);
     let mut terminal = match Terminal::new(TestBackend::new(args.width, args.height)) {
         Ok(t) => t,
         Err(e) => return format!("# no terminal: {e}\n"),
     };
-    if let Err(e) = terminal.draw(|f| f.render_widget(GameView::of(play, palette), f.area())) {
+    let drawn = terminal.draw(|f| match shot {
+        Shot::Play(play) => f.render_widget(GameView::of(play, palette), f.area()),
+        Shot::Pixels(depth) => {
+            let area = f.area();
+            let half = Rect {
+                width: area.width / 2,
+                ..area
+            };
+            let rest = Rect {
+                x: half.width,
+                width: area.width - half.width,
+                ..area
+            };
+            let colors = DepthPalette::for_depth(*depth);
+            let canvas = sample(
+                *depth,
+                usize::from(half.width),
+                usize::from(area.height) * 2,
+                0.0,
+            );
+            canvas.blit(
+                half,
+                f.buffer_mut(),
+                Grade::for_mode(args.mode, false, &colors),
+            );
+            canvas.blit(
+                rest,
+                f.buffer_mut(),
+                Grade::for_mode(args.mode, true, &colors),
+            );
+        }
+    });
+    if let Err(e) = drawn {
         return format!("# draw failed: {e}\n");
     }
     let buf = terminal.backend().buffer();

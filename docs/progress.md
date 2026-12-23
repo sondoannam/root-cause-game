@@ -3,6 +3,14 @@
 One entry per session, newest first, five lines at most: what changed, what was
 verified and how, what is next.
 
+## 2026-12-23: phase 7, pixels
+
+- `p7-pixels`: `ui::pixels` canvas (two pixels a cell with `▀`, tone curve,
+  bloom), a palette per depth with a 4x4 ordered dither, gallery sample
+  scenes for depths 1 to 8, and a pixel case in the render bench. Verified:
+  10 canvas tests; bench at 120x40: palette 36 KB a full frame vs 91 KB,
+  9.5 KB vs 74 KB when the light moves. Next: `p7-budget` measurement.
+
 ## 2026-12-22: phase 6, trailer
 
 - `p6-trailer`: `root-cause-sim --cast FILE.rcr [--size WxH] [--speed MS]`
