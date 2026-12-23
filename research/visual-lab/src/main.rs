@@ -1084,18 +1084,45 @@ fn floor_at(depth: u32) -> Play {
     if depth > 1 {
         play.skip_to(depth);
     }
-    // Walk on until a bug is in sight, as a player would meet one.
-    for _ in 0..60 {
+    // Play on a while: explore, and fight what gets in the way, until the
+    // floor is well known and a bug stands a few tiles off.
+    for _ in 0..400 {
         let game = play.game();
-        let sighted = game
-            .entities()
-            .any(|(_, e)| e.kind != Kind::Player && game.visible().is_visible(e.pos));
-        if sighted {
+        if game.is_over() || game.player_hp().0 < 8 {
             break;
         }
-        play.key(Key::Char('x'), || 0);
-        for step in 1..200u64 {
-            play.tick(step * 100);
+        let me = game.player_pos();
+        let near = game
+            .entities()
+            .filter(|(_, e)| e.kind != Kind::Player && game.visible().is_visible(e.pos))
+            .map(|(_, e)| e.pos)
+            .min_by_key(|p| p.chebyshev(me));
+        if let Some(target) = near {
+            let d = target.chebyshev(me);
+            if game.turn() >= 70 && (3..=7).contains(&d) {
+                break;
+            }
+            // Step towards it, or hit it.
+            let keys = [('h', -1, 0), ('l', 1, 0), ('k', 0, -1), ('j', 0, 1), ('y', -1, -1), ('u', 1, -1), ('b', -1, 1), ('n', 1, 1)];
+            let best = keys
+                .iter()
+                .filter(|(_, dx, dy)| {
+                    let p = Pos::new(me.x + dx, me.y + dy);
+                    p == target || game.map().tile(p).is_walkable()
+                })
+                .min_by_key(|(_, dx, dy)| Pos::new(me.x + dx, me.y + dy).chebyshev(target));
+            if let Some((k, _, _)) = best {
+                play.key(Key::Char(*k), || 0);
+            }
+        } else {
+            let before = game.turn();
+            play.key(Key::Char('x'), || 0);
+            for step in 1..200u64 {
+                play.tick(step * 100);
+            }
+            if play.game().turn() == before {
+                break;
+            }
         }
     }
     play
@@ -1137,9 +1164,498 @@ fn main() {
         bytes(None, &r0),
         bytes(Some(&r0), &r1)
     );
+    for depth in [3u32, 6, 8] {
+        let play = floor_at(depth);
+        let a = topdown_screen(play.game(), 0.0);
+        let b = topdown_screen(play.game(), 0.1);
+        write(&format!("td2-depth-{depth}"), &a);
+        println!(
+            "top-down 2.0, depth {depth}: full {} B, flicker {} B",
+            bytes(None, &a),
+            bytes(Some(&a), &b)
+        );
+    }
+    // Frames for an animated preview.
+    let anim = out.join("anim");
+    std::fs::create_dir_all(&anim).expect("anim dir");
+    let six = floor_at(6);
+    for i in 0..30 {
+        let f = topdown_screen(six.game(), i as f32 / 10.0);
+        std::fs::write(anim.join(format!("a{i:02}.cells")), dump(&f)).expect("write");
+    }
+    let old = topdown_screen(floor_at(4).game(), 0.0);
+    let new = topdown_screen(floor_at(5).game(), 0.0);
+    let new5 = topdown_screen(floor_at(5).game(), 0.0);
+    for i in 0..22 {
+        let f = diff_melt(&old, &new5, i as f32 / 16.0, 4);
+        std::fs::write(anim.join(format!("b{i:02}.cells")), dump(&f)).expect("write");
+    }
+    for (i, p) in [0.25f32, 0.5, 0.75].iter().enumerate() {
+        write(&format!("diff-melt-{}", i + 1), &diff_melt(&old, &new, *p, 4));
+    }
     let play = floor_at(4);
     let frame = game_frame(&play);
     let g = glitch(&frame, 0.8);
     write("breaking-change", &g);
     println!("glitch transition frame: {} B over the old floor", bytes(Some(&frame), &g));
+}
+
+// ---------------------------------------------------------------- top-down 2.0
+
+/// Whether `to` can see `from`, walls blocking (the end tiles excepted).
+fn line_clear(game: &Game, from: Pos, to: Pos) -> bool {
+    let (mut x, mut y) = (from.x, from.y);
+    let (dx, dy) = ((to.x - x).abs(), -(to.y - y).abs());
+    let (sx, sy) = (if x < to.x { 1 } else { -1 }, if y < to.y { 1 } else { -1 });
+    let mut err = dx + dy;
+    loop {
+        if (x, y) == (to.x, to.y) {
+            return true;
+        }
+        if (x, y) != (from.x, from.y) && game.map().tile(Pos::new(x, y)) == Tile::Wall {
+            return false;
+        }
+        let e2 = 2 * err;
+        if e2 >= dy {
+            err += dy;
+            x += sx;
+        }
+        if e2 <= dx {
+            err += dx;
+            y += sy;
+        }
+    }
+}
+
+struct Light {
+    at: Pos,
+    color: V3,
+    reach: f32,
+}
+
+fn lights_of(game: &Game, t: f32) -> Vec<Light> {
+    let me = game.player_pos();
+    let flicker = 1.0 + 0.07 * (t * 11.0).sin() + 0.05 * (t * 23.0).sin();
+    let mut lights = vec![Light { at: me, color: rgb(0xffc98a).mul(1.25 * flicker), reach: 7.5 }];
+    for (_, e) in game.entities() {
+        if e.kind != Kind::Player && game.visible().is_visible(e.pos) {
+            lights.push(Light { at: e.pos, color: kind_color(e.kind).mul(0.9), reach: 3.2 });
+        }
+    }
+    let map = game.map();
+    for y in 0..map.height() {
+        for x in 0..map.width() {
+            let at = Pos::new(x, y);
+            if !game.explored().is_visible(at) {
+                continue;
+            }
+            match map.tile(at) {
+                Tile::StairsDown => lights.push(Light {
+                    at,
+                    color: rgb(0x4fd0ff).mul(1.2 + 0.3 * (t * 2.5).sin()),
+                    reach: 4.0,
+                }),
+                Tile::Privileged => lights.push(Light { at, color: rgb(0xff3355).mul(0.25), reach: 1.6 }),
+                _ => {}
+            }
+            if game.fields().is_burning(at) {
+                lights.push(Light { at, color: rgb(0xff8a3d).mul(1.1 * flicker), reach: 3.0 });
+            }
+        }
+    }
+    lights
+}
+
+fn light_at(game: &Game, lights: &[Light], tile: Pos, wx: f32, wy: f32) -> V3 {
+    let mut sum = V3::default();
+    for l in lights {
+        let (lx, ly) = (l.at.x as f32 + 0.5, l.at.y as f32 + 0.5);
+        let d2 = (wx - lx).powi(2) + (wy - ly).powi(2);
+        if d2 > l.reach * l.reach * 4.0 {
+            continue;
+        }
+        if !line_clear(game, l.at, tile) {
+            continue;
+        }
+        let k = 1.0 / (1.0 + d2 / (l.reach * 0.55).powi(2));
+        let edge = (1.0 - d2.sqrt() / (l.reach * 2.0)).clamp(0.0, 1.0);
+        sum = sum.add(l.color.mul(k * edge));
+    }
+    sum
+}
+
+fn desaturate(c: V3, k: f32) -> V3 {
+    let l = c.luma();
+    c.mix(V3(l, l, l), k)
+}
+
+const ITEM_GLYPHS: &[(char, u32)] = &[('&', 0xc792ea), ('c', 0xffb454), ('$', 0xf2e86c), ('?', 0x89ddff)];
+
+/// The board as pixels: two a cell, lit by every light with real shadows,
+/// walls with a lit top and a darker face, things kept as letters on top.
+fn topdown(game: &Game, area: Rect, t: f32, buf: &mut Buffer) {
+    let me = game.player_pos();
+    let map = game.map();
+    let (cols, rows) = (i32::from(area.width) / 2, i32::from(area.height));
+    let ox = (me.x - cols / 2).clamp(0, (map.width() - cols).max(0));
+    let oy = (me.y - rows / 2).clamp(0, (map.height() - rows).max(0));
+    let lights = lights_of(game, t);
+    let mut px = Pixels::new(usize::from(area.width), usize::from(area.height) * 2);
+    let depth = game.layer().depth();
+    let (cap, face, ground) = match depth {
+        1..=2 => (rgb(0x46546b), rgb(0x1a2130), rgb(0x161b24)),
+        3..=4 => (rgb(0x4f4668), rgb(0x1e1a2c), rgb(0x18161f)),
+        5..=6 => (rgb(0x5e4c40), rgb(0x261d18), rgb(0x1c1815)),
+        _ => (rgb(0x5e3a4a), rgb(0x2a141c), rgb(0x1d1216)),
+    };
+    let wall = |p: Pos| map.tile(p) == Tile::Wall;
+    let tele: Vec<Pos> = game
+        .entities()
+        .filter(|(_, e)| game.visible().is_visible(e.pos))
+        .filter_map(|(id, _)| game.intent(id))
+        .filter(|i| matches!(i.kind, root_cause_core::IntentKind::Attack))
+        .map(|i| i.target)
+        .collect();
+    for py in 0..px.h {
+        for pxx in 0..px.w {
+            let tile = Pos::new(ox + (pxx / 2) as i32, oy + (py / 2) as i32);
+            let sub = py % 2;
+            let seen_now = game.visible().is_visible(tile);
+            let known = game.explored().is_visible(tile);
+            if !known {
+                px.set(pxx, py, rgb(0x040508));
+                continue;
+            }
+            let (wx, wy) = (
+                tile.x as f32 + 0.25 + 0.5 * (pxx % 2) as f32,
+                tile.y as f32 + 0.25 + 0.5 * sub as f32,
+            );
+            let h = hash2(tile.x, tile.y, 11);
+            let (albedo, glow, lit_from) = if wall(tile) {
+                let below = Pos::new(tile.x, tile.y + 1);
+                if !wall(below) && sub == 1 {
+                    // The face: a line of code, one coloured run per tile.
+                    let ink = [0xc792ea, 0x89ddff, 0xc3e88d, 0xf78c6c][(h % 4) as usize];
+                    let stripe = (pxx as u32 + h) % 5 < 3 && h % 3 != 0;
+                    let a = if stripe { face.mix(rgb(ink), 0.35) } else { face };
+                    (a, V3::default(), below)
+                } else {
+                    // The top: lit from whichever open side faces a light.
+                    let rim = sub == 0 && !wall(Pos::new(tile.x, tile.y - 1));
+                    let a = if rim { cap.mul(1.25) } else { cap };
+                    let from = [Dir::S, Dir::N, Dir::E, Dir::W]
+                        .into_iter()
+                        .map(|d| {
+                            let (dx, dy) = d.delta();
+                            Pos::new(tile.x + dx, tile.y + dy)
+                        })
+                        .find(|p| !wall(*p))
+                        .unwrap_or(tile);
+                    (a, V3::default(), from)
+                }
+            } else {
+                let checker = if (tile.x + tile.y) % 2 == 0 { 1.0 } else { 0.9 };
+                let mut a = ground.mul(checker * (0.94 + 0.12 * unit(h)));
+                // A seam on each tile's top-left, so the grid reads.
+                if pxx % 2 == 0 && sub == 0 {
+                    a = a.mul(0.78);
+                }
+                // Walls cast a short shadow onto the floor below them.
+                if sub == 0 && wall(Pos::new(tile.x, tile.y - 1)) {
+                    a = a.mul(0.45);
+                }
+                let mut g = V3::default();
+                match map.tile(tile) {
+                    Tile::StairsDown => {
+                        let r = ((wx - tile.x as f32 - 0.5).abs() + (sub as f32 - 0.5).abs()) * 6.0;
+                        g = rgb(0x4fd0ff).mul(0.6 + 0.5 * (r - t * 4.0).sin().max(0.0));
+                    }
+                    Tile::Legacy => a = rgb(0x3a2a12).mul(0.9 + 0.2 * unit(h)),
+                    Tile::Privileged => a = rgb(0x3d1420),
+                    Tile::ConveyorEast | Tile::ConveyorWest => {
+                        let dir = if map.tile(tile) == Tile::ConveyorEast { -1.0 } else { 1.0 };
+                        let s = ((pxx as f32 + dir * t * 6.0) / 3.0).floor() as i32;
+                        if s.rem_euclid(2) == 0 {
+                            a = a.mul(1.6);
+                        }
+                    }
+                    _ => {}
+                }
+                if game.fields().is_flooded(tile) {
+                    let ripple = 0.5 + 0.5 * ((wx * 3.0 + wy * 2.0 + t * 3.0).sin());
+                    a = a.mix(rgb(0x1d4f7a), 0.6).add(rgb(0x3a8ad0).mul(0.12 * ripple));
+                }
+                let fog = game.fields().fog(tile);
+                if fog > 0 {
+                    let n = unit(hash2(pxx as i32 / 2, py as i32 / 2 + (t * 2.0) as i32, 5));
+                    a = a.mix(rgb(0x8a93a6), (0.25 + 0.2 * n) * f32::from(fog.min(3)) / 3.0);
+                }
+                if game.fields().is_burning(tile) {
+                    let n = unit(hash2(pxx as i32, py as i32 + (t * 12.0) as i32, 9));
+                    g = g.add(rgb(0xff6a1f).mix(rgb(0xffd23d), n).mul(0.8 + 0.6 * n));
+                }
+                if tele.contains(&tile) {
+                    g = g.add(rgb(0xff2b4a).mul(0.35 + 0.25 * (t * 8.0).sin().max(0.0)));
+                }
+                (a, g, tile)
+            };
+            let c = if seen_now {
+                let l = light_at(game, &lights, lit_from, wx, wy).add(V3(0.22, 0.23, 0.27));
+                albedo.hadamard(l).mul(2.3).add(glow)
+            } else {
+                // Remembered: cold, flat and faint.
+                desaturate(albedo, 0.8).hadamard(rgb(0x8a9ad0)).mul(1.1)
+            };
+            px.set(pxx, py, c);
+        }
+    }
+    // Dust in the light near the player.
+    for i in 0..40u32 {
+        let h = hash(i * 7919 + 13);
+        let ang = unit(h) * std::f32::consts::TAU + t * 0.3;
+        let r = 1.0 + unit(hash(h)) * 5.0;
+        let x = (me.x - ox) as f32 * 2.0 + 1.0 + ang.cos() * r * 2.0;
+        let y = (me.y - oy) as f32 * 2.0 + 1.0 + ang.sin() * r + (t * 0.7 + unit(h) * 6.0).sin();
+        if x >= 0.0 && y >= 0.0 {
+            let (x, y) = (x as usize, y as usize);
+            if x < px.w && y < px.h && px.get(x, y).luma() > 0.05 {
+                px.add(x, y, rgb(0xffe2b0).mul(0.18 / (1.0 + r * 0.3)));
+            }
+        }
+    }
+    px.bloom(0.5, 0.16, 2);
+    px.blit(area, buf);
+    // Where nothing is known yet, faint code drifts down, like a log no one reads.
+    const TOKENS: [&str; 12] = ["fn", "0x1f", "nil", "}", "if", "&&", "err", "ok", "!=", "->", "[]", "//"];
+    for cx in 0..area.width {
+        let col = hash(u32::from(cx) * 31 + 5);
+        if col % 3 != 0 {
+            continue;
+        }
+        let speed = 0.6 + unit(col) * 1.4;
+        let head = ((t * speed * 3.0 + unit(hash(col)) * 60.0) as u16) % (area.height + 12);
+        for k in 0..10u16 {
+            let Some(cy) = head.checked_sub(k) else { break };
+            if cy >= area.height {
+                continue;
+            }
+            let tile = Pos::new(ox + i32::from(cx / 2), oy + i32::from(cy));
+            if game.explored().is_visible(tile) {
+                continue;
+            }
+            let tok = TOKENS[(hash(col + u32::from(cy)) % 12) as usize];
+            let ch = tok.chars().nth(usize::from(cx) % tok.len()).unwrap_or(' ');
+            let fade = 1.0 - f32::from(k) / 10.0;
+            let c = rgb(0x3dff8a).mix(rgb(0x4fd0ff), unit(col)).mul(0.14 * fade + if k == 0 { 0.12 } else { 0.0 });
+            let cell = &mut buf[(area.x + cx, area.y + cy)];
+            cell.set_char(ch).set_fg(color(c)).set_bg(Color::Rgb(4, 5, 8));
+        }
+    }
+    // Things, as letters over the lit floor.
+    let mut put = |p: Pos, ch: char, fg: V3| {
+        let (sx, sy) = (p.x - ox, p.y - oy);
+        if sx < 0 || sy < 0 || sx >= cols || sy >= rows {
+            return;
+        }
+        let (x, y) = (area.x + sx as u16 * 2, area.y + sy as u16);
+        let avg = |cell: &ratatui::buffer::Cell| match (cell.fg, cell.bg, cell.symbol()) {
+            (Color::Rgb(..), b, "▀") => v3_of(cell.fg).mix(v3_of(b), 0.5),
+            (_, b, _) => v3_of(b),
+        };
+        let back = avg(&buf[(x, y)]).mix(avg(&buf[(x + 1, y)]), 0.5).add(fg.mul(0.18));
+        buf[(x, y)].set_char(ch).set_fg(color(fg)).set_bg(color(back));
+        buf[(x, y)].modifier.insert(Modifier::BOLD);
+        buf[(x + 1, y)].set_char(' ').set_bg(color(back));
+    };
+    for (pos, item) in game.items() {
+        if game.visible().is_visible(pos) {
+            let g = format!("{item:?}");
+            let (ch, c) = ITEM_GLYPHS
+                .iter()
+                .copied()
+                .find(|(c, _)| g.starts_with("Package") && *c == '&')
+                .unwrap_or(('!', 0xe8e8e8));
+            put(pos, ch, rgb(c).mul(1.3));
+        }
+    }
+    for (_, e) in game.entities() {
+        if e.kind == Kind::Player {
+            put(e.pos, '@', rgb(0xffe08a).mul(1.4));
+        } else if game.visible().is_visible(e.pos) {
+            let ch = format!("{:?}", e.kind).chars().next().unwrap_or('?');
+            put(e.pos, ch, kind_color(e.kind).mul(1.5));
+        }
+    }
+    let _ = &ITEM_GLYPHS;
+}
+
+/// A bug's portrait for the side panel: big, lit, alive.
+fn portrait(kind: Kind, t: f32, w: usize, h: usize) -> Pixels {
+    let mut px = Pixels::new(w, h);
+    let tint = kind_color(kind);
+    let (cx, cy) = (w as f32 / 2.0, h as f32 / 2.0 + 1.0);
+    let size = h as f32 * 0.36;
+    for y in 0..h {
+        for x in 0..w {
+            let fy = y as f32 / h as f32;
+            let mut c = rgb(0x0a0b12).mix(tint.mul(0.12), fy * 0.8);
+            // A scan grid behind, like a debugger's.
+            if x % 6 == 0 || y % 6 == 0 {
+                c = c.add(tint.mul(0.05));
+            }
+            let nx = (x as f32 + 0.5 - cx) / size;
+            let ny = (y as f32 + 0.5 - cy) / size;
+            let ang = ny.atan2(nx);
+            let spikes = match (kind as usize) % 3 {
+                0 => 1.0 + 0.05 * (ang * 5.0 + t * 3.0).sin(),
+                1 => 1.0 + 0.18 * (ang * 9.0 + t * 2.0).sin(),
+                _ => 1.0 + 0.1 * (ang * 3.0 - t).sin(),
+            };
+            let r = nx.hypot(ny * 1.1) / spikes;
+            if r < 1.0 {
+                let zn = (1.0 - r * r).sqrt();
+                let n = V3(nx, ny, zn).norm();
+                let l = V3(-0.5, -0.6, 0.7).norm();
+                let diff = n.dot(l).max(0.0);
+                let spec = n.dot(V3(-0.2, -0.3, 1.0).norm()).max(0.0).powf(40.0) * 0.5;
+                c = tint.mul(0.15 + 0.85 * diff).add(V3(1.0, 1.0, 1.0).mul(spec * 0.8));
+                let eyes: &[f32] = match (kind as usize) % 4 {
+                    0 => &[-0.35, 0.35],
+                    1 => &[0.0],
+                    2 => &[-0.45, 0.0, 0.45],
+                    _ => &[-0.28, 0.28],
+                };
+                for ex in eyes {
+                    let d = (nx - ex).hypot(ny + 0.2);
+                    if d < 0.17 {
+                        c = rgb(0xf4f4f4);
+                        if d < 0.08 {
+                            c = rgb(0x05060a);
+                        }
+                    }
+                }
+                if nx.abs() < 0.35 && (ny - 0.35).abs() < 0.05 + 0.03 * (nx * 12.0 + t * 6.0).sin() {
+                    c = rgb(0x05060a);
+                }
+            } else if r < 1.5 {
+                let k = (1.5 - r) / 0.5;
+                c = c.add(tint.mul(0.35 * k * k));
+            }
+            px.set(x, y, c);
+        }
+    }
+    px.bloom(0.85, 0.1, 2);
+    px
+}
+
+fn topdown_screen(game: &Game, t: f32) -> Buffer {
+    let mut buf = Buffer::empty(Rect::new(0, 0, W, H));
+    topdown(game, Rect::new(0, 0, 84, 31), t, &mut buf);
+    let side = Rect::new(84, 0, 36, 31);
+    frame_box(&mut buf, side, "ON CALL", Color::Rgb(255, 214, 102));
+    let dim = Style::new().fg(Color::Rgb(120, 130, 148)).bg(Color::Rgb(10, 12, 16));
+    let bright = Style::new().fg(Color::Rgb(230, 234, 240)).bg(Color::Rgb(10, 12, 16));
+    let (hp, max) = game.player_hp();
+    text(&mut buf, 86, 2, "HP", dim);
+    bar(&mut buf, 89, 2, 22, hp as f32 / max.max(1) as f32, rgb(0x6cf2c2));
+    text(&mut buf, 112, 2, &format!("{hp}/{max}"), bright);
+    text(&mut buf, 86, 3, &format!("depth {}   turn {}", game.layer().depth(), game.turn()), dim);
+    let me = game.player_pos();
+    let focus = game
+        .entities()
+        .filter(|(_, e)| e.kind != Kind::Player && game.visible().is_visible(e.pos))
+        .min_by_key(|(_, e)| e.pos.chebyshev(me));
+    if let Some((id, e)) = focus {
+        let p = portrait(e.kind, t, 32, 26);
+        p.blit(Rect::new(86, 5, 32, 13), &mut buf);
+        let tint = color(kind_color(e.kind));
+        text(&mut buf, 86, 19, &kind_name(e.kind), Style::new().fg(tint).bg(Color::Rgb(10, 12, 16)).add_modifier(Modifier::BOLD));
+        bar(&mut buf, 86, 20, 30, e.hp as f32 / game.max_hp_of(e.kind).max(1) as f32, kind_color(e.kind));
+        let what = match game.intent(id).map(|i| i.kind) {
+            Some(root_cause_core::IntentKind::Attack) => "about to hit the marked tile",
+            Some(root_cause_core::IntentKind::Step) => "moving",
+            _ => "watching",
+        };
+        text(&mut buf, 86, 21, what, dim);
+    }
+    let log = Rect::new(0, 31, W, 9);
+    frame_box(&mut buf, log, "LOG", Color::Rgb(79, 208, 255));
+    let lines = [
+        ("The corridor hums. Somewhere ahead, a test keeps failing.", 0x9aa4b2),
+        ("You hear a Flaky Test pass, then fail, then pass.", 0xf2e86c),
+        ("The Null Pointer turns towards you.", 0xff5c7a),
+    ];
+    for (i, (s, c)) in lines.iter().enumerate() {
+        text(&mut buf, 2, 33 + i as u16, s, Style::new().fg(color(rgb(*c))).bg(Color::Rgb(10, 12, 16)));
+    }
+    text(&mut buf, 2, 38, "hjkl move   x explore   > descend   g get   i inventory   ? keys", dim);
+    buf
+}
+
+/// The way down as a diff: the old floor melts away column by column, its
+/// lines struck red, and the new floor arrives in green under a hunk header.
+fn diff_melt(old: &Buffer, new: &Buffer, p: f32, from: u32) -> Buffer {
+    // Only the board melts; the panel and the log stay put.
+    let area = Rect::new(0, 0, 84, 31);
+    let mut out = new.clone();
+    for y in 0..old.area.height {
+        for x in 0..old.area.width {
+            if !(x < area.width && y < area.height) {
+                out[(x, y)] = old[(x, y)].clone();
+            }
+        }
+    }
+    let rows = f32::from(area.height);
+    for x in 0..area.width {
+        // Two cells a tile, so columns melt a tile at a time; neighbours
+        // keep close, as in a wave.
+        let col = u32::from(x) / 2;
+        let delay = 0.18 * (0.5 + 0.5 * (col as f32 * 0.37).sin()) + unit(hash(col + 7)) * 0.08;
+        let speed = 1.0 + unit(hash(col + 99)) * 0.25;
+        let drop = ((((p - delay).max(0.0) * speed) * rows * 1.5) as u16).min(area.height);
+        for y in 0..area.height {
+            if y >= drop {
+                let src = &old[(x, y - drop)];
+                if drop == 0 {
+                    out[(x, y)] = src.clone();
+                    continue;
+                }
+                let cell = &mut out[(x, y)];
+                *cell = src.clone();
+                // The melt's edge: struck out, in red.
+                if y - drop < 3 && drop > 0 {
+                    let k = 0.55 - 0.15 * f32::from(y - drop);
+                    cell.set_fg(color(v3_of(src.fg).mix(rgb(0xff2b4a), k)));
+                    cell.set_bg(color(v3_of(src.bg).mix(rgb(0x5a0f1c), k)));
+                }
+            } else if drop > 0 && drop - y <= 3 {
+                // Just written: added, in green.
+                let k = 0.45 - 0.12 * f32::from(drop - y - 1);
+                let cell = &mut out[(x, y)];
+                cell.set_fg(color(v3_of(cell.fg).mix(rgb(0x3dff8a), k)));
+                cell.set_bg(color(v3_of(cell.bg).mix(rgb(0x0d4a24), k)));
+            }
+        }
+    }
+    // A gutter of + and -, as in a diff.
+    for y in 0..area.height {
+        let added = out[(1, y)].bg != old[(1, y)].bg;
+        let (ch, c) = if added { ('+', Color::Rgb(61, 255, 138)) } else { ('-', Color::Rgb(255, 43, 74)) };
+        out[(0, y)].set_char(ch).set_fg(c).set_bg(Color::Rgb(8, 9, 12));
+    }
+    let header = format!(" @@ -{from},31 +{},31 @@  root-cause/floor.rs  depth {from} → {} ", from + 1, from + 1);
+    let hx = 2;
+    text(
+        &mut out,
+        hx,
+        0,
+        &header,
+        Style::new().fg(Color::Rgb(137, 221, 255)).bg(Color::Rgb(14, 30, 44)).add_modifier(Modifier::BOLD),
+    );
+    out
+}
+fn map_size_probe() {
+    let play = floor_at(3);
+    let m = play.game().map();
+    println!("map {}x{}", m.width(), m.height());
 }
