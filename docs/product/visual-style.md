@@ -51,6 +51,14 @@ and `scripts/gallery` shows the result.
    4x4 ordered dither, kept far enough apart that a flat area never
    speckles. `scripts/gallery` shows each depth's sample scene, full color
    on the left and the palette on the right.
+12. **Close up, a tile is 4x4 pixels** (4x2 cells), on screens of 80x24 and
+   up in the crafted look with more than 16 colors
+   (`crates/ui/src/closeup.rs`). Walls have a lit cap and, with a floor in
+   front, a face of code; floors a grain from the seed; every special tile
+   a small picture of its own. In sight is lit, remembered is flat and
+   cold, unknown is dark with faint code drifting down. The camera moves
+   only when the player nears an edge (a dead zone of a quarter of the
+   view). Smaller screens and 16 colors keep a character a tile.
 
 ## Layers
 

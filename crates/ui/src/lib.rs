@@ -7,6 +7,7 @@
 //! channel, or Ratzilla in a browser.
 
 mod board;
+mod closeup;
 mod codex;
 mod floors;
 mod fx;

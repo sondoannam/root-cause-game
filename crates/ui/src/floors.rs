@@ -22,7 +22,7 @@ const GAP_ONE_IN: u64 = 7;
 const DUST_ONE_IN: u64 = 40;
 
 /// SplitMix64, enough to scatter texture evenly.
-const fn mix(mut z: u64) -> u64 {
+pub(crate) const fn mix(mut z: u64) -> u64 {
     z = z.wrapping_add(0x9E37_79B9_7F4A_7C15);
     z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
     z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
@@ -31,7 +31,7 @@ const fn mix(mut z: u64) -> u64 {
 
 /// A stable number for one cell of one floor of one run.
 #[allow(clippy::cast_sign_loss)]
-fn cell_hash(seed: u64, depth: u32, at: Pos) -> u64 {
+pub(crate) fn cell_hash(seed: u64, depth: u32, at: Pos) -> u64 {
     let place = (u64::from(at.x as u32) << 32) | u64::from(at.y as u32);
     mix(mix(seed ^ u64::from(depth).rotate_left(48)) ^ place)
 }
