@@ -4,7 +4,8 @@ Date: 2026-12-23
 
 ## Status
 
-Proposed, waiting for the owner's approval of the features below.
+Approved by the owner on 2026-12-23 (all nine features, with the defaults
+below), after choosing the close-up from three mockups.
 
 ## Outcome
 
@@ -25,12 +26,12 @@ browser, and the plain look with letters stays one option away.
 | `p7-pixels` | A pixel canvas in `ui`: two pixels per cell with `▀`, a tone curve, bloom, a palette per depth with ordered dithering (fewer distinct colors, fewer bytes), and the gallery drawing half blocks exactly | Canvas tests (blit, bloom, palette mapping); the same scene gives the same cells; gallery pictures of every depth |
 | `p7-closeup-map` | The close-up board: 4x2 cells per tile, a camera with a dead zone (it scrolls only when the player nears an edge), walls with a lit cap and a code-striped face, floor texture from the seed, every special tile (stairs, conveyors, legacy, privileged, firewall, tangle, doors), remembered areas cold and flat, and faint code drifting in the unknown | Every tile kind is drawn; texture is the same for the same seed on all surfaces; camera tests (no scroll inside the dead zone); snapshots at 80x24 and 120x40 |
 | `p7-light` | Light per pixel with wall shadows: the player's torch, each bug in sight in its own color, the stairs, fire; worked out once per turn per tile and only flickered per frame | Light tests (falloff, shadow behind a wall, colors add); a bug is always brighter than the floor under it; the CPU cost per frame stays inside decision 0007 |
-| `p7-sprites` | A 4x4 sprite for each of the 29 bug kinds, the player per role and every item kind, with a dark outline, a shadow and a small idle motion; the Root Cause as a 2x2-tile sprite; attack telegraphs as a pulsing red outline on the target tile | A test that no two bug kinds share shape and color; `;` look still names everything; snapshots of a crowded fight |
+| `p7-sprites` | A 4x4 sprite for each of the 27 codex bugs and the Leaked Block, the player per role and every item kind, with a dark outline, a shadow and a small idle motion; the Root Cause as a 2x2-tile sprite; attack telegraphs as a pulsing red outline on the target tile | A test that no two bug kinds share shape and color; `;` look still names everything; snapshots of a crowded fight |
 | `p7-fields` | Fire, flood and fog drawn per pixel and moving: flames that rise, water that ripples, fog that drifts | Effect tests with a fixed clock; reduced motion shows them still; snapshots |
-| `p7-overview` | `z` toggles the whole floor at 2x2 pixels a tile (the "top-down 2.0" mockup), and a braille minimap sits in the side panel in close-up; travel, mouse and look work in both | Key and mouse tests in both views; small terminals (below 80x24) start in the overview; snapshots |
-| `p7-panel` | The side panel's focus portrait: the nearest bug (or the one under `;`) drawn large and lit, with its HP and what it is about to do; the HUD restyled to match | Snapshots; the portrait follows the look cursor |
+| `p7-overview` | A rebindable key (default `z`, listed on the keys screen) toggles the whole floor at 2x2 pixels a tile (the "top-down 2.0" mockup); where the floor is wider than the screen it scrolls with the same dead-zone camera; a braille minimap sits in the side panel in close-up; travel, mouse and look work in both. A saved keys file that already uses `z` keeps it: the new default steps aside instead of making the file invalid | Key and mouse tests in both views; a saved `explore = z` still loads; terminals below 80x24 start in the overview; snapshots at 80x24 and 40x10 |
+| `p7-panel` | The side panel's focus portrait: the nearest bug the player can see (the same rule as the panel list and `;` look, never one behind a wall), or the one under `;`, drawn large and lit, with its HP and what it is about to do; the HUD restyled to match | Snapshots; the portrait follows the look cursor |
 | `p7-transitions` | Going down as a diff: the old floor melts away column by column with a hunk header and `+`/`-` gutter; a bug dissolves into pixels when it dies; a raymarched title (roots round a red core) as a still or slow loop | Effect tests with a fixed clock; any key skips; reduced motion shows a cut |
-| `p7-budget` | SSH stays fast: palette-indexed colors, the dead-zone camera, flicker and idle motion off or slowed over SSH, the overview when a link is slow; decision 0008 records the byte budget per move and per frame for this look, superseding the parts of 0007 it changes | Bytes per move and per frame measured by the render bench at 80x24 and 120x40, over the limits in decision 0008 the bench fails |
+| `p7-budget` | SSH stays fast: palette-indexed colors, the dead-zone camera, flicker and idle motion off or slowed over SSH, the overview when a link is slow; decision 0008 records the byte budget per move and per frame for this look, superseding the parts of 0007 it changes | Bytes per move, per frame and per second of effect measured by the render bench at 80x24 and 120x40; over the limits in decision 0008 (or 0007's 64 KB per second where 0008 keeps it) the bench fails |
 
 ## Context
 
@@ -106,7 +107,10 @@ One PR per feature, each with gallery pictures before and after.
 
 ## Progress
 
-- [ ] Owner approval.
+- [x] Owner approval (2026-12-23). Review notes folded in: the overview key is
+  a rebindable binding, small terminals scroll the overview, the portrait
+  shows only visible bugs, the sprite set is named, and the budget checks
+  bytes per second too.
 - [ ] `p7-pixels`
 - [ ] `p7-closeup-map`
 - [ ] `p7-light`
