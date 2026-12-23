@@ -2049,6 +2049,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "root-cause"
+version = "0.1.0"
+dependencies = [
+ "insta",
+ "ratatui",
+ "root-cause-core",
+ "root-cause-ui",
+]
+
+[[package]]
 name = "root-cause-core"
 version = "0.1.0"
 dependencies = [
@@ -2089,16 +2099,6 @@ dependencies = [
  "root-cause-ui",
  "russh",
  "tokio",
-]
-
-[[package]]
-name = "root-cause-tui"
-version = "0.1.0"
-dependencies = [
- "insta",
- "ratatui",
- "root-cause-core",
- "root-cause-ui",
 ]
 
 [[package]]

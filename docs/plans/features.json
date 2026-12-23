@@ -627,7 +627,7 @@
         "one cargo publish --dry-run --workspace passes and lists every crate, checking all crates as one set so a crate can use a sibling that is not on crates.io yet (needs cargo 1.90 or newer, so the release job pins a toolchain at least that new)",
         "the formula and manifest are generated from a sample release and pass their linters"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "p6-web-deploy",

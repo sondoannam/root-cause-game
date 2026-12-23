@@ -1,6 +1,6 @@
 //! Cost of a full 80x40 truecolor redraw (feature p0-render-budget).
 //!
-//! Run with `cargo bench -p root-cause-tui --bench render`. Measures, with the
+//! Run with `cargo bench -p root-cause --bench render`. Measures, with the
 //! real crossterm backend writing to memory:
 //! 1. the game screen widget drawing into a buffer;
 //! 2. a worst-case frame where every cell changes glyph, foreground and

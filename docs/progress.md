@@ -3,6 +3,14 @@
 One entry per session, newest first, five lines at most: what changed, what was
 verified and how, what is next.
 
+## 2026-12-22: phase 6, packages
+
+- `p6-packages`: `root-cause-tui` renamed `root-cause`; core, ui, root-cause,
+  ssh publishable (0.1.0, keywords, readme). `package-managers.py` writes a
+  Homebrew formula and Scoop manifest from SHA256SUMS. Verified: `cargo
+  publish --dry-run --workspace` lists all four; Scoop schema locally; brew
+  style and audit in the PR's dry run. Nothing published. Next: web deploy.
+
 ## 2026-12-22: phase 6, release
 
 - `p6-release`: a tag `vX.Y.Z` builds both binaries for five targets into a
