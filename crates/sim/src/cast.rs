@@ -106,7 +106,10 @@ pub fn record(replay: Replay, title: &str, o: CastOptions) -> Result<String, Str
             );
             pending.clear();
         }
-        let done = play.playback().is_none_or(|p| p.played == p.total) && !play.is_animating();
+        // Done once every action has played and the last effects have run
+        // out; not waiting on what moves for ever (a Root Cause in sight,
+        // fire), which a replay that stops mid-run would never see end.
+        let done = play.playback().is_none_or(|p| p.played == p.total) && !play.effects().is_busy();
         match ended_at {
             None if done => ended_at = Some(now),
             Some(at) if now >= at + HOLD_MS => {
@@ -128,6 +131,26 @@ pub fn record(replay: Replay, title: &str, o: CastOptions) -> Result<String, Str
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A replay that stops mid-run, with the Root Cause in sight and
+    /// glitching for ever, still records: it ends when its actions do.
+    #[test]
+    fn a_replay_that_stops_mid_run_still_ends() {
+        let text = include_str!("../golden/0000-0003-sre.rcr");
+        let mut replay = Replay::parse(text).unwrap();
+        replay.actions.truncate(561);
+        let options = CastOptions {
+            width: 80,
+            height: 24,
+            speed_ms: 25,
+        };
+        let cast = record(replay, "test", options).expect("a cast, not a timeout");
+        let last: serde_json::Value = serde_json::from_str(cast.lines().last().unwrap()).unwrap();
+        assert!(
+            last[0].as_f64().unwrap() < 60.0,
+            "ends soon after the actions"
+        );
+    }
 
     /// Feature p6-trailer: a golden replay records as valid asciicast v2,
     /// time only moving forward, and plays to the run's end.

@@ -7,7 +7,11 @@
 set -euo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
 cd "$root"
+# Into a file beside it first, so a failed recording leaves the old one.
+tmp=$(mktemp docs/media/trailer.cast.XXXXXX)
+trap 'rm -f "$tmp"' EXIT
 cargo run -q --release --locked -p root-cause-sim -- \
   --cast crates/sim/golden/0000-0003-sre.rcr --size 80x24 --speed 25 \
-  > docs/media/trailer.cast
+  > "$tmp"
+mv "$tmp" docs/media/trailer.cast
 echo "wrote docs/media/trailer.cast ($(du -h docs/media/trailer.cast | cut -f1))"
