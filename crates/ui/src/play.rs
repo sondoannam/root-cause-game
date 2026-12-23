@@ -347,6 +347,8 @@ pub struct Play {
     /// Whether the player asked for the whole floor in place of the
     /// close-up.
     overview: bool,
+    /// Whether the front end found the link too slow for the close-up.
+    slow_link: bool,
     keymap: Keymap,
     /// The keys changed since the front end last saved them.
     keymap_changed: bool,
@@ -432,6 +434,7 @@ impl Play {
             hover: None,
             drawn: std::cell::Cell::new(None),
             overview: false,
+            slow_link: false,
             keymap: Keymap::default(),
             keymap_changed: false,
             help_note: None,
@@ -859,6 +862,32 @@ impl Play {
     /// close-up.
     pub const fn overview(&self) -> bool {
         self.overview
+    }
+
+    /// Test support: the game, to set up a scene by hand.
+    #[cfg(feature = "testing")]
+    pub const fn game_mut(&mut self) -> &mut Game {
+        &mut self.game
+    }
+
+    /// Switches to the whole floor for a link too slow for the close-up,
+    /// once: says so in the log, and `z` still brings the close-up back.
+    /// Returns whether it switched.
+    pub fn prefer_overview(&mut self) -> bool {
+        if self.overview || self.slow_link {
+            return false;
+        }
+        self.slow_link = true;
+        self.overview = true;
+        let key = self
+            .keymap
+            .keys_of(crate::keymap::Binding::Overview)
+            .first()
+            .map_or_else(|| "?".to_string(), |k| crate::keymap::key_name(*k));
+        self.note(format!(
+            "The link is slow, so the map shows the whole floor ({key} for the close-up)."
+        ));
+        true
     }
 
     /// Where the close-up was last drawn, for the view to keep its camera.

@@ -2242,7 +2242,12 @@ impl GameView<'_> {
 
         let p = self.palette;
         let style = style::layer_style(game.layer());
-        let phase = self.effects.map_or(0, |fx| fx.phase(4));
+        // Fields, flicker and bobbing step four times a second, once over
+        // SSH (decision 0008).
+        let slow = self.effects.is_some_and(|fx| fx.rate() == FrameRate::SSH);
+        let phase = self
+            .effects
+            .map_or(0, |fx| fx.phase(if slow { 1 } else { 4 }));
         let lamps = crate::lamps::Lamps::of(game, &p, style.light, phase);
         let mut canvas =
             closeup::paint(game, origin, (cols, rows), scale, &lamps, &style, &p, phase);
@@ -2253,7 +2258,6 @@ impl GameView<'_> {
             }
         }
         let sprited = self.stamp_sprites(&mut canvas, drawn, phase);
-        let slow = self.effects.is_some_and(|fx| fx.rate() == FrameRate::SSH);
         // A new depth melts the old floor away as a diff (not over SSH,
         // where the card alone shows the change).
         let mut card = None;

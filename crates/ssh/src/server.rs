@@ -8,7 +8,7 @@
 
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -182,6 +182,9 @@ struct Screen {
     animating: bool,
     /// Bytes queued for the writer and not sent yet.
     queued: Arc<AtomicUsize>,
+    /// When the writer last caught up (nothing queued), in milliseconds
+    /// from `start`.
+    drained: Arc<AtomicU64>,
     /// Most bytes that may wait for a client: past this it is not reading,
     /// and the connection is closed rather than grow without end.
     backlog_limit: usize,
@@ -232,6 +235,14 @@ impl Screen {
             if let Err(e) = save(&path, &text) {
                 eprintln!("{}: {e}", path.display());
             }
+        }
+        // A client that has had frames waiting this long can't keep up with
+        // the close-up: show it the whole floor, which changes fewer cells
+        // a move (once; `z` brings the close-up back).
+        if self.queued.load(Ordering::Relaxed) > 0
+            && now.saturating_sub(self.drained.load(Ordering::Relaxed)) > SLOW_LINK_MS
+        {
+            self.play.prefer_overview();
         }
         let (Some(terminal), Some(out)) = (&mut self.terminal, &self.out) else {
             return Ok(0);
@@ -355,6 +366,10 @@ async fn animate(screen: Arc<Mutex<Screen>>, budget: usize) {
     }
 }
 
+/// How long a client may have frames waiting, without the writer catching
+/// up, before its link counts as slow (decision 0008).
+const SLOW_LINK_MS: u64 = 2000;
+
 /// Most bytes queued for one client (see `Screen::backlog_limit`): about
 /// thirty full truecolor redraws of a large screen.
 const BACKLOG_LIMIT: usize = 4 * 1024 * 1024;
@@ -391,6 +406,7 @@ impl Connection {
                 out: None,
                 animating: false,
                 queued: Arc::default(),
+                drained: Arc::default(),
                 backlog_limit: BACKLOG_LIMIT,
                 start: Instant::now(),
                 history_file: None,
@@ -474,10 +490,10 @@ impl Connection {
     fn start_writer(&self, channel: ChannelId, session: &Session) {
         let handle = session.handle();
         let (tx, mut rx) = mpsc::unbounded_channel();
-        let queued = {
+        let (queued, drained, start) = {
             let mut s = lock(&self.screen);
             s.out = Some(tx);
-            Arc::clone(&s.queued)
+            (Arc::clone(&s.queued), Arc::clone(&s.drained), s.start)
         };
         tokio::spawn(async move {
             while let Some(out) = rx.recv().await {
@@ -487,7 +503,10 @@ impl Connection {
                         if handle.data(channel, bytes).await.is_err() {
                             return;
                         }
-                        queued.fetch_sub(len, Ordering::Relaxed);
+                        if queued.fetch_sub(len, Ordering::Relaxed) == len {
+                            let ms = u64::try_from(start.elapsed().as_millis()).unwrap_or(u64::MAX);
+                            drained.store(ms, Ordering::Relaxed);
+                        }
                     }
                     Out::Close => break,
                 }
@@ -948,6 +967,25 @@ mod tests {
         let s = lock(&conn.screen);
         assert_eq!(s.play.effects().times_cut(), 1);
         assert!(!s.play.effects().is_busy() && !s.animating);
+    }
+
+    #[test]
+    fn a_slow_client_gets_the_whole_floor_once() {
+        let (conn, mut rx) = started(100, 30);
+        bytes(&mut rx);
+        assert!(!lock(&conn.screen).play.overview());
+        {
+            let mut s = lock(&conn.screen);
+            // Frames have waited since the start, over two seconds ago.
+            s.start -= Duration::from_secs(5);
+            s.queued.store(1, Ordering::Relaxed);
+            s.draw().unwrap();
+            assert!(s.play.overview(), "a slow link shows the whole floor");
+            // The player takes the close-up back; it stays.
+            s.play.key(root_cause_ui::Key::Char('z'), || 0);
+            s.draw().unwrap();
+            assert!(!s.play.overview(), "z brings the close-up back");
+        }
     }
 
     #[test]
