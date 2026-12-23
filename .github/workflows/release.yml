@@ -18,6 +18,7 @@ on:
       - .github/workflows/release.yml
       - scripts/package.sh
       - scripts/package-managers.py
+      - scripts/check-release-files.py
       - scripts/build-web.sh
       - scripts/web-smoke.cjs
 
@@ -39,6 +40,8 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       # Pinned at least as new as the MSRV and new enough for the workspace
       # publish check in p6-packages (cargo 1.90).
       - uses: dtolnay/rust-toolchain@1.90
@@ -71,6 +74,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: dtolnay/rust-toolchain@1.90
         with:
           targets: wasm32-unknown-unknown
@@ -101,7 +106,8 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: root-cause-web
-          path: dist/release/*
+          # Only its own archive: no other file can ride into the release.
+          path: dist/release/root-cause-*-web.zip*
           if-no-files-found: error
 
   # Checksums, then the Homebrew formula and Scoop manifest made from them
@@ -113,6 +119,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/download-artifact@v4
         with:
           path: dist
@@ -144,6 +152,10 @@ jobs:
           curl -sSfL https://raw.githubusercontent.com/ScoopInstaller/Scoop/master/schema.json -o "$RUNNER_TEMP/scoop.json"
           python3 -m pip install --quiet jsonschema
           python3 -I -c 'import json, sys, jsonschema; jsonschema.validate(json.load(open(sys.argv[1])), json.load(open(sys.argv[2]))); print("Scoop manifest is valid")' dist/root-cause.json "$RUNNER_TEMP/scoop.json"
+      - name: Exactly the expected files
+        run: |
+          version=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -1)
+          python3 scripts/check-release-files.py "$version" dist
       - uses: actions/upload-artifact@v4
         with:
           name: release-files
@@ -161,10 +173,17 @@ jobs:
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/download-artifact@v4
         with:
           name: release-files
           path: dist
+      - name: Exactly the expected files, checked again
+        run: |
+          version=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -1)
+          python3 scripts/check-release-files.py "$version" dist
       - name: Draft release
         env:
           GH_TOKEN: ${{ github.token }}
