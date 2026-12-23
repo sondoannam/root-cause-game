@@ -91,6 +91,9 @@ jobs:
           # those for Homebrew's own code.
           brew tap-new --no-git rootcause/check
           cp dist/root-cause.rb "$(brew --repository rootcause/check)/Formula/"
+          # Homebrew 6 loads formulae only from trusted taps; trust this one
+          # formula, not the whole tap.
+          brew trust --formula rootcause/check/root-cause
           brew style rootcause/check/root-cause
           brew audit --strict --formula rootcause/check/root-cause
       - name: Scoop schema
