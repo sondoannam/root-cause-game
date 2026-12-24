@@ -928,7 +928,9 @@ mod tests {
         flash_the_player(&conn);
         lock(&conn.screen).draw().unwrap();
         let flash = bytes(&mut rx);
-        assert!(flash > 0 && flash < 100, "{flash} bytes");
+        // Close up the flash repaints one tile (4x2 cells), a few hundred
+        // bytes in true color; far under a frame's 8 KB.
+        assert!(flash > 0 && flash < 1024, "{flash} bytes");
     }
 
     #[tokio::test]

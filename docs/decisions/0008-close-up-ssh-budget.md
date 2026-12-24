@@ -23,7 +23,7 @@ Measured on 2026-12-23 with `cargo bench -p root-cause --bench render`
 | Measure | 80x24 | 120x40 |
 | --- | --- | --- |
 | One move, close up | 10,228 B | 11,872 B |
-| Hit flash, worst frame | 25 B | 25 B |
+| Hit flash, worst frame | 181 B | 181 B |
 | Hurt pulse, worst frame | 2,367 B | 2,181 B |
 | Into a new depth (card, no melt over SSH), worst frame | 606 B | 971 B |
 | A second at rest with fire, water and fog in sight | 3,041 B | 3,041 B |

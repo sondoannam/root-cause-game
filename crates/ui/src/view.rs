@@ -1730,11 +1730,14 @@ impl GameView<'_> {
         };
         for (effect, frame) in effects.active() {
             match effect {
-                // Close up, the board draws these itself.
-                Effect::Dissolve { .. } | Effect::DepthCard { .. } if pixels => {}
-                Effect::Burst {
-                    tone: Tone::Bug, ..
-                } if pixels => {}
+                // Close up, the board draws these itself, in pixels.
+                Effect::Dissolve { .. }
+                | Effect::DepthCard { .. }
+                | Effect::HitFlash { .. }
+                | Effect::Flight { .. }
+                | Effect::Trail { .. }
+                | Effect::Burst { .. }
+                    if pixels => {}
                 Effect::Dissolve { .. } => {}
                 Effect::DepthCard { depth } => {
                     if p.crafted {
@@ -2205,6 +2208,113 @@ impl GameView<'_> {
         .render(Rect { height: 1, ..board }, buf);
     }
 
+    /// The short effects close up, in pixels: whoever is hit flashes white
+    /// on red, a thrown item flies as its sprite with a fading wake, a
+    /// NullPointer's jump leaves a dotted line, and a broken package throws
+    /// shards. Only on tiles in sight; the hurt tint and the card are drawn
+    /// elsewhere.
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    fn paint_effects(&self, canvas: &mut crate::pixels::Canvas, drawn: &Drawn) {
+        let Some(effects) = self.effects else { return };
+        let p = self.palette;
+        let game = self.game;
+        let n = drawn.scale.px;
+        let rgb =
+            |c: Color| crate::light::to_rgb(c).map_or(Rgb::new(1.0, 1.0, 1.0), Rgb::from_bytes);
+        let (danger, item, bug) = (rgb(p.danger), rgb(p.item), rgb(p.bug));
+        // The pixel origin of tile `at`, if it is on the board and in sight.
+        let tile = |at: Pos| {
+            let (tx, ty) = (at.x - drawn.origin.x, at.y - drawn.origin.y);
+            (tx >= 0 && ty >= 0 && game.visible().is_visible(at))
+                .then(|| (tx as usize * n, ty as usize * n))
+        };
+        for (effect, frame) in effects.active() {
+            match effect {
+                Effect::HitFlash { at, player } => {
+                    // The player's tile blinks: on, off, on, off.
+                    if player && frame % 2 == 1 {
+                        continue;
+                    }
+                    let Some((x0, y0)) = tile(at) else { continue };
+                    for y in y0..y0 + n {
+                        for x in x0..x0 + n {
+                            let c = canvas.get(x, y);
+                            let lit = c.r + c.g + c.b > 0.6;
+                            canvas.set(
+                                x,
+                                y,
+                                if lit {
+                                    c.mix(Rgb::new(1.4, 1.35, 1.3), 0.75)
+                                } else {
+                                    c.mix(danger, 0.6)
+                                },
+                            );
+                        }
+                    }
+                }
+                Effect::Flight {
+                    from,
+                    to,
+                    item: kind,
+                } => {
+                    // Its wake: the two tiles behind it, fading.
+                    for back in 1..=2u64 {
+                        if let Some(prev) = frame.checked_sub(back)
+                            && let Some((x0, y0)) = tile(Effect::flight_at(from, to, prev))
+                        {
+                            let k = if back == 1 { 0.7 } else { 0.35 };
+                            canvas.add(x0 + n / 2, y0 + n / 2, item * k);
+                        }
+                    }
+                    let at = Effect::flight_at(from, to, frame);
+                    if let Some((x0, y0)) = tile(at) {
+                        let sprite = crate::sprites::of_item(kind, [255, 255, 255]);
+                        if n == 4 {
+                            crate::closeup::stamp(
+                                canvas,
+                                (x0, y0),
+                                &sprite.rows,
+                                item * 1.2,
+                                crate::closeup::Edge::Dark,
+                                1,
+                            );
+                        } else {
+                            canvas.set(x0, y0, item * 1.2);
+                            canvas.set(x0 + 1, y0 + 1, item * 1.2);
+                        }
+                    }
+                }
+                Effect::Trail { from, to } => {
+                    let fade = [0.9, 0.5, 0.25][usize::try_from(frame).unwrap_or(2).min(2)];
+                    for pos in std::iter::once(from).chain(from.line_to(to)) {
+                        if pos == to {
+                            continue;
+                        }
+                        if let Some((x0, y0)) = tile(pos) {
+                            canvas.add(x0 + n / 2, y0 + n / 2, bug * fade);
+                        }
+                    }
+                }
+                Effect::Burst {
+                    at,
+                    tone: Tone::Package,
+                    seed,
+                } => {
+                    for (pos, bright) in Effect::particles(at, seed, frame) {
+                        if let Some((x0, y0)) = tile(pos) {
+                            let c = if bright { item * 1.3 } else { item * 0.6 };
+                            canvas.set(x0 + n / 2, y0 + n / 2 - 1, c);
+                            if bright {
+                                canvas.set(x0 + n / 2 - 1, y0 + n / 2, c * 0.7);
+                            }
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+
     /// The close-up board in `area`: the tiles painted as pixels, then
     /// whatever stands on them (bugs, items, plans, effects, cursors) from
     /// the map drawn a character a tile, until each has a sprite of its own.
@@ -2258,6 +2368,7 @@ impl GameView<'_> {
             }
         }
         let sprited = self.stamp_sprites(&mut canvas, drawn, phase);
+        self.paint_effects(&mut canvas, &drawn);
         // A new depth melts the old floor away as a diff (not over SSH,
         // where the card alone shows the change).
         let mut card = None;
@@ -3382,6 +3493,58 @@ mod tests {
                 })
                 .unwrap();
             terminal
+        }
+
+        /// The sandbox close up at 100x30 with `effect` on `frame`, and
+        /// without it.
+        fn close_up_with(game: &Game, effect: Effect, frame: u64) -> (Vec<Cell>, Vec<Cell>) {
+            let draw = |fx: &Effects| {
+                let mut t = Terminal::new(TestBackend::new(100, 30)).unwrap();
+                t.draw(|f| {
+                    let view =
+                        GameView::new(game, Palette::new(ColorMode::TrueColor)).with_effects(fx);
+                    f.render_widget(view, f.area());
+                })
+                .unwrap();
+                cells(&t)
+            };
+            let still = Effects::new(FrameRate::LOCAL);
+            let mut fx = Effects::new(FrameRate::LOCAL);
+            fx.push(effect);
+            fx.tick(0);
+            fx.tick((2 * frame + 1) * 500 / u64::from(FrameRate::LOCAL.fps()));
+            (draw(&still), draw(&fx))
+        }
+
+        /// Close up, a hit and a throw show in pixels, not as letters.
+        #[test]
+        fn close_up_hits_and_throws_are_drawn_in_pixels() {
+            let mut game = Game::sandbox(42).unwrap();
+            let at = offset(2, 0);
+            game.put_bug(Kind::NullPointer, at, false);
+            let changed = |(a, b): (Vec<Cell>, Vec<Cell>)| {
+                let letters = b
+                    .iter()
+                    .zip(&a)
+                    .filter(|(x, y)| x != y && !matches!(x.symbol(), "\u{2580}" | " "))
+                    .count();
+                (a.iter().zip(&b).filter(|(x, y)| x != y).count(), letters)
+            };
+            let (hit, letters) = changed(close_up_with(
+                &game,
+                Effect::HitFlash { at, player: false },
+                0,
+            ));
+            assert!(hit >= 4, "the bug's tile flashes: {hit} cells");
+            assert_eq!(letters, 0, "no letters for a hit close up");
+            let flight = Effect::Flight {
+                from: player(),
+                to: offset(0, 3),
+                item: ItemKind::Coffee,
+            };
+            let (thrown, letters) = changed(close_up_with(&game, flight, 1));
+            assert!(thrown >= 2, "the coffee flies: {thrown} cells");
+            assert_eq!(letters, 0, "no letters for a throw close up");
         }
 
         #[test]
