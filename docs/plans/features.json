@@ -747,7 +747,7 @@
         "Any key skips",
         "Reduced motion shows a cut"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "p7-budget",

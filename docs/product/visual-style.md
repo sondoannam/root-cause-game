@@ -87,6 +87,18 @@ and `scripts/gallery` shows the result.
    of it is hash noise and triangle waves (no sines), so every machine
    draws the same frame, at four steps a second; reduced motion holds it
    still.
+17. **A new depth is a diff**: close up, the old floor melts away for 18
+   frames as deleted lines in red, dripping down column by column, with a
+   green wash over the new floor as it comes in, a `-`/`+` margin and a
+   hunk header (`@@ -2,1 +3,1 @@ API Gateway → Services`); the card comes
+   up halfway. Over SSH the card alone shows the change. Any key skips.
+18. **Bugs come apart**: close up, a dying bug's sprite flashes white and
+   its pixels fly out and up, fewer each frame, for 6 frames.
+19. **The title has an emblem** in pixels: roots wound round a red core,
+   raymarched (sums, products and square roots only, so it is the same
+   everywhere), turning a step four times a second, still over SSH. It
+   sits over the name where there is room, else beside it, and the
+   incident log shows through around it.
 
 ## Layers
 

@@ -3578,6 +3578,71 @@ mod tests {
             assert_eq!(play.game().turn(), turn + 1);
         }
 
+        /// The screen's rows at 80x24 (close up) after `ms` on the clock.
+        fn rows_at(play: &mut Play, ms: u64) -> Vec<String> {
+            play.effects_mut().tick(ms);
+            let term = screen(play);
+            let buf = term.backend().buffer();
+            (0..24)
+                .map(|y| (0..80).map(|x| buf[(x, y)].symbol()).collect())
+                .collect()
+        }
+
+        #[test]
+        fn close_up_the_old_floor_melts_away_as_a_diff() {
+            use crate::fx::MELT_FRAMES;
+            let mut play = descended(crate::Motion::Full);
+            let step = play.effects().rate().interval_ms();
+            let first = rows_at(&mut play, step / 2);
+            assert!(first[0].contains("@@ -1,1 +2,1 @@"), "{}", first[0]);
+            assert!(first[1..20].iter().all(|r| r.starts_with('-')));
+            assert!(
+                !first.iter().any(|r| r.contains("API GATEWAY")),
+                "no card yet"
+            );
+            // Halfway, the card is up over the melt; the top is the new floor.
+            let half = rows_at(&mut play, step * (MELT_FRAMES / 2) + step / 2);
+            assert!(half.iter().any(|r| r.contains("API GATEWAY")));
+            assert!(half[1].starts_with('+'));
+            // Once it has melted, the margin goes and the card stays.
+            let done = rows_at(&mut play, step * MELT_FRAMES + step / 2);
+            assert!(!done[0].contains("@@"));
+            assert!(done.iter().any(|r| r.contains("API GATEWAY")));
+        }
+
+        #[test]
+        fn over_ssh_the_card_shows_without_a_melt() {
+            let mut play = descended(crate::Motion::Full);
+            play.effects_mut().set_rate(crate::FrameRate::SSH);
+            let rows = rows_at(&mut play, 10);
+            assert!(!rows[0].contains("@@"));
+            assert!(rows.iter().any(|r| r.contains("API GATEWAY")));
+        }
+
+        #[test]
+        fn close_up_a_dying_bug_comes_apart_in_pixels() {
+            use crate::fx::DISSOLVE_FRAMES;
+            let mut play = Play::new(3);
+            let at = play.game().player_pos().step(Dir::E);
+            let cells = |play: &Play| screen(play).backend().buffer().content().to_vec();
+            play.effects_mut().tick(0);
+            let before = cells(&play);
+            play.effects_mut().push(crate::Effect::Dissolve {
+                at,
+                kind: root_cause_core::Kind::NullPointer,
+                seed: 3,
+            });
+            play.effects_mut().tick(1);
+            let flash = cells(&play);
+            let changed = |a: &[ratatui::buffer::Cell], b: &[ratatui::buffer::Cell]| {
+                a.iter().zip(b).filter(|(x, y)| x != y).count()
+            };
+            assert!(changed(&before, &flash) >= 2, "the sprite flashes");
+            let step = play.effects().rate().interval_ms();
+            play.effects_mut().tick(step * (DISSOLVE_FRAMES + 1));
+            assert_eq!(cells(&play), before, "gone once it has come apart");
+        }
+
         #[test]
         fn still_motion_shows_no_card() {
             let play = descended(crate::Motion::Still);
@@ -3660,6 +3725,11 @@ mod tests {
         #[test]
         fn a_dying_bug_dissolves_where_it_stood() {
             let mut play = Play::new(3);
+            // A character a tile, in the crafted letters look.
+            play.set_options(crate::options::Options {
+                look: crate::options::Look::Letters,
+                ..play.options()
+            });
             let at = play.game().player_pos().step(Dir::E);
             play.effects_mut().push(Effect::Burst {
                 at,

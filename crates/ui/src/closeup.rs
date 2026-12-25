@@ -13,7 +13,7 @@
 
 use ratatui::layout::Rect;
 use ratatui::style::Color;
-use root_cause_core::{Game, Pos, Tile};
+use root_cause_core::{Game, Kind, Pos, Tile};
 
 use crate::floors::{cell_hash, mix};
 use crate::lamps::Lamps;
@@ -517,6 +517,118 @@ fn fields(game: &Game, h: &Here, c: Rgb, inks: &Inks) -> Rgb {
         c = c * (0.4 * (1.0 - heat)) + flame * (0.5 + 0.9 * heat);
     }
     c
+}
+
+/// How far down each pixel column of a `width` by `height` board the new
+/// floor shows on `frame` of the melt: each column starts a little after
+/// the one to its left, give or take a few frames, then falls at a steady
+/// rate; by the melt's last frame every column is whole.
+#[allow(
+    clippy::cast_precision_loss,
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss
+)]
+pub fn melt_rows(width: usize, height: usize, frame: u64, seed: u64) -> Vec<usize> {
+    let last = crate::fx::MELT_FRAMES - 1;
+    // The latest a column starts: up to 6 frames for its place, 3 by chance.
+    let lag_most = 9.0;
+    (0..width)
+        .map(|x| {
+            let lag = (x * 6 / width.max(1)) as f32 + unit(mix(seed ^ (x as u64 / 2))) * 3.0;
+            let done = (frame as f32 - lag) / (last as f32 - lag_most);
+            if frame >= last {
+                height
+            } else {
+                (done.clamp(0.0, 1.0) * height as f32) as usize
+            }
+        })
+        .collect()
+}
+
+/// The old floor melting away as a diff, `rows[x]` pixels of each column
+/// already the new floor: below that, deleted lines of code in red, a
+/// bright edge where it drips, and a green wash over what just came in.
+#[allow(clippy::cast_precision_loss)]
+pub fn melt(canvas: &mut Canvas, rows: &[usize], seed: u64) {
+    let deleted = Rgb::new(0.16, 0.03, 0.05);
+    let text = Rgb::new(0.85, 0.3, 0.36);
+    let edge = Rgb::new(1.1, 0.55, 0.55);
+    let added = Rgb::new(0.25, 0.95, 0.45);
+    let w = canvas.width();
+    for (x, &shown) in rows.iter().enumerate().take(w) {
+        for y in 0..canvas.height() {
+            if y + 6 < shown {
+                continue;
+            }
+            if y < shown {
+                // Just came in: a green wash, fading upward.
+                let fade = 1.0 - (shown - y) as f32 / 7.0;
+                let c = canvas.get(x, y);
+                canvas.set(x, y, c.mix(added, 0.4 * fade));
+                continue;
+            }
+            if shown > 0 && y < shown + 2 {
+                canvas.set(x, y, edge);
+                continue;
+            }
+            // A line of deleted code on every other pixel row: an indent,
+            // then words with gaps, ending somewhere along the board.
+            let line = y / 2;
+            let h = mix(seed ^ 0xD1FF ^ (line as u64).wrapping_mul(0x9E37_79B9));
+            let indent = 2 + 3 * (h % 4) as usize;
+            let len = w / 4 + (h >> 8) as usize % (w / 2).max(1);
+            let word = !mix(h ^ (x / 5) as u64).is_multiple_of(6);
+            let lit = y % 2 == 0 && x >= indent && x < indent + len && word;
+            canvas.set(x, y, if lit { text } else { deleted });
+        }
+    }
+}
+
+/// A dying bug's sprite coming apart on `frame` of its dissolve: each pixel
+/// flies out and up from where it was, fewer each frame, fading; the first
+/// frame flashes white. `drawn` places the tile on the board.
+#[allow(
+    clippy::cast_precision_loss,
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    clippy::cast_possible_wrap
+)]
+pub fn dissolve(canvas: &mut Canvas, drawn: &Drawn, at: Pos, kind: Kind, seed: u32, frame: u64) {
+    let n = drawn.scale.px;
+    let (tx, ty) = (at.x - drawn.origin.x, at.y - drawn.origin.y);
+    if tx < 0 || ty < 0 {
+        return;
+    }
+    let (x0, y0) = (tx as f32 * n as f32, ty as f32 * n as f32);
+    let sprite = crate::sprites::of_kind(kind, None);
+    let body = Rgb::from_bytes(sprite.body);
+    let f = frame as f32;
+    let left = 1.0 - f / crate::fx::DISSOLVE_FRAMES as f32;
+    let k = n as f32 / PX as f32;
+    for (my, row) in sprite.rows.iter().enumerate() {
+        for (mx, ch) in row.bytes().enumerate() {
+            let Some(c) = crate::sprites::ink(ch, body) else {
+                continue;
+            };
+            let h = mix(u64::from(seed) ^ ((mx as u64) << 8 | my as u64));
+            if unit(h) > left {
+                continue;
+            }
+            let dx = (unit(h >> 7) - 0.5) * 2.4;
+            let dy = -0.5 - unit(h >> 13) * 1.3;
+            let x = x0 + (mx as f32 + 0.5) * k + dx * f * k * 2.5;
+            let y = y0 + (my as f32 + 0.5) * k + dy * f * k * 2.5;
+            if x < 0.0 || y < 0.0 {
+                continue;
+            }
+            let c = if frame == 0 {
+                c.mix(Rgb::new(1.3, 1.3, 1.3), 0.5)
+            } else {
+                c * (0.6 + 0.7 * left)
+            };
+            canvas.set(x as usize, y as usize, c);
+        }
+    }
 }
 
 /// How a sprite's edge is drawn.

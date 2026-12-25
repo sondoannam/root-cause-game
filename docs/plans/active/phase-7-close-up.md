@@ -136,7 +136,13 @@ One PR per feature, each with gallery pictures before and after.
 - [x] `p7-panel` (the bug in focus large under the list: the one under
   the look cursor, else the Root Cause, else the nearest; the minimap
   above it where there is room; the letters look keeps the boss portrait)
-- [ ] `p7-transitions`
+- [x] `p7-transitions` (close up, a new depth melts the old floor away
+  as a diff for 18 frames: red deleted lines drip down column by column, a
+  green wash over what comes in, a `-`/`+` margin and a hunk header, the
+  card from halfway; over SSH the card alone. A dying bug's sprite comes
+  apart into pixels. The title's emblem, roots round a red core, is
+  raymarched and turns slowly, still over SSH. Also fixes the depth card,
+  which the close-up drew scattered over its scratch map)
 - [ ] `p7-budget` (measurement in: the render bench prints bytes per move,
   the largest effect frame and bytes per second of effect at 80x24 and
   120x40, and fails over 0007's 8 KB a frame and 64 KB a second; the limits

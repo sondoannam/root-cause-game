@@ -11,7 +11,7 @@
 
 use crate::options::Speed;
 use root_cause_core::rng::{GameRng, Stream};
-use root_cause_core::{Dir, Event, Game, ItemKind, Pos};
+use root_cause_core::{Dir, Event, Game, ItemKind, Kind, Pos};
 
 /// How often a surface may draw a new animation frame (decision 0007).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -77,6 +77,13 @@ pub const DEPTH_CARD_FRAMES: u64 = 36;
 /// right.
 pub const SWEEP_FRAMES: u64 = 10;
 
+/// How many of a depth card's first frames the close-up spends melting the
+/// old floor away as a diff: under a second at either frame rate.
+pub const MELT_FRAMES: u64 = 18;
+
+/// How many frames a dying bug takes to come apart close up.
+pub const DISSOLVE_FRAMES: u64 = 6;
+
 /// One effect, in map coordinates.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Effect {
@@ -115,6 +122,16 @@ pub enum Effect {
         /// Picks each particle's direction; drawn from the cosmetic stream.
         seed: u32,
     },
+    /// A dying bug's sprite coming apart into pixels that drift up and
+    /// fade (close up; a character a tile, the [`Effect::Burst`] shows it).
+    Dissolve {
+        /// The tile.
+        at: Pos,
+        /// What it was.
+        kind: Kind,
+        /// Picks where each pixel goes; drawn from the cosmetic stream.
+        seed: u32,
+    },
     /// A card naming the layer the player just reached, over the map for a
     /// moment. Any key takes it away, like every effect.
     DepthCard {
@@ -131,6 +148,7 @@ impl Effect {
             Self::HitFlash { player: true, .. } => 4,
             Self::Trail { .. } => 3,
             Self::Burst { .. } => 4,
+            Self::Dissolve { .. } => DISSOLVE_FRAMES,
             Self::DepthCard { .. } => DEPTH_CARD_FRAMES,
             Self::Flight { from, to, .. } => {
                 let (len, step) = flight_steps(from, to);
@@ -442,7 +460,9 @@ impl Effects {
                 Event::Burned { entity, .. } | Event::Denied { entity, .. } if entity == player => {
                     self.push_after(Effect::Hurt, delay);
                 }
-                Event::Died { entity, at, .. } if entity != player && seen(at) => {
+                Event::Died {
+                    entity, at, kind, ..
+                } if entity != player && seen(at) => {
                     let seed = self.cosmetic.next_u32();
                     self.push_after(
                         Effect::Burst {
@@ -452,6 +472,7 @@ impl Effects {
                         },
                         delay,
                     );
+                    self.push_after(Effect::Dissolve { at, kind, seed }, delay);
                 }
                 Event::Shattered { at, .. } if seen(at) => {
                     let seed = self.cosmetic.next_u32();
