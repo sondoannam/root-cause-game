@@ -170,6 +170,13 @@ impl<'a> GameView<'a> {
 
     /// The same view in `look`: crafted pixels, crafted letters or plain.
     #[must_use]
+    /// The view with the look cursor on `at`.
+    #[cfg(test)]
+    const fn with_cursor(mut self, at: Pos) -> Self {
+        self.look = Some((at, true));
+        self
+    }
+
     pub const fn with_look(mut self, look: Look) -> Self {
         self.style_look = look;
         if matches!(look, Look::Plain) {
@@ -2505,8 +2512,8 @@ impl Widget for GameView<'_> {
                 ..map_area
             };
             if self.palette.crafted {
-                let minimap = self.board_scale(area) == Some(closeup::CLOSE);
-                self.render_panel(sidebar_area, buf, minimap);
+                let pixels = self.board_scale(area) == Some(closeup::CLOSE);
+                self.render_panel(sidebar_area, buf, pixels);
             } else {
                 self.render_sidebar(sidebar_area, buf);
             }
@@ -3025,6 +3032,65 @@ mod tests {
 
     /// Feature p7-sprites: on the close-up a crowd of bugs are sprites, not
     /// letters, each in its own color, and `;` look still names them.
+    /// The text of the panel's rows from `top` down, at 100x30.
+    fn panel_text(game: &Game, cursor: Option<Pos>) -> String {
+        let mut terminal = Terminal::new(TestBackend::new(100, 30)).unwrap();
+        terminal
+            .draw(|f| {
+                let mut view = GameView::new(game, Palette::new(ColorMode::TrueColor));
+                if let Some(at) = cursor {
+                    view = view.with_cursor(at);
+                }
+                f.render_widget(view, f.area());
+            })
+            .unwrap();
+        let buf = terminal.backend().buffer().clone();
+        let map = map_area(Rect::new(0, 0, 100, 30));
+        (18..buf.area.height)
+            .map(|y| {
+                (map.right()..buf.area.width)
+                    .map(|x| buf[(x, y)].symbol().to_string())
+                    .collect::<String>()
+            })
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+
+    #[test]
+    fn the_panel_draws_the_bug_in_focus() {
+        let mut game = Game::sandbox(42).unwrap();
+        let me = game.player_pos();
+        let spots: Vec<Pos> = Dir::ALL
+            .iter()
+            .map(|d| me.step(*d))
+            .filter(|p| game.map().tile(*p).is_walkable())
+            .collect();
+        let far = spots
+            .iter()
+            .flat_map(|p| Dir::ALL.iter().map(move |d| p.step(*d)))
+            .find(|p| p.chebyshev(me) == 2 && game.map().tile(*p).is_walkable())
+            .expect("room two tiles out");
+        game.put_bug(Kind::NullPointer, spots[0], false);
+        game.put_bug(Kind::Timeout, far, false);
+        // The nearest bug, then the one under the look cursor.
+        let text = panel_text(&game, None);
+        let named = |k: Kind| format!("{} ●", k.name());
+        assert!(
+            text.contains(&named(Kind::NullPointer)),
+            "nearest in focus:\n{text}"
+        );
+        let text = panel_text(&game, Some(far));
+        assert!(
+            text.contains(&named(Kind::Timeout)),
+            "cursor in focus:\n{text}"
+        );
+        // In the letters look there is no focus.
+        let screen = draw(&game, 100, 30);
+        let buf = screen.backend().buffer();
+        assert!(!(0..30).any(|y| buf[(78, y)].symbol() == "\u{2580}"
+            && buf[(90, y)].symbol() == "\u{2580}"));
+    }
+
     #[test]
     fn a_crowded_fight_is_drawn_as_sprites() {
         let mut game = Game::sandbox(42).unwrap();

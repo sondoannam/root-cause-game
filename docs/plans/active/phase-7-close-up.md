@@ -131,7 +131,9 @@ One PR per feature, each with gallery pictures before and after.
   braille minimap in the panel close up. Added a third look, `letters`, so
   the phase 4.5 map stays one option away: `o` → look cycles crafted
   (pixels), letters, plain)
-- [ ] `p7-panel`
+- [x] `p7-panel` (the bug in focus large under the list: the one under
+  the look cursor, else the Root Cause, else the nearest; the minimap
+  above it where there is room; the letters look keeps the boss portrait)
 - [ ] `p7-transitions`
 - [ ] `p7-budget` (measurement in: the render bench prints bytes per move,
   the largest effect frame and bytes per second of effect at 80x24 and

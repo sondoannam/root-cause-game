@@ -735,7 +735,7 @@
         "The portrait follows the look cursor",
         "A bug out of sight is never shown"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "p7-transitions",

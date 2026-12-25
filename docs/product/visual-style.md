@@ -76,6 +76,11 @@ and `scripts/gallery` shows the result.
    their 2x2 shapes; the same dead-zone camera scrolls it. Close up, the
    panel shows the floor in braille under the bug list when there is room,
    the player's cell in their color and the stairs' in theirs.
+15. **The panel shows one bug up close**: the one under the look cursor,
+   or else the Root Cause, or else the nearest, as its sprite three pixels
+   a pixel (the Root Cause two) on a glow of its color, lit from the top
+   left, with its name, health and plan under it. Only bugs the list shows
+   are drawn there.
 
 ## Layers
 

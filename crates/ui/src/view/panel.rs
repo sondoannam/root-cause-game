@@ -1,6 +1,9 @@
 //! The crafted side panel: a frame in the layer's line style round the
 //! player's health, skill and depth, then each bug in sight with its health
-//! and its plan, and the Root Cause's portrait when it is in sight.
+//! and its plan. Close up, the bug in focus (the one under the look cursor,
+//! or else the nearest in sight) is drawn large under the list, and the
+//! whole floor in braille under that; in the letters look, the Root
+//! Cause's portrait when it is in sight.
 
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
@@ -151,7 +154,7 @@ impl GameView<'_> {
     }
 
     /// The crafted side panel in `area`.
-    pub(super) fn render_panel(&self, area: Rect, buf: &mut Buffer, minimap: bool) {
+    pub(super) fn render_panel(&self, area: Rect, buf: &mut Buffer, pixels: bool) {
         if area.width < 8 || area.height < 4 {
             return;
         }
@@ -258,6 +261,17 @@ impl GameView<'_> {
             })
             .collect();
         bugs.sort_by_key(|(_, e)| e.pos.chebyshev(player));
+        // The bug in focus: under the look cursor, or else the Root Cause,
+        // or else the nearest; only ever one the list shows, so never one
+        // behind a wall.
+        let cursor = match self.look {
+            Some((at, true)) => bugs.iter().find(|(_, e)| e.pos == at),
+            _ => None,
+        };
+        let focus = cursor
+            .or_else(|| bugs.iter().find(|(_, e)| e.kind == Kind::RootCause))
+            .or(bugs.first())
+            .map(|(id, e)| (*id, e.kind, e.hp));
         if bugs.is_empty() {
             out.push(Line::styled("no bugs", Style::new().fg(p.dim)));
         }
@@ -314,8 +328,10 @@ impl GameView<'_> {
         }
         let portrait_rows = u16::try_from(PORTRAIT.len()).unwrap_or(u16::MAX);
         let text_rows = u16::try_from(out.len()).unwrap_or(u16::MAX);
-        let show_portrait =
-            boss_in_sight && inner.width >= 14 && inner.height > text_rows + portrait_rows;
+        let show_portrait = !pixels
+            && boss_in_sight
+            && inner.width >= 14
+            && inner.height > text_rows + portrait_rows;
         Paragraph::new(out).render(inner, buf);
         // A divider under the player's own lines.
         let divider = inner.y + u16::try_from(divider_row).unwrap_or(0);
@@ -328,12 +344,34 @@ impl GameView<'_> {
             buf[(left, divider)].set_symbol(&g(N | E | S));
             buf[(right, divider)].set_symbol(&g(N | S | W));
         }
-        // Close up, the whole floor in small at the bottom: what the player
-        // knows of it, in braille dots, and where they are.
-        let map_rows = inner.height.saturating_sub(text_rows + 1).min(6);
-        if minimap && !show_portrait && map_rows >= 3 {
+        // Close up: the bug in focus drawn large at the bottom, and the
+        // whole floor in braille above it, each where there is room.
+        let mut free = inner.height.saturating_sub(text_rows + 1);
+        let mut floor = inner.bottom();
+        if pixels && let Some((id, kind, hp)) = focus {
+            // As large as fits: up to three pixels a sprite pixel (the
+            // Root Cause, twice the size, up to two), down to one.
+            let side: u16 = if kind == Kind::RootCause { 8 } else { 4 };
+            let most = if kind == Kind::RootCause { 2 } else { 3 };
+            let fits = (1..=most)
+                .rev()
+                .find(|k| free >= side * k / 2 + 2 && inner.width >= side * k + 2);
+            if let Some(k) = fits {
+                let art = side * k / 2;
+                let at = Rect {
+                    y: floor - art - 2,
+                    height: art + 2,
+                    ..inner
+                };
+                self.render_focus(id, kind, hp, usize::from(k), at, buf);
+                free -= art + 2;
+                floor = at.y;
+            }
+        }
+        let map_rows = free.min(6);
+        if pixels && map_rows >= 3 {
             let at = Rect {
-                y: inner.bottom() - map_rows,
+                y: floor - map_rows,
                 height: map_rows,
                 ..inner
             };
@@ -354,6 +392,132 @@ impl GameView<'_> {
                 );
             }
         }
+    }
+}
+
+impl GameView<'_> {
+    /// The bug `id` (a `kind` with `hp` left) drawn large in `area`: its
+    /// sprite `k` pixels a pixel, lit from the top
+    /// left on a glow of its own color, then its name and health, and what
+    /// it is about to do.
+    #[allow(clippy::cast_precision_loss)]
+    fn render_focus(
+        &self,
+        id: root_cause_core::EntityId,
+        kind: Kind,
+        hp: i32,
+        k: usize,
+        area: Rect,
+        buf: &mut Buffer,
+    ) {
+        use crate::closeup::{Edge, stamp};
+        use crate::pixels::{Canvas, DepthPalette, Grade, Rgb};
+        let p = self.palette;
+        let game = self.game;
+        let sprite = crate::sprites::of_kind(kind, None);
+        let (rows, body) = if kind == Kind::RootCause {
+            (
+                crate::sprites::ROOT_CAUSE.to_vec(),
+                crate::sprites::ROOT_CAUSE_BODY,
+            )
+        } else {
+            (sprite.rows.to_vec(), sprite.body)
+        };
+        let big: Vec<String> = rows
+            .iter()
+            .flat_map(|r| {
+                let wide: String = r.chars().flat_map(|c| std::iter::repeat_n(c, k)).collect();
+                std::iter::repeat_n(wide, k)
+            })
+            .collect();
+        let big: Vec<&str> = big.iter().map(String::as_str).collect();
+        let art_rows = area.height - 2;
+        let mut canvas = Canvas::new(usize::from(area.width), usize::from(art_rows) * 2);
+        let (w, h) = (canvas.width() as f32, canvas.height() as f32);
+        let glow = Rgb::from_bytes(body);
+        for y in 0..canvas.height() {
+            for x in 0..canvas.width() {
+                let (dx, dy) = ((x as f32 - w / 2.0) / w, (y as f32 - h / 2.0) / h);
+                let d2 = dx * dx * 2.0 + dy * dy * 2.0;
+                let base = Rgb::new(0.04, 0.047, 0.063);
+                canvas.set(x, y, base + glow * (0.22 * (1.0 - d2.min(1.0)).powi(2)));
+            }
+        }
+        let x0 = (canvas.width().saturating_sub(big.len())) / 2;
+        let y0 = (canvas.height().saturating_sub(big.len())) / 2;
+        stamp(&mut canvas, (x0, y0), &big, glow * 1.1, Edge::Dark, 0);
+        // A light from the top left: the upper left of the body brighter.
+        for (r, row) in big.iter().enumerate() {
+            for (c, ch) in row.bytes().enumerate() {
+                if ch == b'#' {
+                    let lit = 1.15 - 0.35 * (r + c) as f32 / (2 * big.len()) as f32;
+                    canvas.set(x0 + c, y0 + r, glow * lit);
+                }
+            }
+        }
+        let slow = self
+            .effects
+            .is_some_and(|fx| fx.rate() == crate::fx::FrameRate::SSH);
+        let colors = DepthPalette::for_depth(game.depth());
+        let art = Rect {
+            height: art_rows,
+            ..area
+        };
+        canvas.blit(art, buf, Grade::for_mode(p.mode, slow, &colors));
+        // Its name and health, then its plan.
+        let max = game.max_hp_of(kind).max(hp);
+        let (full, empty) = pips(hp, max);
+        let tint = ratatui::style::Color::Rgb(body[0], body[1], body[2]);
+        let tint = crate::style::resolve(body, p.mode, tint);
+        Line::from(vec![
+            Span::styled(
+                kind.name(),
+                Style::new().fg(tint).add_modifier(Modifier::BOLD),
+            ),
+            Span::raw(" "),
+            Span::styled("●".repeat(full), Style::new().fg(p.bug)),
+            Span::styled("○".repeat(empty), Style::new().fg(p.dim)),
+        ])
+        .render(
+            Rect {
+                y: area.y + art_rows,
+                height: 1,
+                ..area
+            },
+            buf,
+        );
+        let (plan, danger) = describe(game.intent(id), game.player_pos(), game);
+        // One row: cut a long plan short where a word ends.
+        let room = usize::from(area.width);
+        let plan = if plan.chars().count() <= room {
+            plan
+        } else {
+            let mut cut = String::new();
+            for word in plan.split(' ') {
+                if cut.chars().count() + word.chars().count() + 2 > room {
+                    break;
+                }
+                if !cut.is_empty() {
+                    cut.push(' ');
+                }
+                cut.push_str(word);
+            }
+            cut.push('…');
+            cut
+        };
+        let style = if danger {
+            Style::new().fg(p.danger).add_modifier(Modifier::BOLD)
+        } else {
+            Style::new().fg(p.dim)
+        };
+        Line::styled(plan, style).render(
+            Rect {
+                y: area.y + art_rows + 1,
+                height: 1,
+                ..area
+            },
+            buf,
+        );
     }
 }
 

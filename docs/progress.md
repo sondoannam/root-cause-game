@@ -3,6 +3,13 @@
 One entry per session, newest first, five lines at most: what changed, what was
 verified and how, what is next.
 
+## 2026-12-23: phase 7, panel
+
+- `p7-panel`: close up, the panel draws the bug in focus large (look
+  cursor, else the Root Cause, else the nearest) with its name, health and
+  plan; the minimap sits above it where there is room. Verified: focus test,
+  snapshots, gallery.
+
 ## 2026-12-23: phase 7, overview
 
 - `p7-overview`: `z` (rebindable, steps aside for an old keys file that
