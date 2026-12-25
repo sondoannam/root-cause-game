@@ -13,7 +13,10 @@
 //! 8. the pixel canvas (feature p7-pixels): a full scene and a frame where its
 //!    light moves, in full color, dithered to the depth's palette, and as
 //!    256-color indices. Its bytes are printed, not yet held to a limit
-//!    (that comes with decision 0008).
+//!    (that comes with decision 0008);
+//! 9. the SSH budget at the two sizes phase 7 is held to, 80x24 and 120x40
+//!    (feature p7-budget): bytes per move, the largest effect frame, and
+//!    bytes per second of effect, at 20 frames per second.
 //!
 //! With `--check` it runs fewer iterations and fails if any median is over
 //! the 4 ms frame budget, or an effect frame is over the SSH byte budget
@@ -60,7 +63,11 @@ impl std::io::Write for Counter {
 }
 
 fn terminal() -> (Terminal<CrosstermBackend<Counter>>, Counter) {
-    let area = Rect::new(0, 0, W, H);
+    terminal_sized(W, H)
+}
+
+fn terminal_sized(width: u16, height: u16) -> (Terminal<CrosstermBackend<Counter>>, Counter) {
+    let area = Rect::new(0, 0, width, height);
     let out = Counter::default();
     let term = Terminal::with_options(
         CrosstermBackend::new(out.clone()),
@@ -342,6 +349,15 @@ fn main() {
         println!("{:<44} {full} bytes", format!("{name}, full scene"));
     }
 
+    // 9. The SSH budget per screen size.
+    let (frame, second) = budget(SSH_SIZES);
+    over_ssh |= frame > SSH_FRAME_BUDGET;
+    let over_rate = second > SSH_SECOND_BUDGET;
+    if over_rate {
+        println!("an SSH effect is over {SSH_SECOND_BUDGET} bytes per second");
+    }
+    over_ssh |= over_rate;
+
     if over_ssh {
         println!("an SSH effect frame is over the budget of {SSH_FRAME_BUDGET} bytes");
     }
@@ -350,4 +366,106 @@ fn main() {
         println!("over the frame budget (decision 0007)");
         std::process::exit(1);
     }
+}
+
+/// The screen sizes the SSH budget is measured at: the smallest the close-up
+/// is shown at, and a roomy terminal.
+const SSH_SIZES: &[(u16, u16)] = &[(80, 24), (120, 40)];
+
+/// Most bytes an SSH effect may send in a second, on average (decision 0007).
+const SSH_SECOND_BUDGET: usize = 64 * 1024;
+
+/// Bytes a front end sends over SSH at each size: per move, per effect frame
+/// and per second of effect. Prints a table and returns the largest effect
+/// frame and the most bytes in a second of effect, over every size.
+fn budget(sizes: &[(u16, u16)]) -> (usize, usize) {
+    let palette = Palette::new(ColorMode::Ansi256);
+    let rate = FrameRate::SSH;
+    let step = rate.interval_ms();
+    let frames_a_second = 1000 / step;
+    let (mut worst_frame, mut worst_second) = (0, 0);
+    println!(
+        "SSH budget (256 colors, {} frames per second):",
+        1000 / step
+    );
+    for &(w, h) in sizes {
+        let draw = |term: &mut Terminal<CrosstermBackend<Counter>>, play: &Play| {
+            term.draw(|f| f.render_widget(GameView::of(play, palette), f.area()))
+                .unwrap();
+        };
+        // A move: the player steps east and back, at rest.
+        let (mut term, out) = terminal_sized(w, h);
+        let mut play = Play::new(42);
+        play.effects_mut().set_rate(rate);
+        play.effects_mut().set_motion(root_cause_ui::Motion::Still);
+        draw(&mut term, &play);
+        let mut moved = 0;
+        for i in 0..8 {
+            let dir = if i % 2 == 0 { Dir::E } else { Dir::W };
+            play.handle(root_cause_ui::Command::Act(Action::Move(dir)), || 0);
+            play.effects_mut().skip();
+            out.take();
+            draw(&mut term, &play);
+            moved = moved.max(out.take());
+        }
+        // Effects: a second of each, frame by frame.
+        let mut effect = |name: &str, mut play: Play, push: &dyn Fn(&mut Play)| {
+            let (mut term, out) = terminal_sized(w, h);
+            play.effects_mut().set_rate(rate);
+            play.tick(0);
+            draw(&mut term, &play);
+            out.take();
+            push(&mut play);
+            let (mut frame, mut second) = (0, 0);
+            for f in 1..=frames_a_second {
+                play.tick(f * step);
+                draw(&mut term, &play);
+                let bytes = out.take();
+                frame = frame.max(bytes);
+                second += bytes;
+            }
+            println!(
+                "  {w}x{h} {name:<30} {frame:>6} bytes a frame at most, {second:>6} in a second"
+            );
+            worst_frame = worst_frame.max(frame);
+            worst_second = worst_second.max(second);
+        };
+        effect("hit flash", Play::new(42), &|p| {
+            let at = p.game().player_pos();
+            p.effects_mut().push(Effect::HitFlash { at, player: true });
+        });
+        effect("hurt pulse", Play::new(42), &|p| {
+            p.effects_mut().push(Effect::Hurt)
+        });
+        let mut descended = Play::new(42);
+        descended.skip_to(2);
+        effect("sweep into a new depth", descended, &|p| {
+            p.effects_mut().push(Effect::DepthCard { depth: 2 });
+        });
+        println!("  {w}x{h} {:<30} {moved:>6} bytes", "one move");
+        // The pixel sample with its light moving every frame: what a lit
+        // close-up costs before the measures of p7-budget. Printed, not held
+        // to the limits (the game does not draw it yet).
+        let colors = DepthPalette::for_depth(3);
+        let (mut term, out) = terminal_sized(w, h);
+        let (pw, ph) = (usize::from(w), usize::from(h) * 2);
+        let grade = Grade::Indexed(&colors);
+        term.draw(|f| sample(3, pw, ph, 0.0).blit(f.area(), f.buffer_mut(), grade))
+            .unwrap();
+        let full = out.take();
+        let (mut frame, mut second) = (0, 0);
+        for f in 1..=frames_a_second {
+            let t = f as f32 * 0.15;
+            term.draw(|fr| sample(3, pw, ph, t).blit(fr.area(), fr.buffer_mut(), grade))
+                .unwrap();
+            let bytes = out.take();
+            frame = frame.max(bytes);
+            second += bytes;
+        }
+        println!(
+            "  {w}x{h} {:<30} {frame:>6} bytes a frame at most, {second:>6} in a second, {full} full",
+            "pixels, light moving (info)"
+        );
+    }
+    (worst_frame, worst_second)
 }
