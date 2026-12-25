@@ -758,7 +758,7 @@
         "Render bench measures bytes per move, per frame and per second of effect at 80x24 and 120x40",
         "The bench fails over the limits in decision 0008"
       ],
-      "passes": false
+      "passes": true
     }
   ]
 }

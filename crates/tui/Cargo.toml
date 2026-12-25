@@ -28,3 +28,4 @@ harness = false
 
 [dev-dependencies]
 insta = "1"
+root-cause-ui = { workspace = true, features = ["testing"] }

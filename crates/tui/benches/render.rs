@@ -350,20 +350,30 @@ fn main() {
     }
 
     // 9. The SSH budget per screen size.
-    let (frame, second) = budget(SSH_SIZES);
-    over_ssh |= frame > SSH_FRAME_BUDGET;
-    let over_rate = second > SSH_SECOND_BUDGET;
+    let worst = budget(SSH_SIZES);
+    over_ssh |= worst.frame > SSH_FRAME_BUDGET;
+    let over_rate = worst.second > SSH_SECOND_BUDGET;
     if over_rate {
         println!("an SSH effect is over {SSH_SECOND_BUDGET} bytes per second");
     }
     over_ssh |= over_rate;
+    if worst.moved > SSH_MOVE_BUDGET {
+        println!("a move over SSH is over {SSH_MOVE_BUDGET} bytes (decision 0008)");
+        over_ssh = true;
+    }
+    if worst.idle > SSH_IDLE_BUDGET {
+        println!(
+            "a second of idle motion over SSH is over {SSH_IDLE_BUDGET} bytes (decision 0008)"
+        );
+        over_ssh = true;
+    }
 
     if over_ssh {
         println!("an SSH effect frame is over the budget of {SSH_FRAME_BUDGET} bytes");
     }
 
     if check && (!within || over_ssh) {
-        println!("over the frame budget (decision 0007)");
+        println!("over the frame budget (decisions 0007 and 0008)");
         std::process::exit(1);
     }
 }
@@ -375,15 +385,35 @@ const SSH_SIZES: &[(u16, u16)] = &[(80, 24), (120, 40)];
 /// Most bytes an SSH effect may send in a second, on average (decision 0007).
 const SSH_SECOND_BUDGET: usize = 64 * 1024;
 
-/// Bytes a front end sends over SSH at each size: per move, per effect frame
-/// and per second of effect. Prints a table and returns the largest effect
-/// frame and the most bytes in a second of effect, over every size.
-fn budget(sizes: &[(u16, u16)]) -> (usize, usize) {
+/// Most bytes one move may send over SSH, close up (decision 0008).
+const SSH_MOVE_BUDGET: usize = 16 * 1024;
+
+/// Most bytes a second of idle motion (fields, flicker, bobbing) may send
+/// over SSH, close up (decision 0008).
+const SSH_IDLE_BUDGET: usize = 16 * 1024;
+
+/// The worst of each SSH measure over every size.
+#[derive(Default)]
+struct Worst {
+    /// An effect frame.
+    frame: usize,
+    /// A second of an effect.
+    second: usize,
+    /// One move.
+    moved: usize,
+    /// A second of idle motion.
+    idle: usize,
+}
+
+/// Bytes a front end sends over SSH at each size: per move, per effect
+/// frame, per second of effect and per second of idle motion. Prints a
+/// table and returns the worst of each over every size.
+fn budget(sizes: &[(u16, u16)]) -> Worst {
     let palette = Palette::new(ColorMode::Ansi256);
     let rate = FrameRate::SSH;
     let step = rate.interval_ms();
     let frames_a_second = 1000 / step;
-    let (mut worst_frame, mut worst_second) = (0, 0);
+    let mut worst = Worst::default();
     println!(
         "SSH budget (256 colors, {} frames per second):",
         1000 / step
@@ -427,8 +457,8 @@ fn budget(sizes: &[(u16, u16)]) -> (usize, usize) {
             println!(
                 "  {w}x{h} {name:<30} {frame:>6} bytes a frame at most, {second:>6} in a second"
             );
-            worst_frame = worst_frame.max(frame);
-            worst_second = worst_second.max(second);
+            worst.frame = worst.frame.max(frame);
+            worst.second = worst.second.max(second);
         };
         effect("hit flash", Play::new(42), &|p| {
             let at = p.game().player_pos();
@@ -443,9 +473,36 @@ fn budget(sizes: &[(u16, u16)]) -> (usize, usize) {
             p.effects_mut().push(Effect::DepthCard { depth: 2 });
         });
         println!("  {w}x{h} {:<30} {moved:>6} bytes", "one move");
-        // The pixel sample with its light moving every frame: what a lit
-        // close-up costs before the measures of p7-budget. Printed, not held
-        // to the limits (the game does not draw it yet).
+        worst.moved = worst.moved.max(moved);
+        // Idle: a second at rest with fire, water and fog in sight, which
+        // move on their own.
+        let mut play = Play::new(42);
+        let me = play.game().player_pos();
+        for dy in -1..=1 {
+            let around = |dx: i32| root_cause_core::Pos::new(me.x + dx, me.y + dy);
+            play.game_mut().fields_mut().ignite(around(3), 50);
+            play.game_mut().fields_mut().add_flood(around(-3), 50);
+            play.game_mut().fields_mut().add_fog(around(dy), 3);
+        }
+        play.effects_mut().set_rate(rate);
+        play.tick(0);
+        assert!(play.is_animating(), "the fields move");
+        let (mut term, out) = terminal_sized(w, h);
+        draw(&mut term, &play);
+        out.take();
+        let mut idle = 0;
+        for f in 1..=frames_a_second {
+            play.tick(1000 + f * step);
+            draw(&mut term, &play);
+            idle += out.take();
+        }
+        println!(
+            "  {w}x{h} {:<30} {idle:>6} bytes in a second",
+            "idle: fire, water, fog"
+        );
+        worst.idle = worst.idle.max(idle);
+        // The pixel sample with its light moving every frame: a lit scene
+        // with no camera, for comparison. Printed, not held to the limits.
         let colors = DepthPalette::for_depth(3);
         let (mut term, out) = terminal_sized(w, h);
         let (pw, ph) = (usize::from(w), usize::from(h) * 2);
@@ -467,5 +524,5 @@ fn budget(sizes: &[(u16, u16)]) -> (usize, usize) {
             "pixels, light moving (info)"
         );
     }
-    (worst_frame, worst_second)
+    worst
 }

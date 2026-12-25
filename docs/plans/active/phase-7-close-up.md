@@ -143,7 +143,7 @@ One PR per feature, each with gallery pictures before and after.
   apart into pixels. The title's emblem, roots round a red core, is
   raymarched and turns slowly, still over SSH. Also fixes the depth card,
   which the close-up drew scattered over its scratch map)
-- [ ] `p7-budget` (measurement in: the render bench prints bytes per move,
-  the largest effect frame and bytes per second of effect at 80x24 and
-  120x40, and fails over 0007's 8 KB a frame and 64 KB a second; the limits
-  for the close-up come with decision 0008)
+- [x] `p7-budget` (decision 0008: a move under 16 KB over SSH, idle
+  motion under 16 KB a second by stepping once a second over SSH, the card
+  alone into a new depth, slow links switch once to the whole floor; the
+  bench measures and gates each; measurement first landed in #76)

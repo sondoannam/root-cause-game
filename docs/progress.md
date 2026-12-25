@@ -3,6 +3,13 @@
 One entry per session, newest first, five lines at most: what changed, what was
 verified and how, what is next.
 
+## 2026-12-23: phase 7, budget
+
+- `p7-budget` done: decision 0008 (move under 16 KB over SSH: 10-12 KB
+  measured; idle fields 3 KB a second; slow links switch once to the whole
+  floor). Bench gates both; `root-cause-ui` gains a `testing` feature for
+  `Play::game_mut`. Verified: bench `--check`, slow-link SSH test.
+
 ## 2026-12-23: phase 7, transitions
 
 - `p7-transitions`: the diff melt into a new depth (card from halfway, card
