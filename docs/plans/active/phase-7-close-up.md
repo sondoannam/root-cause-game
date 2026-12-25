@@ -114,7 +114,10 @@ One PR per feature, each with gallery pictures before and after.
 - [x] `p7-pixels` (sample scene, 120x40, depth 3: full color 91 KB a full
   frame and 74 KB when the light moves; the depth's dithered palette 36 KB
   and 9.5 KB; as 256-color indices 20 KB and 4 KB)
-- [ ] `p7-closeup-map`
+- [x] `p7-closeup-map` (things on the board are their letter in the tile's
+  middle until `p7-sprites`; light is per tile until `p7-light`. SSH one
+  move: 6 KB at 80x24, 7 KB at 120x40, from the light rings moving with
+  the player)
 - [ ] `p7-light`
 - [ ] `p7-sprites`
 - [ ] `p7-fields`

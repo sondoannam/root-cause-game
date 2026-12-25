@@ -336,6 +336,14 @@ pub struct DepthPalette {
 }
 
 impl DepthPalette {
+    /// No colors, for a [`Grade::Full`] that never reads them.
+    pub(crate) const fn empty() -> Self {
+        Self {
+            colors: Vec::new(),
+            indexed: Vec::new(),
+        }
+    }
+
     /// The palette of the layer at `depth`.
     pub fn for_depth(depth: u32) -> Self {
         Self::for_layer(Layer::at_depth(depth))

@@ -1,0 +1,619 @@
+//! The close-up board: each tile 4x4 pixels, drawn as 4x2 cells of half
+//! blocks (`crate::pixels`).
+//!
+//! Walls stand up with a lit cap and, where a floor lies in front of them, a
+//! face of code; floors carry a grain from the run's seed; each special tile
+//! has its own small picture. What is in sight is lit by the same light as
+//! the map (`crate::light`); what is remembered is cold and flat; the
+//! unknown is dark, with faint code drifting through it.
+//!
+//! A camera with a dead zone picks which tiles show: it moves only when the
+//! player comes near an edge of the view, so most moves change only the few
+//! tiles round the player (and over SSH, only their bytes).
+
+use ratatui::layout::Rect;
+use ratatui::style::Color;
+use root_cause_core::{Game, Pos, Tile};
+
+use crate::floors::{cell_hash, mix};
+use crate::light::{Light, to_rgb};
+use crate::palette::Palette;
+use crate::pixels::{Canvas, Rgb};
+use crate::style::{BACKGROUND, LayerStyle};
+
+/// Cells across one tile.
+pub const TILE_COLS: u16 = 4;
+/// Cells down one tile (two pixels each).
+pub const TILE_ROWS: u16 = 2;
+/// Pixels a side of one tile.
+const PX: usize = 4;
+
+/// Where the close-up was last drawn, so the camera can stay put and a
+/// mouse click lands on the tile under it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Drawn {
+    /// The depth it showed.
+    pub depth: u32,
+    /// The map tile at the top left of the view.
+    pub origin: Pos,
+    /// The screen area of the map.
+    pub area: Rect,
+}
+
+impl Drawn {
+    /// The tile under screen cell `col`, `row`, if it is on the board.
+    pub fn tile_at(&self, col: u16, row: u16) -> Option<Pos> {
+        let a = self.area;
+        let (cols, rows) = view_tiles(a);
+        let inside = col >= a.x
+            && row >= a.y
+            && col < a.x + cols * TILE_COLS
+            && row < a.y + rows * TILE_ROWS;
+        inside.then(|| {
+            Pos::new(
+                self.origin.x + i32::from((col - a.x) / TILE_COLS),
+                self.origin.y + i32::from((row - a.y) / TILE_ROWS),
+            )
+        })
+    }
+
+    /// The screen cell at the top left of `at`'s tile, if it shows.
+    #[cfg(test)]
+    pub fn cell_of(&self, at: Pos) -> Option<(u16, u16)> {
+        let (cols, rows) = view_tiles(self.area);
+        let (tx, ty) = (at.x - self.origin.x, at.y - self.origin.y);
+        let (Ok(tx), Ok(ty)) = (u16::try_from(tx), u16::try_from(ty)) else {
+            return None;
+        };
+        (tx < cols && ty < rows)
+            .then(|| (self.area.x + tx * TILE_COLS, self.area.y + ty * TILE_ROWS))
+    }
+}
+
+/// How many whole tiles fit across and down `area`.
+pub const fn view_tiles(area: Rect) -> (u16, u16) {
+    (area.width / TILE_COLS, area.height / TILE_ROWS)
+}
+
+/// The view's top left tile for a player at `player`, given where it was
+/// last (`last`, on the same depth). Inside the dead zone (more than a
+/// quarter of the view from every edge, at least two tiles) the view stays;
+/// past it, it moves just enough. A map smaller than the view is centered.
+pub fn follow(last: Option<Pos>, map: (i32, i32), view: (i32, i32), player: Pos) -> Pos {
+    let axis = |last: Option<i32>, map: i32, view: i32, me: i32| {
+        if map <= view {
+            return -(view - map) / 2;
+        }
+        let margin = (view / 4).max(2).min((view - 1) / 2);
+        let mut origin = last.unwrap_or(me - view / 2);
+        if me - origin < margin {
+            origin = me - margin;
+        }
+        if origin + view - 1 - me < margin {
+            origin = me + margin + 1 - view;
+        }
+        origin.clamp(0, map - view)
+    };
+    Pos::new(
+        axis(last.map(|p| p.x), map.0, view.0, player.x),
+        axis(last.map(|p| p.y), map.1, view.1, player.y),
+    )
+}
+
+/// The colors a board is painted with: the layer's own and the palette's
+/// shared ones, as light.
+struct Inks {
+    floor: Rgb,
+    wall: Rgb,
+    light: Rgb,
+    stairs: Rgb,
+    item: Rgb,
+    danger: Rgb,
+    legacy: Rgb,
+    fire: Rgb,
+    ember: Rgb,
+    water: Rgb,
+    fog: Rgb,
+}
+
+impl Inks {
+    fn new(style: &LayerStyle, palette: &Palette) -> Self {
+        let of = |c: Color| Rgb::from_bytes(to_rgb(c).unwrap_or(BACKGROUND));
+        Self {
+            floor: Rgb::from_bytes(style.floor),
+            wall: Rgb::from_bytes(style.wall),
+            light: Rgb::from_bytes(style.light),
+            stairs: of(palette.stairs),
+            item: of(palette.item),
+            danger: of(palette.danger),
+            legacy: of(palette.legacy),
+            fire: of(palette.fire),
+            ember: of(palette.ember),
+            water: of(palette.water),
+            fog: of(palette.fog),
+        }
+    }
+}
+
+/// The dark where nothing is known.
+const VOID: Rgb = Rgb::new(0.04, 0.047, 0.063);
+/// What a remembered tile is seen through: cold and dim.
+const COLD: Rgb = Rgb::new(0.36, 0.42, 0.6);
+/// Light every tile in sight has, however far from a lamp.
+const AMBIENT: f32 = 0.35;
+/// The brightness of the last ring of the player's light (`crate::light`),
+/// which the close-up shows as only the ambient light.
+const EDGE: f32 = 150.0 / 256.0;
+
+/// A number from 0 to 1, from `h`.
+#[allow(clippy::cast_precision_loss)]
+fn unit(h: u64) -> f32 {
+    (h >> 40) as f32 / (1u64 << 24) as f32
+}
+
+/// The whole board seen from `origin`: `cols` by `rows` tiles of `game`,
+/// lit by `light`. `phase` moves what drifts (code in the unknown,
+/// conveyors, fire, water); it is 0 on a still screen.
+#[allow(clippy::cast_possible_wrap, clippy::cast_possible_truncation)]
+pub fn paint(
+    game: &Game,
+    origin: Pos,
+    (cols, rows): (u16, u16),
+    light: &Light,
+    style: &LayerStyle,
+    palette: &Palette,
+    phase: u64,
+) -> Canvas {
+    let inks = Inks::new(style, palette);
+    let mut canvas = Canvas::new(usize::from(cols) * PX, usize::from(rows) * PX);
+    let map = game.map();
+    let known = |at: Pos| {
+        (map.contains(at) && (game.explored().is_visible(at) || game.visible().is_visible(at)))
+            .then(|| map.tile(at))
+    };
+    let seed = game.seed();
+    let depth = game.depth();
+    // Looking for fields means a look at the whole map; once is enough.
+    let calm = game.fields().is_calm();
+    for ty in 0..i32::from(rows) {
+        for tx in 0..i32::from(cols) {
+            let at = Pos::new(origin.x + tx, origin.y + ty);
+            let seen = game.visible().is_visible(at);
+            let tile = known(at);
+            // What the tile needs from round it and from the light, worked
+            // out once for its 16 pixels.
+            let near = Near::of(at, &known);
+            let fog_edge = tile.is_none() && !seen && fog_edge(game, at);
+            let h = cell_hash(seed, depth, at);
+            let (lit, back) = if seen {
+                let lit = AMBIENT + 1.15 * ((light.brightness(at) - EDGE) / (1.0 - EDGE)).max(0.0);
+                let back = if tile.is_some_and(Tile::is_walkable) {
+                    let [r, g, b] = light.glow_at(at);
+                    #[allow(clippy::cast_precision_loss)]
+                    let back = Rgb::new(r as f32, g as f32, b as f32) * (0.45 / 255.0);
+                    back
+                } else {
+                    Rgb::BLACK
+                };
+                (lit, back)
+            } else {
+                (0.0, Rgb::BLACK)
+            };
+            for ly in 0..PX {
+                for lx in 0..PX {
+                    let (x, y) = (tx as usize * PX + lx, ty as usize * PX + ly);
+                    let c = match tile {
+                        None if fog_edge => inks.fog * 0.55,
+                        None => unknown(at, lx, ly, phase, &inks),
+                        Some(tile) => {
+                            let px = mix(h ^ ((lx as u64) << 8 | ly as u64));
+                            let here = Here {
+                                at,
+                                lx,
+                                ly,
+                                h,
+                                px,
+                                phase,
+                            };
+                            if seen {
+                                let (albedo, glow) = surface(tile, &here, &near, &inks);
+                                let c = albedo * lit + glow + back;
+                                if calm {
+                                    c
+                                } else {
+                                    fields(game, &here, c, &inks)
+                                }
+                            } else {
+                                // Remembered: flat (the tile's own color,
+                                // without its grain) and cold.
+                                let flat = surface(tile, &Here { px: 0, ..here }, &near, &inks).0;
+                                flat.tint(COLD) * 0.85
+                            }
+                        }
+                    };
+                    canvas.set(x, y, c);
+                }
+            }
+        }
+    }
+    canvas
+}
+
+/// One pixel of one tile: where it is and the numbers its texture comes
+/// from.
+#[derive(Clone, Copy)]
+struct Here {
+    at: Pos,
+    lx: usize,
+    ly: usize,
+    /// The tile's hash, from the seed and depth.
+    h: u64,
+    /// The pixel's own hash; 0 for no grain.
+    px: u64,
+    phase: u64,
+}
+
+/// Whether `at`, unknown and out of sight, is fog standing next to a tile in
+/// sight: the wall of fog the player sees, though not into.
+fn fog_edge(game: &Game, at: Pos) -> bool {
+    game.map().contains(at)
+        && game.fields().blocks_sight(at)
+        && root_cause_core::Dir::ALL
+            .iter()
+            .any(|d| game.visible().is_visible(at.step(*d)))
+}
+
+/// A pixel where nothing is known: dark, with now and then a speck of code
+/// drifting down.
+#[allow(clippy::cast_possible_wrap)]
+fn unknown(at: Pos, lx: usize, ly: usize, phase: u64, inks: &Inks) -> Rgb {
+    let wx = (at.x * 4 + lx as i32).unsigned_abs();
+    let wy = i64::from(at.y) * 4 + ly as i64 - i64::try_from(phase).unwrap_or(0);
+    let h = mix((u64::from(wx) << 32) ^ wy.unsigned_abs() ^ 0x5eed);
+    if h.is_multiple_of(61) {
+        inks.floor * 0.22
+    } else {
+        VOID
+    }
+}
+
+/// What a tile's picture depends on round it.
+#[derive(Clone, Copy)]
+struct Near {
+    /// A wall to the north, east and west.
+    wall_n: bool,
+    wall_e: bool,
+    wall_w: bool,
+    /// Something known and not a wall to the south: a wall there shows
+    /// its face.
+    open_s: bool,
+    /// Something known and not a wall on any side: a wall is a face, not
+    /// rock.
+    open_any: bool,
+}
+
+impl Near {
+    fn of(at: Pos, known: &dyn Fn(Pos) -> Option<Tile>) -> Self {
+        use root_cause_core::Dir;
+        let wall = |d: Dir| known(at.step(d)) == Some(Tile::Wall);
+        let open = |d: Dir| known(at.step(d)).is_some_and(|t| t != Tile::Wall);
+        Self {
+            wall_n: wall(Dir::N),
+            wall_e: wall(Dir::E),
+            wall_w: wall(Dir::W),
+            open_s: open(Dir::S),
+            open_any: Dir::ALL.into_iter().any(open),
+        }
+    }
+}
+
+/// The color of a surface before light, and what it gives off itself.
+fn surface(tile: Tile, h: &Here, near: &Near, inks: &Inks) -> (Rgb, Rgb) {
+    let (lx, ly) = (h.lx, h.ly);
+    let grain = |amount: f32| 1.0 - amount / 2.0 + amount * unit(h.px);
+    let none = Rgb::BLACK;
+    let floor = || {
+        let mut a = inks.floor * (0.42 * (0.92 + 0.16 * unit(h.h)) * grain(0.12));
+        if lx == 0 || ly == 0 {
+            a = a * 0.78;
+        }
+        // Now and then a speck of the layer's code in the grain.
+        if h.h.is_multiple_of(23) && ly == 2 && lx == 2 {
+            a = a * 1.3;
+        }
+        // Contact shadow under a wall.
+        if near.wall_n {
+            a = a * [0.45, 0.75, 1.0, 1.0][ly];
+        }
+        a
+    };
+    match tile {
+        Tile::Wall => {
+            if !near.open_any {
+                // Solid rock behind a face stays dark.
+                return (VOID * 0.6, none);
+            }
+            if near.open_s && ly >= 2 {
+                // The face: a line of code in the layer's colors.
+                let run = mix(h.h ^ (lx as u64 / 2 + 1) ^ ((ly as u64) << 4));
+                let ink = [inks.light, inks.floor * 2.0, inks.wall * 1.4]
+                    [usize::try_from(run % 3).unwrap_or(0)];
+                let base = inks.wall * 0.2;
+                let a = if run.is_multiple_of(4) || h.px == 0 {
+                    base
+                } else {
+                    base.mix(ink * 0.5, 0.45)
+                };
+                (if ly == 3 { a * 0.7 } else { a }, none)
+            } else {
+                let mut a = inks.wall * (0.42 * grain(0.1));
+                if ly == 0 && !near.wall_n {
+                    a = a * 1.25;
+                }
+                if (lx == 0 && !near.wall_w) || (lx == 3 && !near.wall_e) {
+                    a = a * 0.8;
+                }
+                (a, none)
+            }
+        }
+        Tile::Floor => (floor(), none),
+        Tile::StairsDown => {
+            // Steps going down, each edge lit, brighter toward a light at
+            // the bottom; the sides darker.
+            #[allow(clippy::cast_precision_loss)]
+            let step = ly as f32 / 3.0;
+            let side = if lx == 0 || lx == 3 { 0.6 } else { 1.0 };
+            let edge = if ly % 2 == 0 { 1.0 } else { 0.55 };
+            (
+                inks.stairs * (0.12 * side),
+                inks.stairs * ((0.2 + 0.6 * step) * side * edge),
+            )
+        }
+        Tile::ConveyorEast | Tile::ConveyorWest => {
+            // A chevron pointing the way it carries, moving along.
+            let east = tile == Tile::ConveyorEast;
+            let shift = usize::try_from(h.phase % 4).unwrap_or(0);
+            let col = if east {
+                (lx + PX - shift) % PX
+            } else {
+                (lx + shift) % PX
+            };
+            let arrow = [1, 2, 2, 1][ly];
+            let at = if east { arrow } else { 3 - arrow };
+            let a = if col == at {
+                inks.wall * 0.9
+            } else {
+                floor() * 0.8
+            };
+            (a, none)
+        }
+        Tile::Legacy => (inks.legacy * (0.32 * grain(0.5)), none),
+        Tile::Tangle => {
+            let knot = (lx + ly) % 3 == 0 || (lx + 3 - ly) % 3 == 0;
+            (
+                if knot {
+                    inks.legacy * 0.6
+                } else {
+                    floor() * 0.7
+                },
+                none,
+            )
+        }
+        Tile::Privileged => {
+            let check = (lx + ly) % 2 == 0;
+            (inks.danger * if check { 0.34 } else { 0.2 }, none)
+        }
+        Tile::Firewall => {
+            // Bricks, the rows offset.
+            let mortar = ly % 2 == 0 || (lx + ly / 2 * 2) % 4 == 0;
+            (inks.item * if mortar { 0.22 } else { 0.48 }, none)
+        }
+        Tile::Door => {
+            // An open door: posts either side of the floor.
+            if lx == 0 || lx == 3 {
+                (inks.item * 0.55, none)
+            } else {
+                (floor(), none)
+            }
+        }
+        Tile::ShutDoor => {
+            let bar = ly == 1 || ly == 2;
+            (inks.danger * if bar { 0.6 } else { 0.35 }, none)
+        }
+    }
+}
+
+/// `c` with the fields on its tile: fire glowing and moving up, water
+/// rippling, fog over it.
+#[allow(clippy::cast_precision_loss)]
+fn fields(game: &Game, h: &Here, c: Rgb, inks: &Inks) -> Rgb {
+    let fields = game.fields();
+    let mut c = c;
+    if fields.is_flooded(h.at) {
+        let ripple = ((h.lx + h.ly + usize::try_from(h.phase).unwrap_or(0)) % 4) as f32 / 3.0;
+        c = c.mix(inks.water, 0.6) + inks.water * (0.25 * ripple);
+    }
+    let fog = fields.fog(h.at);
+    if fog > 0 {
+        c = c.mix(inks.fog * 0.8, 0.2 + 0.1 * f32::from(fog.min(3)));
+    }
+    if fields.is_burning(h.at) {
+        let n = unit(mix(h.px ^ h.phase.wrapping_mul(0x9E37)));
+        let up = 1.0 - h.ly as f32 / 4.0;
+        c = c * 0.6 + inks.ember.mix(inks.fire, n * up) * (0.8 + 0.6 * n);
+    }
+    c
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::palette::ColorMode;
+    use root_cause_core::Map;
+
+    /// A small lit room holding every kind of tile, the player in it.
+    fn room(seed: u64) -> Game {
+        let text = "\
+###########
+#.>:§≡»«%/#
+#....@....#
+#.........#
+#....+....#
+###########";
+        let (map, start) = Map::parse(text).unwrap();
+        Game::new(seed, map, start)
+    }
+
+    fn painted(game: &Game) -> Canvas {
+        let palette = Palette::new(ColorMode::TrueColor);
+        let style = crate::style::layer_style(game.layer());
+        let light = Light::of(game, palette.mode).with_glow(style.light, palette.stairs);
+        paint(game, Pos::new(0, 0), (11, 6), &light, &style, &palette, 0)
+    }
+
+    /// The 16 pixels of `at`'s tile, as bytes.
+    fn tile(canvas: &Canvas, at: Pos) -> Vec<[u8; 3]> {
+        let (x0, y0) = (
+            usize::try_from(at.x).unwrap() * PX,
+            usize::try_from(at.y).unwrap() * PX,
+        );
+        (0..PX * PX)
+            .map(|i| canvas.get(x0 + i % PX, y0 + i / PX).to_bytes())
+            .collect()
+    }
+
+    #[test]
+    fn every_kind_of_tile_has_its_own_picture() {
+        let game = room(7);
+        let canvas = painted(&game);
+        let kinds = [
+            (Pos::new(1, 1), "floor"),
+            (Pos::new(2, 1), "stairs"),
+            (Pos::new(3, 1), "legacy"),
+            (Pos::new(4, 1), "tangle"),
+            (Pos::new(5, 1), "firewall"),
+            (Pos::new(6, 1), "conveyor east"),
+            (Pos::new(7, 1), "conveyor west"),
+            (Pos::new(8, 1), "privileged"),
+            (Pos::new(9, 1), "door"),
+            (Pos::new(5, 4), "shut door"),
+            (Pos::new(0, 3), "wall"),
+        ];
+        let pictures: Vec<_> = kinds.iter().map(|(at, _)| tile(&canvas, *at)).collect();
+        for (i, (at, name)) in kinds.iter().enumerate() {
+            let void = VOID.to_bytes();
+            assert!(
+                pictures[i].iter().any(|c| *c != void),
+                "{name} at {at:?} is drawn"
+            );
+            for (j, (_, other)) in kinds.iter().enumerate().skip(i + 1) {
+                assert_ne!(pictures[i], pictures[j], "{name} and {other}");
+            }
+        }
+        // The rock behind a wall face, never seen from a floor, stays dark.
+        let rock = Game::new(
+            7,
+            Map::parse("#####\n#####\n##@##\n#####").unwrap().0,
+            Pos::new(2, 2),
+        );
+        let dark = painted(&rock);
+        assert!(
+            tile(&dark, Pos::new(0, 0))
+                .iter()
+                .all(|c| c.iter().all(|v| *v < 24))
+        );
+    }
+
+    #[test]
+    fn the_same_seed_paints_the_same_board_and_another_seed_another_grain() {
+        let one = painted(&room(7));
+        assert_eq!(one, painted(&room(7)));
+        let other = painted(&room(8));
+        let floor = |c: &Canvas| {
+            (1..10)
+                .flat_map(|x| tile(c, Pos::new(x, 3)))
+                .collect::<Vec<_>>()
+        };
+        assert_ne!(floor(&one), floor(&other));
+    }
+
+    #[test]
+    fn the_light_falls_off_from_the_player() {
+        let canvas = painted(&room(7));
+        let luma = |at| {
+            tile(&canvas, at)
+                .iter()
+                .map(|c| u32::from(c[1]))
+                .sum::<u32>()
+        };
+        assert!(
+            luma(Pos::new(5, 3)) > luma(Pos::new(9, 3)),
+            "near is brighter than far"
+        );
+    }
+
+    #[test]
+    fn the_camera_stays_inside_its_dead_zone() {
+        let map = (100, 60);
+        let view = (20, 12);
+        let start = follow(None, map, view, Pos::new(50, 30));
+        assert_eq!(start, Pos::new(40, 24), "centered at first");
+        // Steps that keep the player away from the edges move nothing.
+        for x in 46..=54 {
+            assert_eq!(
+                follow(Some(start), map, view, Pos::new(x, 30)),
+                start,
+                "x {x}"
+            );
+        }
+        for y in 28..=32 {
+            assert_eq!(
+                follow(Some(start), map, view, Pos::new(50, y)),
+                start,
+                "y {y}"
+            );
+        }
+        // Near an edge it moves just enough to keep the margin.
+        let moved = follow(Some(start), map, view, Pos::new(55, 30));
+        assert_eq!(moved, Pos::new(41, 24));
+        let moved = follow(Some(start), map, view, Pos::new(44, 26));
+        assert_eq!(moved, Pos::new(39, 23));
+    }
+
+    #[test]
+    fn the_camera_keeps_to_the_map_and_centers_small_ones() {
+        let view = (20, 12);
+        assert_eq!(
+            follow(None, (100, 60), view, Pos::new(1, 1)),
+            Pos::new(0, 0)
+        );
+        assert_eq!(
+            follow(None, (100, 60), view, Pos::new(99, 59)),
+            Pos::new(80, 48)
+        );
+        assert_eq!(
+            follow(Some(Pos::new(3, 3)), (10, 6), view, Pos::new(5, 3)),
+            Pos::new(-5, -3)
+        );
+        // A jump far away (a new floor, a blink) brings the player back in.
+        let far = follow(Some(Pos::new(0, 0)), (100, 60), view, Pos::new(70, 40));
+        assert!(far.x <= 70 - 2 && far.x + 20 > 70 + 2, "{far:?}");
+    }
+
+    #[test]
+    fn a_click_finds_the_tile_drawn_there() {
+        let drawn = Drawn {
+            depth: 1,
+            origin: Pos::new(10, 5),
+            area: Rect::new(2, 1, 41, 9),
+        };
+        assert_eq!(drawn.tile_at(2, 1), Some(Pos::new(10, 5)));
+        assert_eq!(drawn.tile_at(5, 2), Some(Pos::new(10, 5)));
+        assert_eq!(drawn.tile_at(6, 3), Some(Pos::new(11, 6)));
+        // The column past the last whole tile, and the row under it, are off.
+        assert_eq!(drawn.tile_at(42, 1), None);
+        assert_eq!(drawn.tile_at(2, 9), None);
+        assert_eq!(drawn.cell_of(Pos::new(11, 6)), Some((6, 3)));
+        assert_eq!(drawn.cell_of(Pos::new(9, 6)), None);
+    }
+}

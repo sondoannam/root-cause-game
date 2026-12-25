@@ -341,6 +341,9 @@ pub struct Play {
     effects: Effects,
     travel: Option<Travel>,
     hover: Option<Pos>,
+    /// Where the close-up was last drawn: its camera stays put between
+    /// frames, and a click is read against it.
+    drawn: std::cell::Cell<Option<crate::closeup::Drawn>>,
     keymap: Keymap,
     /// The keys changed since the front end last saved them.
     keymap_changed: bool,
@@ -424,6 +427,7 @@ impl Play {
             effects,
             travel: None,
             hover: None,
+            drawn: std::cell::Cell::new(None),
             keymap: Keymap::default(),
             keymap_changed: false,
             help_note: None,
@@ -847,6 +851,11 @@ impl Play {
     }
 
     /// The effects in flight, to change their settings.
+    /// Where the close-up was last drawn, for the view to keep its camera.
+    pub(crate) const fn drawn(&self) -> &std::cell::Cell<Option<crate::closeup::Drawn>> {
+        &self.drawn
+    }
+
     pub const fn effects_mut(&mut self) -> &mut Effects {
         &mut self.effects
     }
@@ -1033,7 +1042,13 @@ impl Play {
             }
             return Flow::Continue;
         }
-        let tile = crate::view::tile_at(&self.game, area, mouse.col, mouse.row);
+        let tile = match self.drawn.get() {
+            // On the close-up, the tile drawn under the pointer.
+            Some(d) if d.depth == self.game.depth() && d.area == crate::view::map_area(area) => d
+                .tile_at(mouse.col, mouse.row)
+                .filter(|p| self.game.map().contains(*p) && !self.game.is_over()),
+            _ => crate::view::tile_at(&self.game, area, mouse.col, mouse.row),
+        };
         match mouse.kind {
             MouseKind::Moved => {
                 self.hover = tile.filter(|p| self.game.explored().is_visible(*p));
@@ -1974,8 +1989,9 @@ mod tests {
     #[test]
     fn thrown_malware_draws_a_fire() {
         let play = malware_fire();
+        // A character a tile (below the close-up's 80x24).
         let text: String = {
-            let terminal = screen(&play, 80, 24);
+            let terminal = screen(&play, 79, 24);
             let buf = terminal.backend().buffer();
             buf.content().iter().map(|c| c.symbol()).collect()
         };
@@ -1992,7 +2008,8 @@ mod tests {
     fn fire_glows_on_the_floor_around_it() {
         use ratatui::style::Color;
         let play = malware_fire();
-        let terminal = screen(&play, 80, 24);
+        // A character a tile (below the close-up's 80x24).
+        let terminal = screen(&play, 79, 24);
         let buf = terminal.backend().buffer();
         let (w, h) = (buf.area.width, buf.area.height);
         let flame = |x: u16, y: u16| buf[(x, y)].symbol() == "^";
@@ -2406,6 +2423,54 @@ mod tests {
         fn mouse(play: &mut Play, at: Pos, kind: MouseKind) {
             let (col, row) = cell_of(play, at);
             play.mouse(Mouse { col, row, kind }, AREA);
+        }
+
+        /// Feature p7-closeup-map: on the close-up the pointer finds the
+        /// tile drawn under it, and the camera stays put inside its dead
+        /// zone.
+        #[test]
+        fn the_close_up_reads_clicks_and_holds_its_camera() {
+            use crate::{ColorMode, GameView, Palette};
+            let area = Rect::new(0, 0, 100, 30);
+            let draw = |play: &Play| {
+                let mut terminal =
+                    ratatui::Terminal::new(ratatui::backend::TestBackend::new(100, 30)).unwrap();
+                terminal
+                    .draw(|f| {
+                        f.render_widget(
+                            GameView::of(play, Palette::new(ColorMode::TrueColor)),
+                            f.area(),
+                        )
+                    })
+                    .unwrap();
+            };
+            let mut play = Play::new(42);
+            draw(&play);
+            let drawn = play.drawn().get().expect("drawn close up");
+            let me = play.game().player_pos();
+            let (dir, target) = [Dir::E, Dir::W, Dir::S, Dir::N]
+                .into_iter()
+                .map(|d| (d, me.step(d)))
+                .find(|(_, p)| play.game().map().tile(*p).is_walkable())
+                .unwrap();
+            let (col, row) = drawn.cell_of(target).unwrap();
+            for (dc, dr) in [(0, 0), (3, 1)] {
+                play.mouse(
+                    Mouse {
+                        col: col + dc,
+                        row: row + dr,
+                        kind: MouseKind::Moved,
+                    },
+                    area,
+                );
+                assert_eq!(play.hover(), Some(target));
+            }
+            // A step inside the dead zone leaves the view where it was.
+            play.handle(Command::Act(root_cause_core::Action::Move(dir)), || 0);
+            play.effects_mut().skip();
+            draw(&play);
+            assert_eq!(play.game().player_pos(), target);
+            assert_eq!(play.drawn().get().unwrap().origin, drawn.origin);
         }
 
         fn bottom_log_row(play: &Play) -> String {
@@ -3454,15 +3519,20 @@ mod tests {
         use crate::{Effect, Motion, SWEEP_FRAMES};
 
         fn rows(play: &Play) -> Vec<String> {
+            rows_sized(play, 80)
+        }
+
+        /// The screen's rows at `width` by 24.
+        fn rows_sized(play: &Play, width: u16) -> Vec<String> {
             let palette = crate::Palette::new(crate::ColorMode::TrueColor);
             let mut terminal =
-                ratatui::Terminal::new(ratatui::backend::TestBackend::new(80, 24)).unwrap();
+                ratatui::Terminal::new(ratatui::backend::TestBackend::new(width, 24)).unwrap();
             terminal
                 .draw(|f| f.render_widget(crate::GameView::of(play, palette), f.area()))
                 .unwrap();
             let buf = terminal.backend().buffer();
             (0..24)
-                .map(|y| (0..80).map(|x| buf[(x, y)].symbol()).collect())
+                .map(|y| (0..width).map(|x| buf[(x, y)].symbol()).collect())
                 .collect()
         }
 
@@ -3499,13 +3569,14 @@ mod tests {
             let swept = |row: &str| row.chars().skip(46).take(7).all(|c| c == ' ');
             // Frame 0: only the first tenth of the map is there; the rest
             // (between the card and the panel, here) is blank.
-            let frame0 = rows(&play);
+            // A character a tile (below the close-up's 80x24).
+            let frame0 = rows_sized(&play, 79);
             assert!(frame0.iter().take(20).all(|r| swept(r)), "{frame0:#?}");
             assert!(frame0.iter().any(|r| r.contains('▐')));
             // Past the sweep, the map is whole again under the card.
             let ms = play.effects().rate().interval_ms() * (SWEEP_FRAMES + 1);
             play.tick(ms);
-            assert!(rows(&play).iter().all(|r| !r.contains('▐')));
+            assert!(rows_sized(&play, 79).iter().all(|r| !r.contains('▐')));
         }
 
         #[test]

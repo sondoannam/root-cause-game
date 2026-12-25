@@ -3,6 +3,14 @@
 One entry per session, newest first, five lines at most: what changed, what was
 verified and how, what is next.
 
+## 2026-12-23: phase 7, close-up map
+
+- `p7-closeup-map`: `ui::closeup` paints the board 4x4 pixels a tile with a
+  dead-zone camera; things stand on it as letters until `p7-sprites`; the
+  mouse reads the drawn layout. Verified: tile, seed, light, camera and
+  click tests; snapshots at 80x24 and 120x40; bench under 4 ms a frame.
+  SSH move 6 to 7 KB (light rings). Next: `p7-light`.
+
 ## 2026-12-23: phase 7, budget measurement
 
 - `p7-budget` (first part): the render bench measures the SSH budget at

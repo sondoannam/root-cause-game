@@ -674,7 +674,7 @@
         "Camera tests: no scroll inside the dead zone",
         "Snapshots at 80x24 and 120x40"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "p7-light",
