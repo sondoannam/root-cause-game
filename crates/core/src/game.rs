@@ -670,6 +670,12 @@ impl Game {
         self.entities.insert(bug)
     }
 
+    /// Test support: the fields, to set fire, fog or water by hand.
+    pub const fn fields_mut(&mut self) -> &mut Fields {
+        self.replayable = false;
+        &mut self.fields
+    }
+
     /// Test support: wakes the bug `id`, as a noise would.
     pub fn wake(&mut self, id: EntityId) {
         self.replayable = false;

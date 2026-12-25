@@ -126,7 +126,9 @@ One PR per feature, each with gallery pictures before and after.
   player per role in the scheme's color, every item; lamps glow in each
   bug's color. The browser smoke test checks the board at 27 rows and the
   player at 22, where the map is a character a tile)
-- [ ] `p7-fields`
+- [x] `p7-fields` (worked on the floor's pixels so they flow across
+  tiles: flames scroll up from each tile's foot, two ripples cross on water,
+  fog banks slide east; four steps a second, still under reduced motion)
 - [x] `p7-overview` (`z`, rebindable; below 80x24 the whole floor;
   braille minimap in the panel close up. Added a third look, `letters`, so
   the phase 4.5 map stays one option away: `o` → look cycles crafted

@@ -3,6 +3,12 @@
 One entry per session, newest first, five lines at most: what changed, what was
 verified and how, what is next.
 
+## 2026-12-23: phase 7, fields
+
+- `p7-fields`: fire, water and fog drawn per pixel and moving across tiles.
+  Verified: a fixed-clock test (moves between steps, same clock same frame,
+  still under reduced motion), snapshot.
+
 ## 2026-12-23: phase 7, panel
 
 - `p7-panel`: close up, the panel draws the bug in focus large (look

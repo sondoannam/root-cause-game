@@ -3266,6 +3266,53 @@ mod tests {
             Pos::new(p.x + dx, p.y + dy)
         }
 
+        /// The sandbox with fire east of the player, water west and fog
+        /// south, drawn close up at `ms` on the clock.
+        fn fields_at(ms: u64, motion: crate::fx::Motion) -> Terminal<TestBackend> {
+            let mut game = Game::sandbox(42).unwrap();
+            let me = game.player_pos();
+            let around = |dx: i32, dy: i32| Pos::new(me.x + dx, me.y + dy);
+            for dy in -1..=1 {
+                game.fields_mut().ignite(around(3, dy), 9);
+                game.fields_mut().add_flood(around(-3, dy), 9);
+                game.fields_mut().add_fog(around(dy, 2), 3);
+            }
+            let mut fx = Effects::new(FrameRate::LOCAL);
+            fx.set_motion(motion);
+            fx.tick(0);
+            fx.tick(ms);
+            let mut terminal = Terminal::new(TestBackend::new(100, 30)).unwrap();
+            terminal
+                .draw(|f| {
+                    let view =
+                        GameView::new(&game, Palette::new(ColorMode::TrueColor)).with_effects(&fx);
+                    f.render_widget(view, f.area());
+                })
+                .unwrap();
+            terminal
+        }
+
+        #[test]
+        fn fire_water_and_fog_move_unless_motion_is_off() {
+            use crate::fx::Motion;
+            let a = fields_at(10, Motion::Full);
+            let b = fields_at(510, Motion::Full);
+            let moved = cells(&a)
+                .iter()
+                .zip(cells(&b))
+                .filter(|(x, y)| x.fg != y.fg || x.bg != y.bg)
+                .count();
+            assert!(moved > 40, "only {moved} cells moved in half a second");
+            // The same clock draws the same picture.
+            assert_eq!(cells(&a), cells(&fields_at(10, Motion::Full)));
+            // Reduced motion: the clock moves, the fields do not.
+            assert_eq!(
+                cells(&fields_at(10, Motion::Still)),
+                cells(&fields_at(2600, Motion::Still))
+            );
+            assert_snapshot!("fields_closeup", a.backend());
+        }
+
         #[test]
         fn a_thrown_coffee_flies_along_its_line() {
             let flight = Effect::Flight {
