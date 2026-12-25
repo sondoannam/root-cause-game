@@ -53,9 +53,13 @@ pub enum Scheme {
 /// How much craft goes into the map and panels.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum Look {
-    /// Each layer in its own style: joined walls, textures and light.
+    /// Each layer in its own style, drawn in pixels: close up, or the whole
+    /// floor.
     #[default]
     Crafted,
+    /// Each layer in its own style, a character a tile: joined walls,
+    /// textures and light.
+    Letters,
     /// The plain look: `#` walls and `.` floors in the palette's colors, for
     /// slow links, fonts that draw box characters with gaps, and taste.
     Plain,
@@ -125,7 +129,7 @@ impl Setting {
             Setting::Motion => &["full", "reduced"],
             Setting::Speed => &["slow", "normal", "fast"],
             Setting::Colors => &["standard", "deuteranopia", "high-contrast"],
-            Setting::Look => &["crafted", "plain"],
+            Setting::Look => &["crafted", "letters", "plain"],
             Setting::Share => &["off", "on"],
         }
     }
@@ -151,6 +155,7 @@ impl Options {
             },
             Setting::Look => match self.look {
                 Look::Crafted => "crafted",
+                Look::Letters => "letters",
                 Look::Plain => "plain",
             },
             Setting::Share => {
@@ -175,6 +180,7 @@ impl Options {
             (Setting::Colors, "deuteranopia") => self.colors = Scheme::Deuteranopia,
             (Setting::Colors, "high-contrast") => self.colors = Scheme::HighContrast,
             (Setting::Look, "crafted") => self.look = Look::Crafted,
+            (Setting::Look, "letters") => self.look = Look::Letters,
             (Setting::Look, "plain") => self.look = Look::Plain,
             (Setting::Share, "off") => self.share = false,
             (Setting::Share, "on") => self.share = true,

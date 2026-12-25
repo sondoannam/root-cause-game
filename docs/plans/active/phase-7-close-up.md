@@ -127,7 +127,10 @@ One PR per feature, each with gallery pictures before and after.
   bug's color. The browser smoke test checks the board at 27 rows and the
   player at 22, where the map is a character a tile)
 - [ ] `p7-fields`
-- [ ] `p7-overview`
+- [x] `p7-overview` (`z`, rebindable; below 80x24 the whole floor;
+  braille minimap in the panel close up. Added a third look, `letters`, so
+  the phase 4.5 map stays one option away: `o` → look cycles crafted
+  (pixels), letters, plain)
 - [ ] `p7-panel`
 - [ ] `p7-transitions`
 - [ ] `p7-budget` (measurement in: the render bench prints bytes per move,

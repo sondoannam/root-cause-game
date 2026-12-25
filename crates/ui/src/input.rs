@@ -68,6 +68,8 @@ pub enum Command {
     Options,
     /// Show the codex.
     Codex,
+    /// Switch between the close-up and the whole floor.
+    Overview,
     /// Leave the game.
     Quit,
 }
@@ -110,6 +112,7 @@ mod tests {
     fn quit_and_unknown() {
         assert_eq!(command_for(Key::Char('q')), Some(Command::Quit));
         assert_eq!(command_for(Key::CtrlC), Some(Command::Quit));
-        assert_eq!(command_for(Key::Char('z')), None);
+        assert_eq!(command_for(Key::Char('z')), Some(Command::Overview));
+        assert_eq!(command_for(Key::Char('v')), None);
     }
 }

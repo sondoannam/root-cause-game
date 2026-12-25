@@ -91,6 +91,15 @@ def render(cells: Path, font, bold) -> Image.Image:
             draw.rectangle([px, py, px + CELL_W - 1, py + CELL_H // 2 - 1], fill=fore)
         elif sym == "▄":
             draw.rectangle([px, py + CELL_H // 2, px + CELL_W - 1, py + CELL_H - 1], fill=fore)
+        elif len(sym) == 1 and 0x2800 <= ord(sym) <= 0x28FF:
+            # Braille: drawn as dots, since many fonts have none.
+            bits = ord(sym) - 0x2800
+            order = [(0, 0), (0, 1), (0, 2), (1, 0), (1, 1), (1, 2), (0, 3), (1, 3)]
+            for i, (dx, dy) in enumerate(order):
+                if bits & (1 << i):
+                    cx = px + (CELL_W * (1 + 2 * dx)) // 4
+                    cy = py + (CELL_H * (1 + 2 * dy)) // 8
+                    draw.rectangle([cx - 1, cy - 1, cx, cy], fill=fore)
         elif sym.strip():
             draw.text((px, py + 1), sym, font=bold if is_bold else font, fill=fore)
         if under:

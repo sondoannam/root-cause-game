@@ -344,6 +344,9 @@ pub struct Play {
     /// Where the close-up was last drawn: its camera stays put between
     /// frames, and a click is read against it.
     drawn: std::cell::Cell<Option<crate::closeup::Drawn>>,
+    /// Whether the player asked for the whole floor in place of the
+    /// close-up.
+    overview: bool,
     keymap: Keymap,
     /// The keys changed since the front end last saved them.
     keymap_changed: bool,
@@ -428,6 +431,7 @@ impl Play {
             travel: None,
             hover: None,
             drawn: std::cell::Cell::new(None),
+            overview: false,
             keymap: Keymap::default(),
             keymap_changed: false,
             help_note: None,
@@ -851,6 +855,12 @@ impl Play {
     }
 
     /// The effects in flight, to change their settings.
+    /// Whether the player asked for the whole floor in place of the
+    /// close-up.
+    pub const fn overview(&self) -> bool {
+        self.overview
+    }
+
     /// Where the close-up was last drawn, for the view to keep its camera.
     pub(crate) const fn drawn(&self) -> &std::cell::Cell<Option<crate::closeup::Drawn>> {
         &self.drawn
@@ -876,7 +886,7 @@ impl Play {
         if matches!(self.mode, Mode::Title { .. }) {
             return true;
         }
-        if self.options.look == crate::options::Look::Crafted
+        if self.options.look != crate::options::Look::Plain
             && self.game.boss().is_some_and(|(id, _)| self.game.shows(id))
         {
             return true;
@@ -890,7 +900,7 @@ impl Play {
                     let p = Pos::new(x, y);
                     visible.is_visible(p)
                         && (fields.is_burning(p)
-                            || (self.options.look == crate::options::Look::Crafted
+                            || (self.options.look != crate::options::Look::Plain
                                 && fields.is_flooded(p)))
                 })
             })
@@ -1562,6 +1572,10 @@ impl Play {
                 self.mode = Mode::Options { selected: 0 };
                 Flow::Continue
             }
+            Command::Overview => {
+                self.overview = !self.overview;
+                Flow::Continue
+            }
             Command::Codex => {
                 self.back = Mode::Play;
                 self.mode = Mode::Codex { selected: 0 };
@@ -1663,7 +1677,9 @@ mod tests {
             ratatui::Terminal::new(ratatui::backend::TestBackend::new(w, h)).unwrap();
         terminal
             .draw(|f| {
-                let view = crate::GameView::new(play.game(), palette).with_log(play.log());
+                let view = crate::GameView::new(play.game(), palette)
+                    .with_look(crate::options::Look::Letters)
+                    .with_log(play.log());
                 f.render_widget(view, f.area());
             })
             .unwrap();
@@ -2425,6 +2441,70 @@ mod tests {
             play.mouse(Mouse { col, row, kind }, AREA);
         }
 
+        /// Feature p7-overview: `z` shows the whole floor and back; screens
+        /// below 80x24 start there; the pointer and look work in both.
+        #[test]
+        fn z_shows_the_whole_floor_and_small_screens_start_there() {
+            use crate::closeup::{CLOSE, WHOLE};
+            use crate::{ColorMode, GameView, Palette};
+            let draw = |play: &Play, w: u16, h: u16| {
+                let mut terminal =
+                    ratatui::Terminal::new(ratatui::backend::TestBackend::new(w, h)).unwrap();
+                terminal
+                    .draw(|f| {
+                        f.render_widget(
+                            GameView::of(play, Palette::new(ColorMode::TrueColor)),
+                            f.area(),
+                        );
+                    })
+                    .unwrap();
+                terminal
+            };
+            let mut play = Play::new(42);
+            draw(&play, 100, 30);
+            assert_eq!(play.drawn().get().unwrap().scale, CLOSE);
+            play.key(Key::Char('z'), || 0);
+            assert!(play.overview());
+            let screen = draw(&play, 80, 24);
+            insta::assert_snapshot!("overview_80x24", screen.backend());
+            let drawn = play.drawn().get().unwrap();
+            assert_eq!(drawn.scale, WHOLE);
+            // The pointer reads the whole floor's tiles.
+            let me = play.game().player_pos();
+            let (col, row) = drawn.cell_of(me).unwrap();
+            let area = Rect::new(0, 0, 80, 24);
+            play.mouse(
+                Mouse {
+                    col: col + 1,
+                    row,
+                    kind: MouseKind::Moved,
+                },
+                area,
+            );
+            assert_eq!(play.hover(), Some(me));
+            // Look outlines the tile under its cursor and names it.
+            play.key(Key::Char(';'), || 0);
+            let text: String = draw(&play, 80, 24)
+                .backend()
+                .buffer()
+                .content()
+                .iter()
+                .map(|c| c.symbol())
+                .collect();
+            assert!(text.contains('»'), "look names the tile");
+            play.key(Key::Esc, || 0);
+            play.key(Key::Char('z'), || 0);
+            draw(&play, 100, 30);
+            assert_eq!(play.drawn().get().unwrap().scale, CLOSE);
+            // A small screen starts on the whole floor, `z` or not.
+            let fresh = Play::new(42);
+            let small = draw(&fresh, 40, 10);
+            insta::assert_snapshot!("overview_40x10", small.backend());
+            assert_eq!(fresh.drawn().get().unwrap().scale, WHOLE);
+            draw(&fresh, 79, 24);
+            assert_eq!(fresh.drawn().get().unwrap().scale, WHOLE);
+        }
+
         /// Feature p7-closeup-map: on the close-up the pointer finds the
         /// tile drawn under it, and the camera stays put inside its dead
         /// zone.
@@ -2812,19 +2892,19 @@ mod tests {
         #[test]
         fn a_key_is_changed_on_the_help_screen_and_saved_once() {
             let mut play = Play::new(1);
-            // Down to `explore` (the eleventh binding), Enter, then `z`.
+            // Down to `explore` (the eleventh binding), Enter, then `v`.
             let explore = Binding::ALL
                 .iter()
                 .position(|b| *b == Binding::Explore)
                 .unwrap();
             press(&mut play, &[Key::Char('?')]);
             press(&mut play, &vec![Key::Down; explore]);
-            press(&mut play, &[Key::Enter, Key::Char('z')]);
-            assert_eq!(play.help_note(), Some("explore is now z."));
-            assert!(help_screen(&play).contains("explore is now z."));
+            press(&mut play, &[Key::Enter, Key::Char('v')]);
+            assert_eq!(play.help_note(), Some("explore is now v."));
+            assert!(help_screen(&play).contains("explore is now v."));
             press(&mut play, &[Key::Esc]);
             assert_eq!(
-                play.keymap().command(Key::Char('z')),
+                play.keymap().command(Key::Char('v')),
                 Some(Command::Explore)
             );
             assert_eq!(play.keymap().command(Key::Char('x')), None);
@@ -2834,7 +2914,7 @@ mod tests {
             // The new keys outlive the run.
             play.restart(5);
             assert_eq!(
-                play.keymap().command(Key::Char('z')),
+                play.keymap().command(Key::Char('v')),
                 Some(Command::Explore)
             );
         }
@@ -3556,6 +3636,11 @@ mod tests {
         #[test]
         fn a_new_depth_sweeps_in_from_the_left() {
             let mut play = Play::new(3);
+            // A character a tile, in the crafted letters look.
+            play.set_options(crate::options::Options {
+                look: crate::options::Look::Letters,
+                ..play.options()
+            });
             play.skip_to(2);
             play.effects_mut().push(Effect::DepthCard { depth: 2 });
             play.tick(0);
@@ -3776,14 +3861,14 @@ mod tests {
         fn swap_confirms_with_the_skill_key_as_bound() {
             use crate::keymap::{Binding, Keymap};
             let mut keymap = Keymap::default();
-            keymap.bind(Binding::Skill, Key::Char('z')).unwrap();
+            keymap.bind(Binding::Skill, Key::Char('v')).unwrap();
             keymap
                 .bind(Binding::Move(root_cause_core::Dir::E), Key::Char('s'))
                 .unwrap();
             let mut play = choosing(7);
             play.set_keymap(keymap);
             play.key(Key::Char('1'), || unreachable!());
-            play.key(Key::Char('z'), || unreachable!());
+            play.key(Key::Char('v'), || unreachable!());
             let Mode::Swap { cursor } = play.mode() else {
                 panic!("z asks for a bug");
             };
@@ -3794,7 +3879,7 @@ mod tests {
                     cursor: cursor.step(root_cause_core::Dir::E)
                 }
             );
-            play.key(Key::Char('z'), || unreachable!());
+            play.key(Key::Char('v'), || unreachable!());
             assert_eq!(play.mode(), Mode::Play);
         }
 

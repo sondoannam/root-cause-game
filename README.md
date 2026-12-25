@@ -69,8 +69,9 @@ Move with `hjkl` (`yubn` diagonals), the arrow keys or the number row; `.`
 waits, `>` takes the stairs (or walks to stairs you have seen), `x` explores
 on its own until something needs you, `g` picks up, `i` uses an item, `t`
 throws one, `d` drops one, `r` reaps a defunct Zombie Process next to you,
-`;` looks around with a cursor, `?` lists every key and lets you change
-them, `o` sets motion, speed and colors, `q` quits; any key stops a walk. The mouse
+`;` looks around with a cursor, `z` shows the whole floor (and back to the
+close-up), `?` lists every key and lets you change them, `o` sets motion,
+speed, colors and the look (pixels, letters or plain), `q` quits; any key stops a walk. The mouse
 works too: point at a tile to read what is there, click to walk to it. Walk into a bug to hit it. A run goes down
 eight layers of the stack, one depth each: Frontend, API Gateway, Services,
 Message Queue, Database, Kernel, Legacy and the Root Cause. Each layer has its

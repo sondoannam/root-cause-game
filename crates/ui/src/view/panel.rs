@@ -151,7 +151,7 @@ impl GameView<'_> {
     }
 
     /// The crafted side panel in `area`.
-    pub(super) fn render_panel(&self, area: Rect, buf: &mut Buffer) {
+    pub(super) fn render_panel(&self, area: Rect, buf: &mut Buffer, minimap: bool) {
         if area.width < 8 || area.height < 4 {
             return;
         }
@@ -328,6 +328,17 @@ impl GameView<'_> {
             buf[(left, divider)].set_symbol(&g(N | E | S));
             buf[(right, divider)].set_symbol(&g(N | S | W));
         }
+        // Close up, the whole floor in small at the bottom: what the player
+        // knows of it, in braille dots, and where they are.
+        let map_rows = inner.height.saturating_sub(text_rows + 1).min(6);
+        if minimap && !show_portrait && map_rows >= 3 {
+            let at = Rect {
+                y: inner.bottom() - map_rows,
+                height: map_rows,
+                ..inner
+            };
+            braille_map(game, at, buf, &p);
+        }
         if show_portrait {
             let y0 = bottom - portrait_rows;
             let x0 = inner.x + (inner.width.saturating_sub(14)) / 2;
@@ -342,6 +353,69 @@ impl GameView<'_> {
                     buf,
                 );
             }
+        }
+    }
+}
+
+/// The known floor of `game` in braille, scaled to fit `area`: a dot for
+/// every block with a known tile to stand on; the player's cell in the
+/// player's color, the stairs' in theirs.
+fn braille_map(
+    game: &root_cause_core::Game,
+    area: Rect,
+    buf: &mut Buffer,
+    p: &crate::palette::Palette,
+) {
+    const BITS: [[u32; 4]; 2] = [[0x01, 0x02, 0x04, 0x40], [0x08, 0x10, 0x20, 0x80]];
+    let map = game.map();
+    let (dw, dh) = (i32::from(area.width) * 2, i32::from(area.height) * 4);
+    let k = ((map.width() + dw - 1) / dw)
+        .max((map.height() + dh - 1) / dh)
+        .max(1);
+    // The dots used, so the map sits in the middle of the area.
+    let (used_w, used_h) = ((map.width() + k - 1) / k, (map.height() + k - 1) / k);
+    let x_off = u16::try_from((dw - used_w).max(0) / 4).unwrap_or(0);
+    let y_off = u16::try_from((dh - used_h).max(0) / 8).unwrap_or(0);
+    let known = |x: i32, y: i32| {
+        let at = root_cause_core::Pos::new(x, y);
+        map.contains(at) && game.explored().is_visible(at) && map.tile(at).is_walkable()
+    };
+    let player = game.player_pos();
+    for cy in 0..area.height.saturating_sub(y_off) {
+        for cx in 0..area.width.saturating_sub(x_off) {
+            let mut bits = 0;
+            let mut here = None;
+            for (dx, column) in BITS.iter().enumerate() {
+                for (dy, bit) in column.iter().enumerate() {
+                    let (bx, by) = (
+                        (i32::from(cx) * 2 + i32::try_from(dx).unwrap_or(0)) * k,
+                        (i32::from(cy) * 4 + i32::try_from(dy).unwrap_or(0)) * k,
+                    );
+                    let block = (by..by + k).flat_map(|y| (bx..bx + k).map(move |x| (x, y)));
+                    for (x, y) in block {
+                        if known(x, y) {
+                            bits |= bit;
+                        }
+                        if root_cause_core::Pos::new(x, y) == player {
+                            here = Some(p.player);
+                        } else if here.is_none()
+                            && known(x, y)
+                            && map.tile(root_cause_core::Pos::new(x, y))
+                                == root_cause_core::Tile::StairsDown
+                        {
+                            here = Some(p.stairs);
+                        }
+                    }
+                }
+            }
+            if bits == 0 && here.is_none() {
+                continue;
+            }
+            let glyph = char::from_u32(0x2800 + bits).unwrap_or(' ');
+            let mut b = [0; 4];
+            buf[(area.x + x_off + cx, area.y + y_off + cy)]
+                .set_symbol(glyph.encode_utf8(&mut b))
+                .set_style(Style::new().fg(here.unwrap_or(p.dim)));
         }
     }
 }
