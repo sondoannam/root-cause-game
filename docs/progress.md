@@ -83,6 +83,14 @@ verified and how, what is next.
   10 canvas tests; bench at 120x40: palette 36 KB a full frame vs 91 KB,
   9.5 KB vs 74 KB when the light moves. Next: `p7-budget` measurement.
 
+## 2026-12-22: phase 6, trailer
+
+- `p6-trailer`: `root-cause-sim --cast FILE.rcr [--size WxH] [--speed MS]`
+  writes a replay, as the game draws it at 30 frames a second, as asciicast
+  v2; `docs/media/trailer.cast` (SRE golden run, 17 s) via
+  `scripts/record-trailer.sh`. Verified: header, ordered events, the killer
+  on screen, byte-identical twice; CI records it. Phase 6 built.
+
 ## 2026-12-22: phase 6, web deploy
 
 - `p6-web-deploy`: the release workflow builds the web site, plays it from a

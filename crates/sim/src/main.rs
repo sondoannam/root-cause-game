@@ -10,9 +10,13 @@
 //! stairs it has seen and auto-explores until then. Any panic in the rules
 //! fails the process; the summary line is for balancing.
 //!
+//! `--cast FILE.rcr` plays nothing either: it records the replay, as the
+//! game shows it, as an asciinema (asciicast v2) file on stdout.
+//!
 //! `--report FILE...` plays nothing: it reads players' history and summary
 //! files and prints the same report for them, per level and role.
 
+mod cast;
 mod report;
 
 use std::collections::VecDeque;
@@ -436,6 +440,12 @@ struct Options {
     severity: Severity,
     /// Players' history or summary files to report on, instead of playing.
     report: Vec<std::path::PathBuf>,
+    /// A replay to record as a cast, instead of playing.
+    cast: Option<std::path::PathBuf>,
+    /// The cast's columns and rows.
+    size: (u16, u16),
+    /// The cast's milliseconds per action.
+    speed_ms: u64,
 }
 
 /// What `--help` prints.
@@ -446,6 +456,7 @@ usage: root-cause-sim [--runs N] [--first-seed S] [--max-turns T] [--explore]
                       [--role frontend|backend|sre|data|all]
                       [--severity SEV4|SEV3|SEV2|SEV1] [--record DIR] [-v]
        root-cause-sim --report FILE...
+       root-cause-sim --cast FILE.rcr [--size WxH] [--speed MS] > FILE.cast
 
   --runs N          how many runs, on seeds S, S+1, ... (default 100)
   --first-seed S    the first seed (default 0)
@@ -456,6 +467,11 @@ usage: root-cause-sim [--runs N] [--first-seed S] [--max-turns T] [--explore]
   --severity LEVEL  play at this severity
   --record DIR      save each run's replay in DIR
   -v, --verbose     a line for every run
+  --cast FILE.rcr   play nothing: write the replay as an asciinema
+                    recording (asciicast v2) to stdout
+  --size WxH        the recording's columns and rows (default 80x24)
+  --speed MS        milliseconds per action: 400, 200, 100, 50 or 25
+                    (default 100)
   --report FILE...  play nothing: report on players' runs in history.jsonl
                     and telemetry.jsonl files, in the bot's format
   -h, --help        print this and stop
@@ -472,6 +488,9 @@ fn parse(mut args: impl Iterator<Item = String>) -> Result<Parsed<Options>, Stri
         record: None,
         severity: Severity::Sev4,
         report: Vec::new(),
+        cast: None,
+        size: (80, 24),
+        speed_ms: 100,
     };
     while let Some(arg) = args.next() {
         let mut number = |name: &str| -> Result<u64, String> {
@@ -495,6 +514,15 @@ fn parse(mut args: impl Iterator<Item = String>) -> Result<Parsed<Options>, Stri
                 o.record = Some(args.next().ok_or("--record needs a folder")?.into());
             }
             "--explore" => o.explore = true,
+            "--cast" => o.cast = Some(args.next().ok_or("--cast needs a replay file")?.into()),
+            "--speed" => o.speed_ms = number("--speed")?,
+            "--size" => {
+                let v = args.next().ok_or("--size needs WxH")?;
+                o.size = v
+                    .split_once('x')
+                    .and_then(|(w, h)| Some((w.parse().ok()?, h.parse().ok()?)))
+                    .ok_or(format!("--size: not WxH: {v}"))?;
+            }
             "--report" => {
                 o.report = args.by_ref().map(Into::into).collect();
                 if o.report.is_empty() {
@@ -533,6 +561,9 @@ fn main() -> ExitCode {
             return ExitCode::from(2);
         }
     };
+    if let Some(path) = &options.cast {
+        return cast_file(path, &options);
+    }
     if !options.report.is_empty() {
         return report_files(&options.report);
     }
@@ -544,6 +575,39 @@ fn main() -> ExitCode {
         ExitCode::SUCCESS
     } else {
         ExitCode::FAILURE
+    }
+}
+
+/// Writes the recording of the replay at `path` to stdout.
+fn cast_file(path: &std::path::Path, options: &Options) -> ExitCode {
+    let recorded = std::fs::read_to_string(path)
+        .map_err(|e| e.to_string())
+        .and_then(|text| root_cause_core::Replay::parse(&text).map_err(|e| e.to_string()))
+        .and_then(|replay| {
+            let title = format!(
+                "Root Cause: {}",
+                path.file_stem()
+                    .map_or_else(String::new, |s| s.to_string_lossy().into())
+            );
+            cast::record(
+                replay,
+                &title,
+                cast::CastOptions {
+                    width: options.size.0,
+                    height: options.size.1,
+                    speed_ms: options.speed_ms,
+                },
+            )
+        });
+    match recorded {
+        Ok(text) => {
+            print!("{text}");
+            ExitCode::SUCCESS
+        }
+        Err(e) => {
+            eprintln!("--cast: {}: {e}", path.display());
+            ExitCode::FAILURE
+        }
     }
 }
 
@@ -686,6 +750,13 @@ mod tests {
             [std::path::PathBuf::from("a.jsonl"), "b.jsonl".into()]
         );
         assert!(parse_list(&["--report"]).is_err());
+        let Ok(Parsed::Run(o)) =
+            parse_list(&["--cast", "a.rcr", "--size", "100x30", "--speed", "50"])
+        else {
+            panic!("--cast with a file is a run");
+        };
+        assert_eq!((o.size, o.speed_ms), ((100, 30), 50));
+        assert!(parse_list(&["--size", "100"]).is_err());
     }
 
     #[test]

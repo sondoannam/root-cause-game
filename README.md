@@ -15,6 +15,11 @@ mouse, changeable keys and accessibility options. Waiting for playtests.
 cargo run -p root-cause            # or: cargo run -p root-cause -- --seed KQ3M-7XTA
 ```
 
+A whole run, recorded from one of the bot's replays, is in
+[`docs/media/trailer.cast`](docs/media/trailer.cast): watch it with
+`asciinema play docs/media/trailer.cast`. `root-cause-sim --cast FILE.rcr`
+records any replay the same way.
+
 There are no released builds yet. Once there are, each release will carry
 archives for Linux, macOS and Windows, a Homebrew formula and a Scoop
 manifest, and `cargo install root-cause` will work

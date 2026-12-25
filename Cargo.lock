@@ -2083,7 +2083,9 @@ name = "root-cause-sim"
 version = "0.1.0"
 dependencies = [
  "insta",
+ "ratatui",
  "root-cause-core",
+ "root-cause-ui",
  "serde",
  "serde_json",
 ]

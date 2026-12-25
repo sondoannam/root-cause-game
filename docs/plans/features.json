@@ -649,7 +649,7 @@
         "The cast file is valid asciicast v2 and plays to the replay's end",
         "it is made from a golden replay in CI"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "p7-pixels",

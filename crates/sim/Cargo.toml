@@ -10,6 +10,8 @@ publish.workspace = true
 
 [dependencies]
 root-cause-core.workspace = true
+root-cause-ui.workspace = true
+ratatui = "0.30"
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
 
