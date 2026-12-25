@@ -3,6 +3,13 @@
 One entry per session, newest first, five lines at most: what changed, what was
 verified and how, what is next.
 
+## 2026-12-23: phase 7, light
+
+- `p7-light`: `ui::lamps` lights the close-up per pixel: torch, bugs in
+  sight, stairs, fire; each reaches what it sees (shadowcasting), lamps add.
+  Verified: falloff, shadow, adding, bug light tests; bench 0.6 ms a move.
+  SSH move 10 to 12 KB (smooth falloff). Next: `p7-sprites`.
+
 ## 2026-12-23: phase 7, close-up map
 
 - `p7-closeup-map`: `ui::closeup` paints the board 4x4 pixels a tile with a

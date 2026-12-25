@@ -2158,9 +2158,9 @@ impl GameView<'_> {
 
         let p = self.palette;
         let style = style::layer_style(game.layer());
-        let light = Light::of(game, p.mode).with_glow(style.light, p.stairs);
         let phase = self.effects.map_or(0, |fx| fx.phase(4));
-        let mut canvas = closeup::paint(game, origin, (cols, rows), &light, &style, &p, phase);
+        let lamps = crate::lamps::Lamps::of(game, &p, style.light, phase);
+        let mut canvas = closeup::paint(game, origin, (cols, rows), &lamps, &style, &p, phase);
         let mark = crate::light::to_rgb(p.item).map_or(Rgb::new(1.0, 1.0, 1.0), Rgb::from_bytes);
         for ty in 0..rows {
             for tx in 0..cols {

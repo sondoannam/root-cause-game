@@ -14,6 +14,7 @@ mod fx;
 mod history;
 mod input;
 mod keymap;
+mod lamps;
 mod light;
 mod log;
 mod options;

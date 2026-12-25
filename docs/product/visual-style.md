@@ -55,7 +55,10 @@ and `scripts/gallery` shows the result.
    up in the crafted look with more than 16 colors
    (`crates/ui/src/closeup.rs`). Walls have a lit cap and, with a floor in
    front, a face of code; floors a grain from the seed; every special tile
-   a small picture of its own. In sight is lit, remembered is flat and
+   a small picture of its own. In sight is lit pixel by pixel by lamps that
+   add: the player's torch, each bug in sight, the stairs and fire, each
+   reaching only what it can see, so walls cast shadows
+   (`crates/ui/src/lamps.rs`). Remembered is flat and
    cold, unknown is dark with faint code drifting down. The camera moves
    only when the player nears an edge (a dead zone of a quarter of the
    view). Smaller screens and 16 colors keep a character a tile.

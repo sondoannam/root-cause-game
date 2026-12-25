@@ -181,7 +181,7 @@ impl Light {
 
     /// The glow on `at` by itself, out of 255 a channel: fire, the player's
     /// light and light sources, the strongest in each channel.
-    pub(crate) fn glow_at(&self, at: Pos) -> [i32; 3] {
+    fn glow_at(&self, at: Pos) -> [i32; 3] {
         let scaled = |c: [i32; 3], t: u32| c.map(|v| v * i32::try_from(t).unwrap_or(0) / 256);
         let ring = |table: &[u32], d: i32| {
             usize::try_from(d)
@@ -203,13 +203,6 @@ impl Light {
             }
         }
         glow
-    }
-
-    /// How brightly `at` is lit, from 0 to 1: the player's light in its
-    /// rings, or a fire nearby if that is warmer.
-    #[allow(clippy::cast_precision_loss)]
-    pub(crate) fn brightness(&self, at: Pos) -> f32 {
-        self.level(at).max(self.warmth(at)) as f32 / FULL as f32
     }
 
     fn color(&self, c: [i32; 3]) -> Color {
