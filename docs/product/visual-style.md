@@ -99,6 +99,12 @@ and `scripts/gallery` shows the result.
    everywhere), turning a step four times a second, still over SSH. It
    sits over the name where there is room, else beside it, and the
    incident log shows through around it.
+20. **Short effects are pixels too** close up: whoever is hit flashes white
+   with a red edge, a thrown item flies as its sprite with a two-tile wake,
+   a jump leaves a dotted line and a broken package throws shards. No
+   letter is drawn over the pixel board for an effect.
+21. **A sprite never reads as a letter**: a bug's 4x4 shape is a creature,
+   not its glyph (the letters look keeps the glyphs).
 
 ## Layers
 

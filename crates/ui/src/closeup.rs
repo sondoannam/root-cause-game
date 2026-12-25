@@ -240,9 +240,11 @@ pub fn paint(
                                 }
                             } else {
                                 // Remembered: flat (the tile's own color,
-                                // without its grain) and cold.
+                                // without its grain) and cold; brighter on
+                                // the whole floor, which is for finding
+                                // your way.
                                 let flat = surface(tile, &Here { px: 0, ..here }, &near, &inks).0;
-                                flat.tint(COLD) * 0.85
+                                flat.tint(COLD) * if n < PX { 1.6 } else { 0.85 }
                             }
                         }
                     };

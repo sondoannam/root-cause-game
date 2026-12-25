@@ -3,6 +3,14 @@
 One entry per session, newest first, five lines at most: what changed, what was
 verified and how, what is next.
 
+## 2026-12-24: phase 7, final check
+
+- Audit of every depth close up and on the whole floor. Fixed: hit flashes
+  and throws were invisible close up (drawn as cell styles the pixel board
+  ignored), now pixels; Thundering Herd and Priority Inversion read as `h`
+  and `T`, redrawn; remembered tiles on the whole floor were too dark.
+  Verified: new pixel-effects test, gallery, all checks.
+
 ## 2026-12-23: phase 7, budget
 
 - `p7-budget` done: decision 0008 (move under 16 KB over SSH: 10-12 KB
