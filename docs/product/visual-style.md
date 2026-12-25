@@ -62,6 +62,13 @@ and `scripts/gallery` shows the result.
    cold, unknown is dark with faint code drifting down. The camera moves
    only when the player nears an edge (a dead zone of a quarter of the
    view). Smaller screens and 16 colors keep a character a tile.
+13. **Close up, things are sprites** (`crates/ui/src/sprites.rs`): 4x4 masks
+   in one color each, with a dark outline and a shadow; every bug its own
+   shape, never the player's yellow or the danger red; the player per role
+   in the scheme's color; items low in their tile in the item color; the
+   Root Cause 8x8. A bug from deeper down, or the player about to be hit, is
+   outlined in red; a tile about to be hit has a pulsing red frame. Some
+   bugs bob a pixel when awake.
 
 ## Layers
 

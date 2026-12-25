@@ -122,7 +122,10 @@ One PR per feature, each with gallery pictures before and after.
   as sight; light depends on the turn only, fire flickers. SSH one move
   rose to 10 KB at 80x24 and 12 KB at 120x40: smooth falloff changes every
   lit pixel; `p7-budget` decides whether light goes per tile over SSH)
-- [ ] `p7-sprites`
+- [x] `p7-sprites` (`ui::sprites`; every bug a shape of its own, the
+  player per role in the scheme's color, every item; lamps glow in each
+  bug's color. The browser smoke test checks the board at 27 rows and the
+  player at 22, where the map is a character a tile)
 - [ ] `p7-fields`
 - [ ] `p7-overview`
 - [ ] `p7-panel`

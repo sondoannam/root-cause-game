@@ -698,7 +698,7 @@
         "Look still names everything",
         "Snapshots of a crowded fight"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "p7-fields",

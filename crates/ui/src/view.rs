@@ -2161,6 +2161,7 @@ impl GameView<'_> {
         let phase = self.effects.map_or(0, |fx| fx.phase(4));
         let lamps = crate::lamps::Lamps::of(game, &p, style.light, phase);
         let mut canvas = closeup::paint(game, origin, (cols, rows), &lamps, &style, &p, phase);
+        let sprited = self.stamp_sprites(&mut canvas, drawn, phase);
         let mark = crate::light::to_rgb(p.item).map_or(Rgb::new(1.0, 1.0, 1.0), Rgb::from_bytes);
         for ty in 0..rows {
             for tx in 0..cols {
@@ -2238,6 +2239,13 @@ impl GameView<'_> {
                 if now.symbol() == was.symbol() || now.symbol().trim().is_empty() {
                     continue;
                 }
+                // A sprite already shows what the letter would say.
+                if sprited
+                    .get(&(tx, ty))
+                    .is_some_and(|g| g.contains(&now.symbol()))
+                {
+                    continue;
+                }
                 let cell = &mut buf[(area.x + tx * TILE_COLS + 1, area.y + ty * TILE_ROWS + 1)];
                 let bg = cell.bg;
                 cell.set_symbol(now.symbol())
@@ -2247,6 +2255,134 @@ impl GameView<'_> {
                 }
             }
         }
+    }
+}
+
+impl GameView<'_> {
+    /// Draws the sprites of the close-up: items, the red outline of every
+    /// tile a bug is about to hit, then the bugs and the player. Returns,
+    /// per board tile, the letters the sprites stand for, so they are not
+    /// drawn again on top.
+    #[allow(clippy::cast_sign_loss)]
+    fn stamp_sprites(
+        &self,
+        canvas: &mut crate::pixels::Canvas,
+        drawn: Drawn,
+        phase: u64,
+    ) -> std::collections::HashMap<(u16, u16), Vec<&'static str>> {
+        use crate::closeup::{Edge, stamp};
+        use crate::sprites;
+        let game = self.game;
+        let p = self.palette;
+        let rgb = |c: Color| Rgb::from_bytes(crate::light::to_rgb(c).unwrap_or(style::BACKGROUND));
+        let danger = rgb(p.danger);
+        let mut sprited: std::collections::HashMap<(u16, u16), Vec<&'static str>> =
+            std::collections::HashMap::new();
+        let (cols, rows) = closeup::view_tiles(drawn.area);
+        let tile_of = |at: Pos| {
+            let (tx, ty) = (at.x - drawn.origin.x, at.y - drawn.origin.y);
+            let (Ok(tx), Ok(ty)) = (u16::try_from(tx), u16::try_from(ty)) else {
+                return None;
+            };
+            (tx < cols && ty < rows).then_some((tx, ty))
+        };
+        let px = |(tx, ty): (u16, u16)| (usize::from(tx) * 4, usize::from(ty) * 4);
+        let item = crate::light::to_rgb(p.item).unwrap_or([96, 180, 255]);
+        for (pos, kind) in game.items() {
+            if !game.visible().is_visible(pos) {
+                continue;
+            }
+            if let Some(t) = tile_of(pos) {
+                let s = sprites::of_item(kind, item);
+                stamp(
+                    canvas,
+                    px(t),
+                    &s.rows,
+                    Rgb::from_bytes(s.body),
+                    Edge::Dark,
+                    0,
+                );
+                sprited.entry(t).or_default().push(item_glyph(kind));
+            }
+        }
+        // Attack plans: a pulsing red outline on the tile about to be hit.
+        let player = game.player_pos();
+        let pulse = if phase % 2 == 1 { 1.25 } else { 0.9 };
+        let mut threatened = false;
+        for (id, _) in game.entities() {
+            if !game.shows(id) {
+                continue;
+            }
+            let Some(intent) = game.intent(id) else {
+                continue;
+            };
+            if intent.kind != IntentKind::Attack || !game.visible().is_visible(intent.target) {
+                continue;
+            }
+            if intent.target == player {
+                threatened = true;
+            }
+            if let Some(t) = tile_of(intent.target) {
+                let (x0, y0) = px(t);
+                for i in 0..4 {
+                    for (x, y) in [
+                        (x0 + i, y0),
+                        (x0 + i, y0 + 3),
+                        (x0, y0 + i),
+                        (x0 + 3, y0 + i),
+                    ] {
+                        canvas.set(x, y, danger * pulse);
+                    }
+                }
+                if let Some(g) = marker(IntentKind::Attack) {
+                    sprited.entry(t).or_default().push(g);
+                }
+            }
+        }
+        let bob = phase % 2 == 1;
+        for (id, e) in game.entities() {
+            if !game.shows(id) {
+                continue;
+            }
+            let Some(t) = tile_of(e.pos) else { continue };
+            let mut s = sprites::of_kind(e.kind, game.role());
+            if e.kind == Kind::Player {
+                // The player keeps the scheme's own color.
+                s.body = crate::light::to_rgb(p.player).unwrap_or(s.body);
+            }
+            let edge = if e.kind == Kind::Player && threatened || e.out_of_depth {
+                Edge::Colored(danger)
+            } else if !e.is_present() {
+                Edge::None
+            } else {
+                Edge::Dark
+            };
+            let body = Rgb::from_bytes(s.body) * if e.is_present() { 1.1 } else { 0.35 };
+            let lift = usize::from(bob && s.bobs && !e.asleep);
+            if e.kind == Kind::RootCause {
+                let (x0, y0) = px(t);
+                let rows: Vec<&str> = sprites::ROOT_CAUSE.to_vec();
+                stamp(
+                    canvas,
+                    (x0.saturating_sub(2), y0.saturating_sub(2)),
+                    &rows,
+                    Rgb::from_bytes(sprites::ROOT_CAUSE_BODY) * 1.1,
+                    edge,
+                    0,
+                );
+            } else {
+                stamp(canvas, px(t), &s.rows, body, edge, lift);
+            }
+            sprited
+                .entry(t)
+                .or_default()
+                .push(if e.kind == Kind::Player {
+                    "@"
+                } else {
+                    glyph_of(e.kind)
+                });
+        }
+        sprited
     }
 }
 
@@ -2701,14 +2837,23 @@ mod tests {
         game.put_bug(Kind::RaceCondition, at, true);
         game.apply(Action::Wait);
         let palette = Palette::new(ColorMode::TrueColor);
-        let wide = draw(&game, 100, 30);
+        // On the map a character a tile; the sidebar draws the same glyph
+        // in the bug color.
+        let wide = draw(&game, 79, 30);
         let buf = wide.backend().buffer();
-        // On the map; the sidebar draws the same glyph in the bug color.
         assert!(buf.content.iter().any(|c| {
             c.symbol() == glyph_of(Kind::RaceCondition)
                 && c.fg == palette.danger
                 && c.modifier.contains(Modifier::UNDERLINED)
         }));
+        // Close up, its sprite is outlined in the danger color.
+        let close = draw(&game, 100, 30);
+        let map = map_area(Rect::new(0, 0, 100, 30));
+        let buf = close.backend().buffer();
+        let outlined = (map.top()..map.bottom())
+            .flat_map(|y| (map.left()..map.right()).map(move |x| (x, y)))
+            .any(|cell| buf[cell].fg == palette.danger || buf[cell].bg == palette.danger);
+        assert!(outlined, "a red outline on the board");
         // A long name keeps the whole mark in the sidebar.
         let text = rows(&wide).join("\n");
         assert!(text.contains("Race Condition"), "{text}");
@@ -2781,6 +2926,61 @@ mod tests {
         let narrow = rows(&draw(&game, 60, 20)).join("\n");
         assert!(!narrow.contains("In sight"));
         assert!(narrow.contains('O') && narrow.contains('+'), "{narrow}");
+    }
+
+    /// Feature p7-sprites: on the close-up a crowd of bugs are sprites, not
+    /// letters, each in its own color, and `;` look still names them.
+    #[test]
+    fn a_crowded_fight_is_drawn_as_sprites() {
+        let mut game = Game::sandbox(42).unwrap();
+        let me = game.player_pos();
+        let kinds = [
+            Kind::NullPointer,
+            Kind::MemoryLeak,
+            Kind::Daemon,
+            Kind::Timeout,
+        ];
+        let spots: Vec<Pos> = Dir::ALL
+            .iter()
+            .map(|d| me.step(*d))
+            .filter(|p| game.map().tile(*p).is_walkable())
+            .take(kinds.len())
+            .collect();
+        assert_eq!(spots.len(), kinds.len(), "room round the player");
+        for (kind, at) in kinds.iter().zip(&spots) {
+            game.put_bug(*kind, *at, false);
+        }
+        let screen = draw(&game, 100, 30);
+        assert_snapshot!("crowded_fight_closeup", screen.backend());
+        let buf = screen.backend().buffer();
+        let map = map_area(Rect::new(0, 0, 100, 30));
+        let mut colors = std::collections::HashSet::new();
+        for y in map.top()..map.bottom() {
+            for x in map.left()..map.right() {
+                let cell = &buf[(x, y)];
+                assert!(
+                    !["N", "M", "E", "T"].contains(&cell.symbol()),
+                    "a letter at {x},{y}"
+                );
+                colors.insert(cell.fg);
+                colors.insert(cell.bg);
+            }
+        }
+        for kind in kinds {
+            let [r, g, b] = crate::sprites::of_kind(kind, None).body;
+            let near = |c: &Color| {
+                matches!(c, Color::Rgb(cr, cg, cb)
+                    if cr.abs_diff(r) < 40 && cg.abs_diff(g) < 40 && cb.abs_diff(b) < 40)
+            };
+            assert!(colors.iter().any(near), "{kind:?} is drawn in its color");
+        }
+        for (kind, at) in kinds.iter().zip(&spots) {
+            let said = describe_tile(&game, *at);
+            assert!(
+                said.replace(' ', "").contains(type_name(*kind)),
+                "{kind:?}: {said}"
+            );
+        }
     }
 
     #[test]

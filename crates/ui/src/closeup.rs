@@ -432,6 +432,83 @@ fn fields(game: &Game, h: &Here, c: Rgb, inks: &Inks) -> Rgb {
     c
 }
 
+/// How a sprite's edge is drawn.
+#[derive(Clone, Copy, Debug)]
+pub enum Edge {
+    /// A dark outline, so it reads on any floor.
+    Dark,
+    /// An outline in this color (danger, for a bug from deeper down or a
+    /// player about to be hit).
+    Colored(Rgb),
+    /// No outline and no shadow: a faint thing, not quite there.
+    None,
+}
+
+/// Draws the mask `rows` (see `crate::sprites`) with its top left pixel at
+/// `(x0, y0)`, lifted `lift` pixels: a shadow under it, an outline round it,
+/// then the body in `body`. Pixels off the canvas are skipped.
+#[allow(clippy::cast_possible_wrap, clippy::cast_sign_loss)]
+pub fn stamp(
+    canvas: &mut Canvas,
+    (x0, y0): (usize, usize),
+    rows: &[&str],
+    body: Rgb,
+    edge: Edge,
+    lift: usize,
+) {
+    let n = rows.len() as isize;
+    let solid = |r: isize, c: isize| {
+        (0..n).contains(&r)
+            && rows[r as usize]
+                .as_bytes()
+                .get(c as usize)
+                .is_some_and(|ch| *ch != b'.')
+            && c >= 0
+    };
+    let at = |r: isize, c: isize| -> Option<(usize, usize)> {
+        let (x, y) = (x0 as isize + c, y0 as isize + r - lift as isize);
+        (x >= 0 && y >= 0).then_some((x as usize, y as usize))
+    };
+    if !matches!(edge, Edge::None) {
+        // A shadow on the ground under the feet.
+        for c in 0..n {
+            let (x, y) = (x0 + c as usize, y0 + n as usize - 1);
+            canvas.set(x, y, canvas.get(x, y) * 0.55);
+        }
+        for r in -1..=n {
+            for c in -1..=n {
+                if solid(r, c) {
+                    continue;
+                }
+                let near = [(0, 1), (0, -1), (1, 0), (-1, 0)]
+                    .iter()
+                    .any(|(dr, dc)| solid(r + dr, c + dc));
+                // The outline stays inside the sprite's own square.
+                if near
+                    && (0..n).contains(&r)
+                    && (0..n).contains(&c)
+                    && let Some((x, y)) = at(r, c)
+                {
+                    let c = match edge {
+                        Edge::Colored(color) => color,
+                        _ => canvas.get(x, y) * 0.3,
+                    };
+                    canvas.set(x, y, c);
+                }
+            }
+        }
+    }
+    for (r, row) in rows.iter().enumerate() {
+        for (c, ch) in row.bytes().enumerate() {
+            if let (Some(ink), Some((x, y))) =
+                (crate::sprites::ink(ch, body), at(r as isize, c as isize))
+            {
+                canvas.set(x, y, ink);
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
