@@ -40,10 +40,12 @@ only (an HTML page, the wasm and its JavaScript glue) and loads from any
 folder, so any static host works. It keeps keys, options, runs and summaries
 in the browser's own storage.
 
-To put it on GitHub Pages (the proposed host): unzip the archive into a
-branch or folder that Pages serves, or have a Pages workflow upload it with
-`actions/upload-pages-artifact`. Enabling Pages and choosing the address are
-the owner's call.
+To put it on GitHub Pages (the proposed host): the zip holds one folder,
+`root-cause-vX.Y.Z-web/`, and Pages must serve that folder's contents, so
+that `index.html` sits at the site's root. Copy what is inside it into a
+branch or folder that Pages serves, or point a Pages workflow's
+`actions/upload-pages-artifact` `path` at the unzipped folder. Enabling Pages
+and choosing the address are the owner's call.
 
 ## Package managers and crates.io
 
@@ -52,7 +54,16 @@ formula: macOS and Linux, arm64 and x86_64) and `root-cause.json` (a Scoop
 manifest for Windows) with `scripts/package-managers.py`, and checks them
 with `brew style`, `brew audit --strict` and Scoop's JSON schema. Both go
 into the draft release; putting them in a tap or a bucket is the owner's
-call.
+call. Homebrew 6 only loads formulae from taps the user trusts, so the
+install line to share is the fully named one, `brew install
+OWNER/tap/root-cause`, which trusts that one formula and nothing else in the
+tap.
+
+Before the draft is made, `scripts/check-release-files.py` checks that the
+release folder holds exactly the expected files (five archives, the web
+archive, `SHA256SUMS` with matching sums, the formula and the manifest), in
+the `packages` job and again in the job that makes the draft. Each job
+checks out the code without keeping git credentials.
 
 Four crates are published, in this order: `root-cause-core`,
 `root-cause-ui`, `root-cause` (the terminal game, so
@@ -62,12 +73,20 @@ on every pull request, which packages and builds all four as one set.
 
 ## Steps for a release
 
-1. Set `version` in the root `Cargo.toml`, run `cargo build` so `Cargo.lock`
-   follows, and merge that.
+1. Set `version` under `[workspace.package]` in the root `Cargo.toml`, and
+   the `version` of `root-cause-core` and `root-cause-ui` under
+   `[workspace.dependencies]` to the same value (a 0.2.0 crate does not meet
+   a `0.1.0` requirement). Run `cargo build` so `Cargo.lock` follows, and
+   merge that.
 2. The owner pushes the tag for that version, `vX.Y.Z` with the version
    from step 1: `git tag vX.Y.Z && git push origin vX.Y.Z`. A test tag first
    (`vX.Y.Z-test.1`) runs everything except the release; delete it after.
 3. The owner reads the draft release, edits its notes and publishes it.
+   Before publishing: the run that made the draft passed every job; the
+   draft has 9 files (five archives, the web zip, `SHA256SUMS`,
+   `root-cause.rb`, `root-cause.json`); and the tag still points at the
+   commit that run built (`git rev-parse vX.Y.Z^{commit}` matches the run's
+   commit).
 4. If the owner wants them: the web archive onto a host; `cargo publish --workspace` from the tagged
    commit; the formula into a tap (`homebrew-tap/Formula/`); the manifest
    into a Scoop bucket.
