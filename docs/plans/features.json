@@ -759,6 +759,99 @@
         "The bench fails over the limits in decision 0008"
       ],
       "passes": true
+    },
+    {
+      "id": "p8-fx-kit",
+      "phase": 8,
+      "priority": 1,
+      "description": "Board-wide passes for the close-up: tint and desaturate, row shifts, color channel split, falling pixels, sparse particles, a wave front; fixed clock, cosmetic stream, SSH and still forms",
+      "verify": [
+        "Pass tests with a fixed clock: same input, same cells",
+        "Still motion gives the still form",
+        "Bench reports bytes a frame for each pass at 80x24 and 120x40"
+      ],
+      "passes": false
+    },
+    {
+      "id": "p8-death",
+      "phase": 8,
+      "priority": 2,
+      "description": "Death as a kernel panic: freeze and color split, rows slip while memory garbage flickers, the board shatters and falls, the panic screen types its stack trace over the shards",
+      "verify": [
+        "Effect tests with a fixed clock",
+        "Any key skips to the finished panic screen",
+        "Still motion and SSH go straight to the panic screen",
+        "Replay and score unchanged",
+        "Gallery frames of each stage"
+      ],
+      "passes": false
+    },
+    {
+      "id": "p8-win",
+      "phase": 8,
+      "priority": 3,
+      "description": "Winning as a green build: the Root Cause rises apart in green pixels, a green wave sweeps the floor, a build/test/lint/deploy pipeline ticks green while checks fall, then exit 0",
+      "verify": [
+        "Effect tests with a fixed clock",
+        "Any key skips",
+        "Still motion: one green frame, then exit 0",
+        "Over SSH: pipeline strip and exit 0 without the wave",
+        "Gallery frames"
+      ],
+      "passes": false
+    },
+    {
+      "id": "p8-skills",
+      "phase": 8,
+      "priority": 4,
+      "description": "An effect per role skill: Rollback rewinds like tape, Query's ring outlines every bug through walls, Hot Reload flies both sprites across, Retry's sparks and orange echo with a pixel x2",
+      "verify": [
+        "Effect tests per skill with a fixed clock",
+        "Still form for each skill",
+        "No board-wide tint over SSH",
+        "Each under decision 0008's effect limits in the bench"
+      ],
+      "passes": false
+    },
+    {
+      "id": "p8-boss",
+      "phase": 8,
+      "priority": 5,
+      "description": "The Root Cause's floor: roots grow each turn along the floor and block nothing, a heartbeat lights them and pulses the screen's edge, exposed turns dry the roots and outline the boss",
+      "verify": [
+        "Roots depend on seed and turn only, same on every surface",
+        "Roots never change what is walkable",
+        "Still motion keeps roots without the heartbeat",
+        "Over SSH the heartbeat lights roots only, every three seconds",
+        "Snapshots"
+      ],
+      "passes": false
+    },
+    {
+      "id": "p8-atmosphere",
+      "phase": 8,
+      "priority": 6,
+      "description": "Air in the light: dust motes drift and twinkle where fire or a torch lights the floor, air above fire ripples, embers rise; nothing moves in the dark",
+      "verify": [
+        "Effect tests with a fixed clock",
+        "Off under still motion and over SSH",
+        "Idle second with fire stays within decision 0008 over SSH",
+        "CPU within 4 ms a frame locally"
+      ],
+      "passes": false
+    },
+    {
+      "id": "p8-roles",
+      "phase": 8,
+      "priority": 7,
+      "description": "The role picker with a 24x24 pixel portrait of the chosen role with its own idle, and a looping preview of its skill",
+      "verify": [
+        "Snapshots with each role chosen",
+        "Still motion: portrait and one preview frame",
+        "Over SSH: still portrait, preview at 10 frames a second",
+        "Letters and plain looks keep today's picker"
+      ],
+      "passes": false
     }
   ]
 }
