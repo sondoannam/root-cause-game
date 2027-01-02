@@ -11,7 +11,7 @@
 
 use crate::options::Speed;
 use root_cause_core::rng::{GameRng, Stream};
-use root_cause_core::{Dir, Event, Game, ItemKind, Kind, Pos};
+use root_cause_core::{Dir, Event, Game, ItemKind, Kind, Pos, Role};
 
 /// How often a surface may draw a new animation frame (decision 0007).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -170,6 +170,41 @@ pub enum Effect {
         /// The still form.
         still: bool,
     },
+    /// Rollback: the player rewound from `from` to `to`, back to the HP they
+    /// had then; the board turns to tape, ghosts slide back and the HP
+    /// counts back from `hp`, what the player had before.
+    Rewind {
+        /// Where the player stood.
+        from: Pos,
+        /// Where the rewind put them.
+        to: Pos,
+        /// Their HP before the rewind.
+        hp: i32,
+    },
+    /// Query: a ring runs out from `at` through the walls and outlines
+    /// every bug on the depth.
+    Scan {
+        /// Where it starts: the player.
+        at: Pos,
+    },
+    /// Hot Reload: the player at `from` and the `bug` at `to` swap places,
+    /// their pixels flying across.
+    Swap {
+        /// Where the player stood.
+        from: Pos,
+        /// Where the bug stood, where the player is now.
+        to: Pos,
+        /// The bug.
+        bug: Kind,
+    },
+    /// Retry: the player's blow on `at` lands a second time, an echo from
+    /// `from`.
+    Echo {
+        /// Where the player stands.
+        from: Pos,
+        /// The target's tile.
+        at: Pos,
+    },
     /// A card naming the layer the player just reached, over the map for a
     /// moment. Any key takes it away, like every effect.
     DepthCard {
@@ -189,6 +224,10 @@ impl Effect {
             Self::Dissolve { .. } => DISSOLVE_FRAMES,
             Self::DepthCard { .. } => DEPTH_CARD_FRAMES,
             Self::Panic { .. } => PANIC_FRAMES,
+            Self::Rewind { .. } => crate::skillfx::REWIND_FRAMES,
+            Self::Scan { .. } => crate::skillfx::SCAN_FRAMES,
+            Self::Swap { .. } => crate::skillfx::SWAP_FRAMES,
+            Self::Echo { .. } => crate::skillfx::ECHO_FRAMES,
             Self::Build { still: false, .. } => BUILD_FRAMES,
             Self::Build { still: true, .. } => BUILD_STILL_FRAMES,
             Self::Flight { from, to, .. } => {
@@ -269,6 +308,9 @@ pub struct Effects {
     cosmetic: GameRng,
     seed: u64,
     speed: Speed,
+    /// The player's HP before the action being recorded, for Rollback's
+    /// count back.
+    hp_before: i32,
 }
 
 impl Default for Effects {
@@ -290,6 +332,7 @@ impl Effects {
             cosmetic: GameRng::new(0, Stream::Cosmetic),
             seed: 0,
             speed: Speed::Normal,
+            hp_before: 0,
         }
     }
 
@@ -369,6 +412,18 @@ impl Effects {
                         started: None,
                         delay,
                     });
+                }
+            }
+            // Rollback's ring, Hot Reload's flash and Retry's "x2" stay,
+            // still, until the next key, like a hit's mark.
+            Motion::Still
+                if matches!(
+                    effect,
+                    Effect::Rewind { .. } | Effect::Swap { .. } | Effect::Echo { .. }
+                ) =>
+            {
+                if !self.held.contains(&effect) {
+                    self.held.push(effect);
                 }
             }
             Motion::Still => {
@@ -486,6 +541,71 @@ impl Effects {
         mix(self.seed ^ phase, tile).is_multiple_of(4)
     }
 
+    /// The effects of a role's skill in `events`, and Retry's second blow.
+    fn record_skill(&mut self, game: &Game, events: &[Event], delay: u64) {
+        let player = game.player();
+        let me = game.player_pos();
+        let moved = events.iter().find_map(|e| match *e {
+            Event::Moved { entity, from, to } if entity == player => Some((from, to)),
+            _ => None,
+        });
+        for event in events {
+            let Event::Skilled { role } = *event else {
+                continue;
+            };
+            match (role, moved) {
+                (Role::Sre, Some((from, to))) => self.push_after(
+                    Effect::Rewind {
+                        from,
+                        to,
+                        hp: self.hp_before,
+                    },
+                    delay,
+                ),
+                (Role::Data, _) => self.push_after(Effect::Scan { at: me }, delay),
+                (Role::Frontend, Some((from, to))) => {
+                    // The bug is the one moved the other way (it may have
+                    // walked on since).
+                    let bug = events.iter().find_map(|e| match *e {
+                        Event::Moved {
+                            entity,
+                            from: f,
+                            to: t,
+                        } if entity != player && f == to && t == from => {
+                            game.entity(entity).map(|e| e.kind)
+                        }
+                        _ => None,
+                    });
+                    if let Some(bug) = bug {
+                        self.push_after(Effect::Swap { from, to, bug }, delay);
+                    }
+                }
+                _ => {}
+            }
+        }
+        // Retry: the same target hit twice by the player in one action.
+        let hits: Vec<Pos> = events
+            .iter()
+            .filter_map(|e| match *e {
+                Event::Attacked { attacker, at, .. } if attacker == player => Some(at),
+                _ => None,
+            })
+            .collect();
+        if let Some(at) = hits
+            .iter()
+            .enumerate()
+            .find_map(|(i, a)| hits[i + 1..].contains(a).then_some(*a))
+        {
+            self.push_after(Effect::Echo { from: me, at }, delay);
+        }
+    }
+
+    /// The player's HP before the next action, so Rollback can count back
+    /// from it.
+    pub const fn note_hp(&mut self, hp: i32) {
+        self.hp_before = hp;
+    }
+
     /// Turns what an action did into effects. Only what the player could
     /// see gets one. When the player threw something, the rest waits until
     /// it lands.
@@ -515,6 +635,7 @@ impl Effects {
             self.push(effect);
             effect.frames()
         });
+        self.record_skill(game, events, delay);
         for event in events {
             match *event {
                 Event::Attacked { target, at, .. } => {
@@ -676,6 +797,112 @@ mod tests {
         );
         let (_, still) = ended(FrameRate::LOCAL, Motion::Still);
         assert!(matches!(still, Some(Effect::Build { still: true, .. })));
+    }
+
+    /// Feature p8-skills: each skill's events start its effect, on a fixed
+    /// clock, and each has a still form.
+    #[test]
+    fn each_skill_starts_its_effect() {
+        // A bug in sight a few tiles off, swapped with by Hot Reload.
+        let (game, events, me, bug, kind) = (0..50)
+            .find_map(|seed| {
+                let mut game = Game::new_run_as(seed, Role::Frontend);
+                let me = game.player_pos();
+                let at = [Pos::new(me.x + 3, me.y), Pos::new(me.x - 3, me.y)]
+                    .into_iter()
+                    .find(|p| game.map().tile(*p).is_walkable() && game.visible().is_visible(*p))?;
+                game.put_bug(Kind::Heisenbug, at, false);
+                let events = game.apply(root_cause_core::Action::Skill { at: Some(at) });
+                events
+                    .contains(&Event::Skilled {
+                        role: Role::Frontend,
+                    })
+                    .then_some((game, events, me, at, Kind::Heisenbug))
+            })
+            .expect("a run with room for a bug in sight");
+        let recorded = |game: &Game, events: &[Event], motion: Motion| {
+            let mut fx = Effects::new(FrameRate::LOCAL);
+            fx.set_motion(motion);
+            fx.note_hp(3);
+            fx.record(game, events);
+            fx.tick(0);
+            fx.tick(100);
+            fx.active().collect::<Vec<_>>()
+        };
+        // Hot Reload: the player and the bug trade places.
+        assert_eq!(
+            recorded(&game, &events, Motion::Full),
+            vec![(
+                Effect::Swap {
+                    from: me,
+                    to: bug,
+                    bug: kind
+                },
+                3
+            )]
+        );
+        assert_eq!(
+            recorded(&game, &events, Motion::Still),
+            vec![(
+                Effect::Swap {
+                    from: me,
+                    to: bug,
+                    bug: kind
+                },
+                0
+            )],
+            "still: the flash, held"
+        );
+        let now = game.player_pos();
+        let back = Pos::new(now.x - 3, now.y);
+        let sre = [
+            Event::Moved {
+                entity: game.player(),
+                from: back,
+                to: now,
+            },
+            Event::Skilled { role: Role::Sre },
+        ];
+        assert_eq!(
+            recorded(&game, &sre, Motion::Full),
+            vec![(
+                Effect::Rewind {
+                    from: back,
+                    to: now,
+                    hp: 3
+                },
+                3
+            )],
+            "from the HP before the action"
+        );
+        let data = [Event::Skilled { role: Role::Data }];
+        assert_eq!(
+            recorded(&game, &data, Motion::Full),
+            vec![(Effect::Scan { at: now }, 3)]
+        );
+        assert_eq!(
+            recorded(&game, &data, Motion::Still),
+            vec![],
+            "still: the outlines alone"
+        );
+        // Retry: the same tile hit twice by the player in one action.
+        let blow = Event::Attacked {
+            attacker: game.player(),
+            attacker_kind: Kind::Player,
+            target: game.player(),
+            target_kind: Kind::NullPointer,
+            damage: 1,
+            at: bug,
+        };
+        let once = recorded(&game, &[blow], Motion::Full);
+        assert!(once.iter().all(|(e, _)| !matches!(e, Effect::Echo { .. })));
+        let twice = recorded(&game, &[blow, blow], Motion::Full);
+        assert!(twice.contains(&(Effect::Echo { from: now, at: bug }, 3)));
+        let still = recorded(&game, &[blow, blow], Motion::Still);
+        assert!(
+            still.contains(&(Effect::Echo { from: now, at: bug }, 0)),
+            "the x2, held"
+        );
     }
 
     #[test]

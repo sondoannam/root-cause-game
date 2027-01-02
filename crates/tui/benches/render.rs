@@ -473,6 +473,36 @@ fn budget(sizes: &[(u16, u16)]) -> Worst {
         effect("sweep into a new depth", descended, &|p| {
             p.effects_mut().push(Effect::DepthCard { depth: 2 });
         });
+        // The role skills (feature p8-skills), in their SSH forms.
+        let near = |p: &Play, dx: i32| {
+            let me = p.game().player_pos();
+            (me, root_cause_core::Pos::new(me.x + dx, me.y))
+        };
+        effect("rollback", Play::new(42), &|p| {
+            let (me, back) = near(p, -3);
+            let hp = p.game().player_hp().0 - 4;
+            p.effects_mut().push(Effect::Rewind {
+                from: back,
+                to: me,
+                hp,
+            });
+        });
+        effect("query", Play::new(42), &|p| {
+            let at = p.game().player_pos();
+            p.effects_mut().push(Effect::Scan { at });
+        });
+        effect("hot reload", Play::new(42), &|p| {
+            let (me, there) = near(p, 3);
+            p.effects_mut().push(Effect::Swap {
+                from: there,
+                to: me,
+                bug: root_cause_core::Kind::Heisenbug,
+            });
+        });
+        effect("retry", Play::new(42), &|p| {
+            let (from, at) = near(p, 1);
+            p.effects_mut().push(Effect::Echo { from, at });
+        });
         println!("  {w}x{h} {:<30} {moved:>6} bytes", "one move");
         worst.moved = worst.moved.max(moved);
         // Idle: a second at rest with fire, water and fog in sight, which

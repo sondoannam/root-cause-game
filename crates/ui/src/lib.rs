@@ -24,6 +24,7 @@ mod palette;
 pub mod passes;
 pub mod pixels;
 mod play;
+mod skillfx;
 mod sprites;
 pub mod style;
 mod telemetry;

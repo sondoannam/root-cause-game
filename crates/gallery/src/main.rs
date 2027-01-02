@@ -165,6 +165,13 @@ fn scenes() -> Vec<(&'static str, Scene)> {
             play.effects_mut().skip();
             Some(Shot::Play(Box::new(play)))
         }),
+        ("39-hot-reload", || skill('1', 4)),
+        ("3a-retry-armed", || skill('2', 0)),
+        ("3b-retry-echo", || skill('2', 3)),
+        ("3c-rollback", || skill('3', 4)),
+        ("3d-rollback-ring", || skill('3', 12)),
+        ("3e-query", || skill('4', 8)),
+        ("3f-query-after", || skill('4', 40)),
         ("40-keys", || {
             let mut play = start(7, '1', 1);
             play.key(Key::Char('?'), || 0);
@@ -354,6 +361,121 @@ fn panic_at(frame: u64) -> Option<Shot> {
     play.tick(0);
     play.tick(frame * 1000 / 30 + 10);
     Some(Shot::Play(Box::new(play)))
+}
+
+/// A role's skill on `frame` of its effect (feature `p8-skills`): Hot
+/// Reload onto the nearest bug, Retry's second blow (frame 0: armed, before
+/// it), Rollback after a few hurt steps, Query at the top of a depth.
+fn skill(role: char, frame: u64) -> Option<Shot> {
+    for seed in 0..40 {
+        let mut play = start(300 + seed, role, 2);
+        // Walk until the skill has something to do.
+        let ready = match role {
+            '1' => (0..60).any(|_| {
+                if let Some(at) = bug_in_sight(play.game())
+                    && at.chebyshev(play.game().player_pos()) > 1
+                {
+                    return true;
+                }
+                play.handle(Command::Explore, || 0);
+                false
+            }),
+            '2' => {
+                act(&mut play, Action::Skill { at: None });
+                (0..80).any(|_| {
+                    let me = play.game().player_pos();
+                    match bug_in_sight(play.game()) {
+                        Some(at) if at.chebyshev(me) == 1 => true,
+                        Some(at) => {
+                            let action =
+                                step(play.game(), me, at).map_or(Action::Wait, Action::Move);
+                            act(&mut play, action);
+                            false
+                        }
+                        None => {
+                            play.handle(Command::Explore, || 0);
+                            false
+                        }
+                    }
+                }) && play.game().retry_armed()
+            }
+            '3' => {
+                // A few steps, then a hit or two to take back.
+                let mut steps = 0;
+                (0..80).any(|_| {
+                    if play.game().is_over() {
+                        return false;
+                    }
+                    let (hp, max) = play.game().player_hp();
+                    if steps >= 4 && hp < max {
+                        // Then three steps away, to take back.
+                        let away = Dir::ALL.into_iter().find(|d| {
+                            let mut at = play.game().player_pos();
+                            (0..3).all(|_| {
+                                at = at.step(*d);
+                                play.game().map().tile(at).is_walkable()
+                                    && play.game().entities().all(|(_, e)| e.pos != at)
+                            })
+                        });
+                        let Some(d) = away else { return false };
+                        for _ in 0..3 {
+                            act(&mut play, Action::Move(d));
+                        }
+                        return !play.game().is_over();
+                    }
+                    let me = play.game().player_pos();
+                    let action = bug_in_sight(play.game())
+                        .and_then(|at| step(play.game(), me, at))
+                        .map_or(Action::Wait, Action::Move);
+                    if action == Action::Wait {
+                        play.handle(Command::Explore, || 0);
+                    } else {
+                        act(&mut play, action);
+                    }
+                    steps += 1;
+                    false
+                })
+            }
+            _ => true,
+        };
+        if !ready || play.game().is_over() {
+            continue;
+        }
+        // The walk ran still; the skill plays in full.
+        play.set_options(Options::default());
+        play.effects_mut().skip();
+        let action = match role {
+            '1' => Action::Skill {
+                at: bug_in_sight(play.game()),
+            },
+            '2' => {
+                let me = play.game().player_pos();
+                let at = bug_in_sight(play.game())?;
+                if frame == 0 {
+                    play.tick(0);
+                    return Some(Shot::Play(Box::new(play)));
+                }
+                Action::Move(step(play.game(), me, at)?)
+            }
+            _ => Action::Skill { at: None },
+        };
+        act(&mut play, action);
+        // Keep the seed whose skill shows best: a second blow that landed,
+        // a rewind over a few tiles.
+        let shows = play.effects_mut().active().any(|(effect, _)| match effect {
+            Effect::Echo { .. } | Effect::Scan { .. } => true,
+            Effect::Swap { from, to, .. } => from.chebyshev(to) <= 6,
+            Effect::Rewind { from, to, .. } => from.chebyshev(to) >= 2,
+            _ => false,
+        });
+        if !shows {
+            continue;
+        }
+        play.tick(0);
+        play.tick(frame * 1000 / 30 + 10);
+        return Some(Shot::Play(Box::new(play)));
+    }
+    None
 }
 
 /// The win's green build on `frame` (feature `p8-win`), rising from where

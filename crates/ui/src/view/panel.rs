@@ -154,6 +154,26 @@ impl GameView<'_> {
     }
 
     /// The crafted side panel in `area`.
+    /// The HP the panel shows while Rollback runs: from what the player had
+    /// before it to what they have now, a step a frame; None when no
+    /// rewind runs or it has nothing to count.
+    fn rewinding_hp(&self) -> Option<i32> {
+        let effects = self
+            .effects
+            .filter(|fx| fx.motion() != crate::fx::Motion::Still)?;
+        let now = self.game.player_hp().0;
+        effects.active().find_map(|(effect, frame)| match effect {
+            crate::fx::Effect::Rewind { hp, .. } if hp != now => {
+                let count = crate::skillfx::REWIND_FRAMES * 2 / 3;
+                let frame = i64::try_from(frame.min(count)).unwrap_or(0);
+                let count = i64::try_from(count).unwrap_or(1);
+                let (hp, now) = (i64::from(hp), i64::from(now));
+                i32::try_from(hp + (now - hp) * frame / count).ok()
+            }
+            _ => None,
+        })
+    }
+
     pub(super) fn render_panel(&self, area: Rect, buf: &mut Buffer, pixels: bool) {
         if area.width < 8 || area.height < 4 {
             return;
@@ -186,6 +206,8 @@ impl GameView<'_> {
 
         // Health, spelled out as well as colored (pillar 4).
         let (hp, max_hp) = game.player_hp();
+        // Rollback counts the HP back to what it was (feature p8-skills).
+        let hp = self.rewinding_hp().unwrap_or(hp);
         let (color, word) = if hp * 4 <= max_hp {
             (p.danger, " LOW")
         } else if hp * 2 <= max_hp {
