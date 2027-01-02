@@ -785,17 +785,15 @@ impl<'a> GameView<'a> {
         }
     }
 
-    /// The panic that ends a run, if one is playing: its seed and frame.
-    fn panic_frame(&self) -> Option<(u64, u64)> {
+    /// The effect that ends a run, the panic or the build, if one is
+    /// playing, and its frame.
+    fn ending_frame(&self) -> Option<(Effect, u64)> {
         if !self.game.is_over() {
             return None;
         }
         self.effects?
             .active()
-            .find_map(|(effect, frame)| match effect {
-                Effect::Panic { seed } => Some((u64::from(seed), frame)),
-                _ => None,
-            })
+            .find(|(effect, _)| matches!(effect, Effect::Panic { .. } | Effect::Build { .. }))
     }
 
     /// The end of a run: a stack trace of how the player died, or the exit
@@ -1756,8 +1754,9 @@ impl GameView<'_> {
                 | Effect::Trail { .. }
                 | Effect::Burst { .. }
                     if pixels => {}
-                // The panic is drawn on the pixel board or not at all.
-                Effect::Dissolve { .. } | Effect::Panic { .. } => {}
+                // The ends of a run are drawn on the pixel board or not at
+                // all.
+                Effect::Dissolve { .. } | Effect::Panic { .. } | Effect::Build { .. } => {}
                 Effect::DepthCard { depth } => {
                     if p.crafted {
                         // The new map sweeps in from the left, then the
@@ -2185,6 +2184,49 @@ impl GameView<'_> {
         })
     }
 
+    /// The green build's pipeline across the top of the board, each stage
+    /// ticking green in turn, and the checks falling once it ticks; over
+    /// SSH (`light`) the strip alone.
+    fn render_pipeline(&self, frame: u64, seed: u64, light: bool, board: Rect, buf: &mut Buffer) {
+        let p = self.palette;
+        let done = crate::ending::ticked(frame, light);
+        let mut spans = vec![Span::raw(" ")];
+        for (i, stage) in crate::ending::PIPELINE.iter().enumerate() {
+            if i > 0 {
+                spans.push(Span::raw(" \u{2500}\u{2500} "));
+            }
+            let mark = if i < done { "\u{2713}" } else { "\u{25cb}" };
+            spans.push(Span::raw(format!("{stage} {mark}")));
+        }
+        spans.push(Span::raw(" "));
+        let line = Line::from(spans);
+        let width = u16::try_from(line.width()).unwrap_or(u16::MAX);
+        if width + 2 <= board.width && board.height > 2 {
+            let x = board.x + (board.width - width) / 2;
+            let strip = Rect::new(x, board.y + 1, width, 1);
+            let style = if done == crate::ending::PIPELINE.len() {
+                Style::new()
+                    .fg(Color::Black)
+                    .bg(p.stairs)
+                    .add_modifier(Modifier::BOLD)
+            } else {
+                Style::new()
+                    .fg(p.stairs)
+                    .bg(Color::Black)
+                    .add_modifier(Modifier::BOLD)
+            };
+            line.style(style).render(strip, buf);
+        }
+        if light {
+            return;
+        }
+        for (x, y) in crate::ending::checks(frame, seed, board.width, board.height) {
+            buf[(board.x + x, board.y + y)]
+                .set_symbol("\u{2713}")
+                .set_style(Style::new().fg(p.stairs).add_modifier(Modifier::BOLD));
+        }
+    }
+
     /// The diff's margin while the old floor melts away: a hunk header on
     /// the board's top row, then `-` on each row still the old floor and
     /// `+` on each row the new floor has reached (`rows`, per pixel column).
@@ -2413,7 +2455,15 @@ impl GameView<'_> {
                 _ => {}
             }
         }
-        let panic = self.panic_frame().filter(|_| !slow);
+        let ending = self.ending_frame();
+        let panic = ending.and_then(|(effect, frame)| match effect {
+            Effect::Panic { seed } if !slow => Some((u64::from(seed), frame)),
+            _ => None,
+        });
+        let build = ending.and_then(|(effect, frame)| match effect {
+            Effect::Build { at, seed, still } => Some((at, u64::from(seed), still, frame)),
+            _ => None,
+        });
         let mark = crate::light::to_rgb(p.item).map_or(Rgb::new(1.0, 1.0, 1.0), Rgb::from_bytes);
         for ty in 0..rows {
             for tx in 0..cols {
@@ -2474,6 +2524,15 @@ impl GameView<'_> {
         if let Some((seed, frame)) = panic {
             crate::ending::paint_panic(&mut canvas, frame, seed);
         }
+        // A win turns the floor green (over SSH only the pipeline ticks).
+        if let Some((at, seed, still, frame)) = build
+            && !slow
+        {
+            let (tx, ty) = (at.x - drawn.origin.x, at.y - drawn.origin.y);
+            let center = (tx >= 0 && ty >= 0 && tx < i32::from(cols) && ty < i32::from(rows))
+                .then(|| (tx as usize * n + n / 2, ty as usize * n + n / 2));
+            crate::ending::paint_build(&mut canvas, frame, seed, center, still);
+        }
         canvas.blit(board, buf, Grade::for_mode(p.mode, slow, &colors));
         // Once the board has fallen apart, nothing stands on it.
         let fallen = panic.is_some_and(|(_, frame)| {
@@ -2517,6 +2576,11 @@ impl GameView<'_> {
                 let color = if bright { p.status } else { p.danger };
                 buf.set_string(board.x + x, board.y + y, word, Style::new().fg(color));
             }
+        }
+        if let Some((_, seed, still, frame)) = build
+            && !still
+        {
+            self.render_pipeline(frame, seed, slow, board, buf);
         }
         if let Some((depth, rows)) = melted {
             self.render_hunk(depth, &rows, board, buf);
@@ -2730,18 +2794,29 @@ impl Widget for GameView<'_> {
         };
         // A death plays its panic on the board, close up, before the panic
         // screen types itself in (feature `p8-death`).
+        // A win plays its green build on the board before the exit screen
+        // (feature `p8-win`).
         let pixels = self.board_scale(area).is_some();
-        let panic = self.panic_frame().filter(|_| pixels);
-        let breaking = panic.is_some_and(|(_, frame)| frame < crate::fx::PANIC_BREAK);
-        if self.game.is_over() && !breaking {
+        let ending = self.ending_frame().filter(|_| pixels);
+        let on_board = ending.is_some_and(|(effect, frame)| match effect {
+            Effect::Panic { .. } => frame < crate::fx::PANIC_BREAK,
+            Effect::Build { .. } => true,
+            _ => false,
+        });
+        if self.game.is_over() && !on_board {
             let end_area = Rect {
                 height: play_height,
                 ..area
             };
-            let typed = panic.and_then(|(_, frame)| match crate::ending::stage(frame) {
-                crate::ending::Stage::Typing(t) if t < 1.0 => Some(t),
-                _ => None,
-            });
+            let typed =
+                ending.and_then(
+                    |(effect, frame)| match (effect, crate::ending::stage(frame)) {
+                        (Effect::Panic { .. }, crate::ending::Stage::Typing(t)) if t < 1.0 => {
+                            Some(t)
+                        }
+                        _ => None,
+                    },
+                );
             self.render_end(end_area, buf, typed);
             self.render_log(log_area, buf);
             self.render_status(status_area, buf);

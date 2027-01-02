@@ -156,7 +156,15 @@ fn scenes() -> Vec<(&'static str, Scene)> {
         ("33-panic-glitch", || panic_at(8)),
         ("34-panic-fall", || panic_at(20)),
         ("35-panic-typing", || panic_at(31)),
-        ("31-win", || play(win())),
+        ("36-build-rise", || build_at(5)),
+        ("37-build-sweep", || build_at(24)),
+        ("38-build-pipeline", || build_at(52)),
+        ("31-win", || {
+            // The build plays first; a key skips it to the screen.
+            let mut play = win()?;
+            play.effects_mut().skip();
+            Some(Shot::Play(Box::new(play)))
+        }),
         ("40-keys", || {
             let mut play = start(7, '1', 1);
             play.key(Key::Char('?'), || 0);
@@ -343,6 +351,22 @@ fn panic_at(frame: u64) -> Option<Shot> {
     // The shots walk with still motion, which has no panic: play one.
     play.set_options(Options::default());
     play.effects_mut().push(Effect::Panic { seed: 7 });
+    play.tick(0);
+    play.tick(frame * 1000 / 30 + 10);
+    Some(Shot::Play(Box::new(play)))
+}
+
+/// The win's green build on `frame` (feature `p8-win`), rising from where
+/// the player struck the Root Cause.
+fn build_at(frame: u64) -> Option<Shot> {
+    let mut play = win()?;
+    let at = play.game().player_pos();
+    play.set_options(Options::default());
+    play.effects_mut().push(Effect::Build {
+        at: root_cause_core::Pos::new(at.x + 1, at.y),
+        seed: 7,
+        still: false,
+    });
     play.tick(0);
     play.tick(frame * 1000 / 30 + 10);
     Some(Shot::Play(Box::new(play)))

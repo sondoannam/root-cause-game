@@ -1998,10 +1998,9 @@ mod tests {
         assert_eq!(play.game().turn(), 0);
     }
 
-    #[test]
-    fn a_won_run_shows_exit_code_zero_and_the_stack_it_unwound() {
-        // A player who starts at the bottom and hits the nearest symptom,
-        // or the Root Cause once none is left, wins some seeds.
+    /// A run some seed wins, for a player who starts at the bottom and hits
+    /// the nearest symptom, or the Root Cause once none is left.
+    fn a_won_run() -> Play {
         let walk = |seed: u64| {
             let mut play = Play::new(seed);
             play.game.skip_to(root_cause_core::MAX_DEPTH);
@@ -2032,10 +2031,58 @@ mod tests {
             }
             play
         };
-        let play = (0..100)
+        (0..100)
             .map(walk)
             .find(|p| p.game().outcome() == Some(root_cause_core::Outcome::Won))
-            .expect("some seed is a win for a player who knows the way");
+            .expect("some seed is a win for a player who knows the way")
+    }
+
+    #[test]
+    fn a_win_builds_green_then_shows_exit_zero() {
+        let play = a_won_run();
+        let build = play.effects().ending().expect("the build plays");
+        assert!(matches!(build, Effect::Build { still: false, .. }));
+        assert_eq!(play.effects().lasts_ms(build), 2_000);
+        let draw = |play: &Play| {
+            let palette = crate::Palette::new(crate::ColorMode::TrueColor);
+            let mut t =
+                ratatui::Terminal::new(ratatui::backend::TestBackend::new(120, 40)).unwrap();
+            t.draw(|f| f.render_widget(crate::GameView::of(play, palette), f.area()))
+                .unwrap();
+            format!("{}", t.backend())
+        };
+        let at = |effect: Effect, frame: u64, motion: crate::fx::Motion| {
+            let mut p = play.clone();
+            p.effects_mut().set_motion(motion);
+            p.effects_mut().push(effect);
+            p.tick(0);
+            p.tick(frame * 1000 / 30 + 10);
+            p
+        };
+        let full = crate::fx::Motion::Full;
+        let rising = draw(&at(build, 4, full));
+        assert!(!rising.contains("process exited"), "the board shows first");
+        assert!(rising.contains('\u{2580}'));
+        let ticking = draw(&at(build, 50, full));
+        assert!(ticking.contains("build \u{2713}"), "the pipeline ticks");
+        assert!(!ticking.contains("process exited"));
+        let mut done = play.clone();
+        done.effects_mut().skip();
+        assert!(draw(&done).contains("process exited with code 0"));
+        // Still: the green floor for a moment, no pipeline, then the screen.
+        let still = at(build, 0, crate::fx::Motion::Still);
+        let shown = still.effects().ending().expect("the still form");
+        assert!(matches!(shown, Effect::Build { still: true, .. }));
+        assert_eq!(shown.frames(), crate::fx::BUILD_STILL_FRAMES);
+        let text = draw(&still);
+        assert!(!text.contains("process exited") && !text.contains("deploy"));
+    }
+
+    #[test]
+    fn a_won_run_shows_exit_code_zero_and_the_stack_it_unwound() {
+        let mut play = a_won_run();
+        // The build plays first; a key skips it to the screen.
+        play.effects_mut().skip();
         let text: String = {
             let terminal = screen(&play, 80, 24);
             let buf = terminal.backend().buffer();

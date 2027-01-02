@@ -92,6 +92,14 @@ pub const PANIC_FRAMES: u64 = 36;
 /// screen starts typing its stack trace.
 pub const PANIC_BREAK: u64 = 27;
 
+/// How many frames the green build of a win takes: 2 s locally (feature
+/// `p8-win`).
+pub const BUILD_FRAMES: u64 = 60;
+
+/// How long the still form of a win, the floor green and unmoving, stays
+/// before the exit screen.
+pub const BUILD_STILL_FRAMES: u64 = 15;
+
 /// One effect, in map coordinates.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Effect {
@@ -149,6 +157,19 @@ pub enum Effect {
         /// stream.
         seed: u32,
     },
+    /// A win as a green build: the Root Cause rises apart in green pixels,
+    /// a green wave sweeps the floor, a pipeline ticks green while checks
+    /// fall, then the exit screen. Over SSH only the pipeline ticks; under
+    /// still motion the floor shows green for a moment, unmoving.
+    Build {
+        /// Where the Root Cause was.
+        at: Pos,
+        /// Picks where its pixels go and where checks fall; from the
+        /// cosmetic stream.
+        seed: u32,
+        /// The still form.
+        still: bool,
+    },
     /// A card naming the layer the player just reached, over the map for a
     /// moment. Any key takes it away, like every effect.
     DepthCard {
@@ -168,6 +189,8 @@ impl Effect {
             Self::Dissolve { .. } => DISSOLVE_FRAMES,
             Self::DepthCard { .. } => DEPTH_CARD_FRAMES,
             Self::Panic { .. } => PANIC_FRAMES,
+            Self::Build { still: false, .. } => BUILD_FRAMES,
+            Self::Build { still: true, .. } => BUILD_STILL_FRAMES,
             Self::Flight { from, to, .. } => {
                 let (len, step) = flight_steps(from, to);
                 len.div_ceil(step).max(1)
@@ -333,6 +356,21 @@ impl Effects {
             // The static form of a hit: its mark, held still. Everything
             // else either leaves its result on the map (a landed item, a
             // gone bug) or is only movement.
+            // A win still gets its green floor, unmoving, before the exit
+            // screen: the one still form that is not a mark.
+            Motion::Still if matches!(effect, Effect::Build { .. }) => {
+                if let Effect::Build { at, seed, .. } = effect {
+                    self.running.push(Running {
+                        effect: Effect::Build {
+                            at,
+                            seed,
+                            still: true,
+                        },
+                        started: None,
+                        delay,
+                    });
+                }
+            }
             Motion::Still => {
                 if let Effect::HitFlash { at, .. } = effect {
                     let mark = Effect::HitFlash { at, player: false };
@@ -390,7 +428,7 @@ impl Effects {
         self.running
             .iter()
             .map(|r| r.effect)
-            .find(|e| matches!(e, Effect::Panic { .. }))
+            .find(|e| matches!(e, Effect::Panic { .. } | Effect::Build { .. }))
     }
 
     /// Whether anything is still animating, so the front end should draw
@@ -528,9 +566,37 @@ impl Effects {
                 Event::Descended { depth } => self.push(Effect::DepthCard { depth }),
                 // The run ends in a kernel panic, locally and in the browser
                 // (decision 0008 keeps whole-board effects off SSH).
-                Event::Died { entity, .. } if entity == player && self.rate != FrameRate::SSH => {
+                Event::Died {
+                    entity,
+                    kind: Kind::Player,
+                    ..
+                } if entity == player && self.rate != FrameRate::SSH => {
                     let seed = self.cosmetic.next_u32();
                     self.push_after(Effect::Panic { seed }, delay);
+                }
+                // The run ends in a green build, from where the Root Cause
+                // fell.
+                Event::Won => {
+                    let at = events
+                        .iter()
+                        .find_map(|e| match *e {
+                            Event::Died {
+                                kind: Kind::RootCause,
+                                at,
+                                ..
+                            } => Some(at),
+                            _ => None,
+                        })
+                        .unwrap_or(me);
+                    let seed = self.cosmetic.next_u32();
+                    self.push_after(
+                        Effect::Build {
+                            at,
+                            seed,
+                            still: false,
+                        },
+                        delay,
+                    );
                 }
                 _ => {}
             }
@@ -572,6 +638,44 @@ mod tests {
             None,
             "straight to the screen"
         );
+    }
+
+    #[test]
+    fn a_win_builds_everywhere_still_when_motion_is_off() {
+        let game = Game::sandbox(42).unwrap();
+        let boss = Pos::new(9, 4);
+        let won = [
+            Event::Died {
+                entity: game.player(),
+                kind: Kind::RootCause,
+                killer: root_cause_core::Cause::Fire,
+                at: boss,
+            },
+            Event::Won,
+        ];
+        let ended = |rate: FrameRate, motion: Motion| {
+            let mut fx = Effects::new(rate);
+            fx.set_motion(motion);
+            fx.record(&game, &won[1..]);
+            let mut with_boss = Effects::new(rate);
+            with_boss.set_motion(motion);
+            with_boss.record(&game, &won);
+            (fx.ending(), with_boss.ending())
+        };
+        let (_, local) = ended(FrameRate::LOCAL, Motion::Full);
+        assert!(matches!(local, Some(Effect::Build { at, still: false, .. }) if at == boss));
+        let (alone, _) = ended(FrameRate::LOCAL, Motion::Full);
+        assert!(
+            matches!(alone, Some(Effect::Build { at, .. }) if at == game.player_pos()),
+            "from the player when the fall is not in the events"
+        );
+        let (_, ssh) = ended(FrameRate::SSH, Motion::Full);
+        assert!(
+            matches!(ssh, Some(Effect::Build { still: false, .. })),
+            "the strip ticks over SSH"
+        );
+        let (_, still) = ended(FrameRate::LOCAL, Motion::Still);
+        assert!(matches!(still, Some(Effect::Build { still: true, .. })));
     }
 
     #[test]
