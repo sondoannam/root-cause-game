@@ -132,6 +132,10 @@ fn scenes() -> Vec<(&'static str, Scene)> {
     vec![
         ("00-title", || play(Some(Play::titled(7)))),
         ("01-role-picker", || play(Some(Play::choosing(7)))),
+        ("01a-role-frontend", || picked(0)),
+        ("01b-role-backend", || picked(1)),
+        ("01c-role-sre", || picked(2)),
+        ("01d-role-data", || picked(3)),
         ("02-start", || play(Some(start(7, '1', 1)))),
         ("11-depth-1", || play(layer(1))),
         ("12-depth-2", || play(layer(2))),
@@ -351,6 +355,18 @@ fn boss() -> Option<Play> {
         }
     }
     None
+}
+
+/// The role picker with the `n`th role chosen, its portrait and its
+/// skill's preview part way through (feature `p8-roles`).
+fn picked(n: usize) -> Option<Shot> {
+    let mut play = Play::choosing(7);
+    for _ in 0..n {
+        play.key(Key::Down, || 0);
+    }
+    play.tick(0);
+    play.tick(1_000);
+    Some(Shot::Play(Box::new(play)))
 }
 
 /// A fire in sight: staging's malware, picked up and thrown a few tiles

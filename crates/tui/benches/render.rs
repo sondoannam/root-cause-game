@@ -609,6 +609,25 @@ fn budget(sizes: &[(u16, u16)]) -> Worst {
             "idle: the Root Cause's floor"
         );
         worst.idle = worst.idle.max(beating);
+        // Idle on the role picker: the skill preview at ten frames a second
+        // (feature p8-roles).
+        let mut play = Play::choosing(42);
+        play.effects_mut().set_rate(rate);
+        play.tick(0);
+        let (mut term, out) = terminal_sized(w, h);
+        draw(&mut term, &play);
+        out.take();
+        let mut picking = 0;
+        for f in 1..=frames_a_second {
+            play.tick(f * step);
+            draw(&mut term, &play);
+            picking += out.take();
+        }
+        println!(
+            "  {w}x{h} {:<30} {picking:>6} bytes in a second",
+            "idle: the role picker"
+        );
+        worst.idle = worst.idle.max(picking);
         // The pixel sample with its light moving every frame: a lit scene
         // with no camera, for comparison. Printed, not held to the limits.
         let colors = DepthPalette::for_depth(3);
