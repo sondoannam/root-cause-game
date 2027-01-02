@@ -785,7 +785,7 @@
         "Replay and score unchanged",
         "Gallery frames of each stage"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "p8-win",

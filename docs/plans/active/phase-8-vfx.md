@@ -109,7 +109,9 @@ One PR per feature, each with gallery frames before and after.
   wave, edge glow, scanlines; `Pass::allowed` keeps all off under still
   motion and the board-wide ones off over SSH. A frame of each in 256
   colors: 4 to 8 KB, the fall 14 to 17 KB, sparks under 1 KB)
-- [ ] `p8-death`
+- [x] `p8-death` (`ui::ending`; the panic is 36 frames: freeze 5, glitch 8,
+  fall 14, typing 9. `Play::set_clock_ms` from each front end arms the
+  held-key guard; without it, as in tests, every key counts)
 - [ ] `p8-win`
 - [ ] `p8-skills`
 - [ ] `p8-boss`

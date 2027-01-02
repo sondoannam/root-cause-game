@@ -24,7 +24,7 @@ use ratatui::style::{Color, Modifier};
 use root_cause_core::cli::{Parsed, version_line};
 use root_cause_core::{Action, Dir, Game, Kind, MAX_DEPTH, Outcome, Pos};
 use root_cause_ui::pixels::{DepthPalette, Grade, sample};
-use root_cause_ui::{ColorMode, Command, GameView, Key, Motion, Options, Palette, Play};
+use root_cause_ui::{ColorMode, Command, Effect, GameView, Key, Motion, Options, Palette, Play};
 
 struct Args {
     out: PathBuf,
@@ -146,7 +146,16 @@ fn scenes() -> Vec<(&'static str, Scene)> {
             play.key(Key::Char('z'), || 0);
             Some(Shot::Play(Box::new(play)))
         }),
-        ("30-death", || play(death())),
+        ("30-death", || {
+            // The panic plays first; a key skips it to the screen.
+            let mut play = death()?;
+            play.effects_mut().skip();
+            Some(Shot::Play(Box::new(play)))
+        }),
+        ("32-panic-freeze", || panic_at(2)),
+        ("33-panic-glitch", || panic_at(8)),
+        ("34-panic-fall", || panic_at(20)),
+        ("35-panic-typing", || panic_at(31)),
         ("31-win", || play(win())),
         ("40-keys", || {
             let mut play = start(7, '1', 1);
@@ -326,6 +335,17 @@ fn death() -> Option<Play> {
         }
     }
     None
+}
+
+/// The death's kernel panic on `frame` (feature `p8-death`).
+fn panic_at(frame: u64) -> Option<Shot> {
+    let mut play = death()?;
+    // The shots walk with still motion, which has no panic: play one.
+    play.set_options(Options::default());
+    play.effects_mut().push(Effect::Panic { seed: 7 });
+    play.tick(0);
+    play.tick(frame * 1000 / 30 + 10);
+    Some(Shot::Play(Box::new(play)))
 }
 
 /// A win: start at the bottom, take the nearest symptom, then the Root

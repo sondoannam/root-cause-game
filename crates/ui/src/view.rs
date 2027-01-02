@@ -785,9 +785,23 @@ impl<'a> GameView<'a> {
         }
     }
 
+    /// The panic that ends a run, if one is playing: its seed and frame.
+    fn panic_frame(&self) -> Option<(u64, u64)> {
+        if !self.game.is_over() {
+            return None;
+        }
+        self.effects?
+            .active()
+            .find_map(|(effect, frame)| match effect {
+                Effect::Panic { seed } => Some((u64::from(seed), frame)),
+                _ => None,
+            })
+    }
+
     /// The end of a run: a stack trace of how the player died, or the exit
-    /// code of a win.
-    fn render_end(&self, area: Rect, buf: &mut Buffer) {
+    /// code of a win. While the panic types itself in, `typed` says how far
+    /// along it is (0 to 1): the frame is whole, the text stops at a cursor.
+    fn render_end(&self, area: Rect, buf: &mut Buffer, typed: Option<f32>) {
         let p = self.palette;
         let game = self.game;
         let head = Style::new().fg(p.status).add_modifier(Modifier::BOLD);
@@ -914,6 +928,10 @@ impl<'a> GameView<'a> {
                 Some((title, Style::new().fg(color).add_modifier(Modifier::BOLD))),
             );
         }
+        let lines = match typed {
+            Some(t) => type_in(lines, t, Style::new().fg(p.danger)),
+            None => lines,
+        };
         Paragraph::new(lines).render(inner, buf);
     }
 
@@ -1738,7 +1756,8 @@ impl GameView<'_> {
                 | Effect::Trail { .. }
                 | Effect::Burst { .. }
                     if pixels => {}
-                Effect::Dissolve { .. } => {}
+                // The panic is drawn on the pixel board or not at all.
+                Effect::Dissolve { .. } | Effect::Panic { .. } => {}
                 Effect::DepthCard { depth } => {
                     if p.crafted {
                         // The new map sweeps in from the left, then the
@@ -2394,6 +2413,7 @@ impl GameView<'_> {
                 _ => {}
             }
         }
+        let panic = self.panic_frame().filter(|_| !slow);
         let mark = crate::light::to_rgb(p.item).map_or(Rgb::new(1.0, 1.0, 1.0), Rgb::from_bytes);
         for ty in 0..rows {
             for tx in 0..cols {
@@ -2449,9 +2469,21 @@ impl GameView<'_> {
             height: rows * scale.rows,
             ..area
         };
+        // The run's end: the board breaks apart, last of all, so whatever
+        // was drawn on it goes too (never over SSH).
+        if let Some((seed, frame)) = panic {
+            crate::ending::paint_panic(&mut canvas, frame, seed);
+        }
         canvas.blit(board, buf, Grade::for_mode(p.mode, slow, &colors));
+        // Once the board has fallen apart, nothing stands on it.
+        let fallen = panic.is_some_and(|(_, frame)| {
+            matches!(crate::ending::stage(frame), crate::ending::Stage::Fall(_))
+        });
         // What stands on a tile, as its character in the tile's middle.
         for ty in 0..rows {
+            if fallen {
+                break;
+            }
             for tx in 0..cols {
                 let (was, now) = (&terrain[(tx, ty)], &things[(tx, ty)]);
                 if now.symbol() == was.symbol() || now.symbol().trim().is_empty() {
@@ -2474,6 +2506,16 @@ impl GameView<'_> {
                 if now.modifier.contains(Modifier::REVERSED) && now.bg != Color::Reset {
                     cell.set_bg(now.bg);
                 }
+            }
+        }
+        // Memory garbage flickers over the board while it glitches: the
+        // one time letters are drawn over the pixels for an effect.
+        if let Some((seed, frame)) = panic {
+            for (x, y, word, bright) in
+                crate::ending::garbage(frame, seed, board.width, board.height)
+            {
+                let color = if bright { p.status } else { p.danger };
+                buf.set_string(board.x + x, board.y + y, word, Style::new().fg(color));
             }
         }
         if let Some((depth, rows)) = melted {
@@ -2686,12 +2728,21 @@ impl Widget for GameView<'_> {
             height: 1,
             ..area
         };
-        if self.game.is_over() {
+        // A death plays its panic on the board, close up, before the panic
+        // screen types itself in (feature `p8-death`).
+        let pixels = self.board_scale(area).is_some();
+        let panic = self.panic_frame().filter(|_| pixels);
+        let breaking = panic.is_some_and(|(_, frame)| frame < crate::fx::PANIC_BREAK);
+        if self.game.is_over() && !breaking {
             let end_area = Rect {
                 height: play_height,
                 ..area
             };
-            self.render_end(end_area, buf);
+            let typed = panic.and_then(|(_, frame)| match crate::ending::stage(frame) {
+                crate::ending::Stage::Typing(t) if t < 1.0 => Some(t),
+                _ => None,
+            });
+            self.render_end(end_area, buf, typed);
             self.render_log(log_area, buf);
             self.render_status(status_area, buf);
             // The help and options screens open from the end screen too.
@@ -2820,6 +2871,43 @@ pub(crate) fn map_area(area: Rect) -> Rect {
         width,
         ..area
     }
+}
+
+/// `lines` typed in `t` of the way (0 to 1): the text up to that point, and
+/// a block cursor in `cursor` where the typing has got to.
+#[allow(
+    clippy::cast_precision_loss,
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss
+)]
+fn type_in(lines: Vec<Line<'_>>, t: f32, cursor: Style) -> Vec<Line<'_>> {
+    let total: usize = lines.iter().map(Line::width).sum();
+    let mut left = (t.clamp(0.0, 1.0) * total as f32) as usize;
+    let mut out = Vec::with_capacity(lines.len());
+    for line in lines {
+        let width = line.width();
+        if left >= width {
+            left -= width;
+            out.push(line);
+            continue;
+        }
+        let mut spans = Vec::new();
+        for span in line.spans {
+            let n = span.content.chars().count();
+            if left >= n {
+                left -= n;
+                spans.push(span);
+            } else {
+                let cut: String = span.content.chars().take(left).collect();
+                spans.push(Span::styled(cut, span.style));
+                break;
+            }
+        }
+        spans.push(Span::styled("\u{2588}", cursor));
+        out.push(Line::from(spans));
+        break;
+    }
+    out
 }
 
 /// The map tile under screen cell `col`, `row` when `game` is drawn on a

@@ -102,9 +102,18 @@ and `scripts/gallery` shows the result.
 20. **Short effects are pixels too** close up: whoever is hit flashes white
    with a red edge, a thrown item flies as its sprite with a two-tile wake,
    a jump leaves a dotted line and a broken package throws shards. No
-   letter is drawn over the pixel board for an effect.
+   letter is drawn over the pixel board for an effect, except the memory
+   garbage of a panic (rule 22).
 21. **A sprite never reads as a letter**: a bug's 4x4 shape is a creature,
    not its glyph (the letters look keeps the glyphs).
+22. **A death is a kernel panic** close up, about 1.2 s: the board freezes,
+   turns red and splits its colors; rows slip sideways while memory garbage
+   (`0xDEADBEEF`, `SIGSEGV`) flickers over it for a few frames; the board
+   falls apart into a pile at the bottom; then the panic screen types its
+   stack trace behind a cursor. Any key skips to the finished screen, and a
+   key held from the last turn starts nothing until keys have been quiet
+   for half a second. Over SSH and under still motion, the panic screen
+   comes at once.
 
 ## Layers
 

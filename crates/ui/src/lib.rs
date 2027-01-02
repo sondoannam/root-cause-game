@@ -10,6 +10,7 @@ mod board;
 mod closeup;
 mod codex;
 mod emblem;
+mod ending;
 mod floors;
 mod fx;
 mod history;
@@ -39,8 +40,8 @@ pub use log::{LOG_CAPACITY, Message, MessageLog};
 pub use options::{Look, Options, Scheme, Setting, Speed};
 pub use palette::{ColorMode, Palette};
 pub use play::{
-    Daily, Flow, Goal, MenuPurpose, Mode, Play, PlaybackState, SPEEDS_MS, Seat, TitleItem,
-    slot_letter,
+    Daily, END_QUIET_MS, Flow, Goal, MenuPurpose, Mode, Play, PlaybackState, SPEEDS_MS, Seat,
+    TitleItem, slot_letter,
 };
 pub use telemetry::{
     COLLECTOR, KEEP_SUMMARIES, QUESTION, Summary, append as append_summary, destination,

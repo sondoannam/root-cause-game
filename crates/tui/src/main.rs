@@ -343,6 +343,8 @@ fn run(
         // Any key press skips effects, even one that means nothing.
         play.effects_mut().skip();
         let Some(key) = decode(key) else { continue };
+        // The clock lets the end of a run tell a fresh key from a held one.
+        play.set_clock_ms(now_ms());
         // A restart after death gets a new seed, even under --seed.
         if play.key(key, fresh_seed) == Flow::Quit {
             return Ok(());

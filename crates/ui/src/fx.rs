@@ -84,6 +84,14 @@ pub const MELT_FRAMES: u64 = 18;
 /// How many frames a dying bug takes to come apart close up.
 pub const DISSOLVE_FRAMES: u64 = 6;
 
+/// How many frames the kernel panic of a death takes close up: about 1.2 s
+/// locally (feature `p8-death`).
+pub const PANIC_FRAMES: u64 = 36;
+
+/// The panic's frame by which the board has fallen apart and the panic
+/// screen starts typing its stack trace.
+pub const PANIC_BREAK: u64 = 27;
+
 /// One effect, in map coordinates.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Effect {
@@ -132,6 +140,15 @@ pub enum Effect {
         /// Picks where each pixel goes; drawn from the cosmetic stream.
         seed: u32,
     },
+    /// The player's death as a kernel panic, close up: the board freezes
+    /// and splits its colors, slips while memory garbage flickers, falls
+    /// apart, then the panic screen types its stack trace. Never over SSH
+    /// (decision 0008); a still screen goes straight to the panic screen.
+    Panic {
+        /// Picks the glitches and how the board falls; from the cosmetic
+        /// stream.
+        seed: u32,
+    },
     /// A card naming the layer the player just reached, over the map for a
     /// moment. Any key takes it away, like every effect.
     DepthCard {
@@ -150,6 +167,7 @@ impl Effect {
             Self::Burst { .. } => 4,
             Self::Dissolve { .. } => DISSOLVE_FRAMES,
             Self::DepthCard { .. } => DEPTH_CARD_FRAMES,
+            Self::Panic { .. } => PANIC_FRAMES,
             Self::Flight { from, to, .. } => {
                 let (len, step) = flight_steps(from, to);
                 len.div_ceil(step).max(1)
@@ -356,6 +374,25 @@ impl Effects {
         });
     }
 
+    /// How long `effect` plays in real time at this rate and speed, in
+    /// milliseconds.
+    pub fn lasts_ms(&self, effect: Effect) -> u64 {
+        let ms = effect.frames() * 1000 / u64::from(self.rate.fps);
+        match self.speed {
+            Speed::Slow => ms * 2,
+            Speed::Normal => ms,
+            Speed::Fast => ms / 2,
+        }
+    }
+
+    /// The effect that ends a run, if one is waiting or playing.
+    pub fn ending(&self) -> Option<Effect> {
+        self.running
+            .iter()
+            .map(|r| r.effect)
+            .find(|e| matches!(e, Effect::Panic { .. }))
+    }
+
     /// Whether anything is still animating, so the front end should draw
     /// again after [`FrameRate::interval_ms`].
     pub fn is_busy(&self) -> bool {
@@ -489,6 +526,12 @@ impl Effects {
                     self.push_after(Effect::Trail { from, to }, delay);
                 }
                 Event::Descended { depth } => self.push(Effect::DepthCard { depth }),
+                // The run ends in a kernel panic, locally and in the browser
+                // (decision 0008 keeps whole-board effects off SSH).
+                Event::Died { entity, .. } if entity == player && self.rate != FrameRate::SSH => {
+                    let seed = self.cosmetic.next_u32();
+                    self.push_after(Effect::Panic { seed }, delay);
+                }
                 _ => {}
             }
         }
@@ -503,6 +546,33 @@ mod tests {
         at: Pos::new(1, 1),
         player: false,
     };
+
+    #[test]
+    fn a_death_panics_locally_but_not_over_ssh_or_when_still() {
+        let game = Game::sandbox(42).unwrap();
+        let died = [Event::Died {
+            entity: game.player(),
+            kind: Kind::Player,
+            killer: root_cause_core::Cause::Fire,
+            at: game.player_pos(),
+        }];
+        let ended = |rate: FrameRate, motion: Motion| {
+            let mut fx = Effects::new(rate);
+            fx.set_motion(motion);
+            fx.record(&game, &died);
+            fx.ending()
+        };
+        assert!(matches!(
+            ended(FrameRate::LOCAL, Motion::Full),
+            Some(Effect::Panic { .. })
+        ));
+        assert_eq!(ended(FrameRate::SSH, Motion::Full), None, "decision 0008");
+        assert_eq!(
+            ended(FrameRate::LOCAL, Motion::Still),
+            None,
+            "straight to the screen"
+        );
+    }
 
     #[test]
     fn frame_rates_follow_decision_0007() {
