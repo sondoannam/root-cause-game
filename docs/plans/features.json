@@ -827,7 +827,7 @@
         "Over SSH the heartbeat lights roots only, every three seconds",
         "Snapshots"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "p8-atmosphere",

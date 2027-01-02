@@ -3,6 +3,14 @@
 One entry per session, newest first, five lines at most: what changed, what was
 verified and how, what is next.
 
+## 2027-01-02: phase 8, boss
+
+- `p8-boss`: roots grow from the Root Cause each turn (`ui::roots`, drawn
+  only, from the seed, its tile and `Game::turns_on_depth`); a heartbeat
+  lights them and pulses the edge; exposed, they dry and it is outlined.
+  Verified: root and view tests near it, bench idle second in sight of it,
+  gallery 18a and 18b. Next: `p8-atmosphere`.
+
 ## 2027-01-02: phase 8, skills
 
 - `p8-skills`: Rollback rewinds like tape, Query's ring outlines bugs

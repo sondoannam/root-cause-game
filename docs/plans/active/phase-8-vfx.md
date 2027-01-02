@@ -118,6 +118,8 @@ One PR per feature, each with gallery frames before and after.
 - [x] `p8-skills` (`ui::skillfx`; Rollback 15 frames, Query 16, Hot
   Reload 10, Retry's echo 8. Over SSH Query draws one ring and no grid;
   Rollback, Hot Reload and Retry stay under 1.2 KB a frame)
-- [ ] `p8-boss`
+- [x] `p8-boss` (`ui::roots`; seven roots of up to 22 tiles, 3 pixels a
+  turn; a beat every 2.4 s locally and 3 s over SSH; `Game::turns_on_depth`
+  is a new read-only getter, no rule change)
 - [ ] `p8-atmosphere`
 - [ ] `p8-roles`

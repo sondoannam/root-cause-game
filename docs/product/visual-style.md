@@ -130,6 +130,13 @@ and `scripts/gallery` shows the result.
    orange sparks while armed, and its second blow echoes in orange with a
    pixel "x2". Over SSH no skill tints the whole board; still motion keeps
    Rollback's ring, the swap's flash, the "x2" and the outlines.
+25. **The Root Cause's floor is alive** close up: violet roots grow from it
+   along the floor, a few pixels a turn (drawn only: they block nothing),
+   and a heartbeat every 2.4 s runs out along them in two thumps while the
+   board's edge pulses. Once its symptoms are fixed the roots dry to grey
+   and the Root Cause is outlined in white while exposed. Over SSH the beat
+   lights the roots only, in one flash every 3 s; still motion keeps the
+   roots, unlit.
 
 ## Layers
 

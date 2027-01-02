@@ -1394,6 +1394,11 @@ impl Game {
         self.turn
     }
 
+    /// Turns completed since the player arrived on this depth.
+    pub const fn turns_on_depth(&self) -> u32 {
+        self.turn.saturating_sub(self.arrived.saturating_sub(1))
+    }
+
     /// Current depth, from 1.
     pub const fn depth(&self) -> u32 {
         self.depth
