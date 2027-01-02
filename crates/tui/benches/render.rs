@@ -536,6 +536,33 @@ fn budget(sizes: &[(u16, u16)]) -> Worst {
         // (feature p8-boss).
         let mut play = Play::new(42);
         play.skip_to(root_cause_core::MAX_DEPTH);
+        // Up the corridor until the Root Cause and its grown roots are in
+        // sight.
+        play.effects_mut().set_motion(root_cause_ui::Motion::Still);
+        for _ in 0..40 {
+            let game = play.game();
+            let boss = game
+                .boss()
+                .and_then(|(id, _)| game.entity(id))
+                .map(|e| e.pos);
+            if boss.is_some_and(|b| {
+                game.visible().is_visible(b) && game.player_pos().chebyshev(b) <= 8
+            }) {
+                break;
+            }
+            play.handle(root_cause_ui::Command::Act(Action::Move(Dir::E)), || 0);
+        }
+        let boss = play
+            .game()
+            .boss()
+            .and_then(|(id, _)| play.game().entity(id))
+            .map(|e| e.pos);
+        assert!(
+            boss.is_some_and(|b| play.game().visible().is_visible(b)),
+            "the Root Cause and its roots in sight"
+        );
+        play.effects_mut().skip();
+        play.effects_mut().set_motion(root_cause_ui::Motion::Full);
         play.effects_mut().set_rate(rate);
         let start = root_cause_ui::ROOT_SSH_BEAT_MS - 100;
         play.tick(start);

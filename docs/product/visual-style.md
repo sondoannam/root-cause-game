@@ -135,7 +135,8 @@ and `scripts/gallery` shows the result.
    and a heartbeat every 2.4 s runs out along them in two thumps while the
    board's edge pulses. Once its symptoms are fixed the roots dry to grey
    and the Root Cause is outlined in white while exposed. Over SSH the beat
-   lights the roots only, every 3 s; still motion keeps the roots, unlit.
+   lights the roots only, in one flash every 3 s; still motion keeps the
+   roots, unlit.
 
 ## Layers
 

@@ -335,7 +335,7 @@ pub enum Flow {
 /// next: longer than a keyboard's repeat delay, so a key held when the run
 /// ended cannot also start a new one. No front end reports repeats (SSH
 /// input is bytes), so quiet is the test; the browser also drops repeats.
-pub const END_QUIET_MS: u64 = 500;
+pub const END_QUIET_MS: u64 = 1_000;
 
 /// When a run ended and when the last key came since.
 #[derive(Clone, Copy, Debug)]
@@ -941,14 +941,18 @@ impl Play {
         if self.effects.motion() == crate::fx::Motion::Still || self.game.is_over() {
             return false;
         }
-        // The title's log scrolls; the Root Cause's floor beats, and
+        // The title's log scrolls; the Root Cause's floor moves, and
         // water in sight shimmers (in the crafted look; the view checks).
         if matches!(self.mode, Mode::Title { .. }) {
             return true;
         }
-        // On the Root Cause's floor its roots beat too, in or out of sight.
-        if self.options.look != crate::options::Look::Plain && self.game.boss().is_some() {
-            return true;
+        // The Root Cause in sight glitches in the letters look; in pixels its
+        // roots beat across the floor, in or out of sight.
+        let boss_seen = self.game.boss().is_some_and(|(id, _)| self.game.shows(id));
+        match self.options.look {
+            crate::options::Look::Crafted if self.game.boss().is_some() => return true,
+            crate::options::Look::Letters if boss_seen => return true,
+            _ => {}
         }
         let fields = self.game.fields();
         !fields.is_calm() && {

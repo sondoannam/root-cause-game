@@ -85,7 +85,13 @@ pub enum Sap {
     Alive(Option<u64>),
     /// The symptoms are fixed: grey, no beat.
     Dry,
+    /// Over SSH a beat lights every root at once for a moment, in one step
+    /// on and one off, instead of running along them frame by frame.
+    Flash,
 }
+
+/// How long an SSH beat's flash lasts, in milliseconds.
+pub const FLASH_MS: u64 = 300;
 
 /// Where in its cycle a heartbeat is at `ms` on the effect clock, every
 /// `every` ms: the time since the last one began.
@@ -110,8 +116,9 @@ pub fn light(since: u64, d: f32, reach: f32) -> f32 {
 }
 
 /// Draws the roots `paths` on the canvas: each tile's pixel origin is
-/// `tile(pos)` (None off the board or out of sight), `n` pixels a side; each
-/// root shows its first `grown` pixels, in the color `sap` gives it.
+/// `tile(pos)` (None off the board), `n` pixels a side, and a pixel is drawn
+/// only where `lit(x, y)` (a floor tile in sight); each root shows its
+/// first `grown` pixels, in the color `sap` gives it.
 #[allow(
     clippy::cast_precision_loss,
     clippy::cast_possible_truncation,
@@ -124,6 +131,7 @@ pub fn paint(
     paths: &[Vec<Pos>],
     from: Pos,
     tile: impl Fn(Pos) -> Option<(usize, usize)>,
+    lit: impl Fn(usize, usize) -> bool,
     n: usize,
     grown: u32,
     sap: Sap,
@@ -157,11 +165,12 @@ pub fn paint(
                 // Off the line a pixel, across the way it runs.
                 let (ox, oy) = if dx == 0 { (wobble, 0) } else { (0, wobble) };
                 let (x, y) = (cx as isize + ox, cy as isize + oy);
-                if x >= 0 && y >= 0 {
+                if x >= 0 && y >= 0 && lit(x as usize, y as usize) {
                     let (x, y) = (x as usize, y as usize);
                     let old = canvas.get(x, y);
                     let color = match sap {
                         Sap::Dry => old.mix(DRY, 0.8),
+                        Sap::Flash => old.mix(ROOT.mix(BEAT, 0.7), 0.85),
                         Sap::Alive(beat) => {
                             let lit = beat.map_or(0.0, |since| light(since, d, reach));
                             old.mix(ROOT.mix(BEAT, lit), 0.85)
@@ -226,6 +235,31 @@ mod tests {
     }
 
     #[test]
+    fn roots_draw_only_where_the_pixel_is_lit() {
+        let (map, from) = room();
+        let paths = paths(&map, from, 9);
+        let tile = |p: Pos| Some((p.x as usize * 4, p.y as usize * 4));
+        let mut c = Canvas::new(80, 32);
+        // Only the left half of the room is in sight.
+        paint(
+            &mut c,
+            &paths,
+            from,
+            tile,
+            |x, _| x < 36,
+            4,
+            grown(8),
+            Sap::Alive(None),
+            9,
+        );
+        for y in 0..32 {
+            for x in 36..80 {
+                assert_eq!(c.get(x, y), Rgb::BLACK, "({x}, {y}) is out of sight");
+            }
+        }
+    }
+
+    #[test]
     fn a_beat_runs_out_along_the_root_and_fades() {
         assert!(light(50, 0.0, 80.0) > 0.5, "lit at the root's base first");
         assert_eq!(light(50, 60.0, 80.0), 0.0, "not yet out there");
@@ -241,7 +275,7 @@ mod tests {
         let tile = |p: Pos| Some((p.x as usize * 4, p.y as usize * 4));
         let draw = |sap| {
             let mut c = Canvas::new(80, 32);
-            paint(&mut c, &paths, from, tile, 4, grown(8), sap, 9);
+            paint(&mut c, &paths, from, tile, |_, _| true, 4, grown(8), sap, 9);
             c
         };
         let (alive, dry, lit) = (

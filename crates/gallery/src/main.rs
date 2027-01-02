@@ -360,7 +360,10 @@ fn exposed() -> Option<Play> {
             if game.is_over() {
                 break;
             }
-            if matches!(game.boss(), Some((_, BossState::Exposed(_)))) {
+            let seen = game.boss().is_some_and(|(id, state)| {
+                matches!(state, BossState::Exposed(_)) && game.shows(id)
+            });
+            if seen {
                 return Some(play);
             }
             let me = game.player_pos();

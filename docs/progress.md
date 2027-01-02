@@ -5,11 +5,11 @@ verified and how, what is next.
 
 ## 2027-01-02: phase 8, boss
 
-- `p8-boss`: roots grow from the Root Cause a little each turn (`ui::roots`,
-  drawn only; seed, its tile and `Game::turns_on_depth` decide them), a
-  heartbeat lights them and pulses the edge, exposed: dry roots and a white
-  outline. Verified: root and view tests (local, SSH, still), the bench's
-  idle second on its floor (1.4 KB over SSH), gallery 18a and 18b.
+- `p8-boss`: roots grow from the Root Cause each turn (`ui::roots`, drawn
+  only, from the seed, its tile and `Game::turns_on_depth`); a heartbeat
+  lights them and pulses the edge; exposed, they dry and it is outlined.
+  Verified: root and view tests near it, bench idle second in sight of it,
+  gallery 18a and 18b. Next: `p8-atmosphere`.
 
 ## 2027-01-02: phase 8, skills
 

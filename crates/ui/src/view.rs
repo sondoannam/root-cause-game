@@ -2397,8 +2397,21 @@ impl GameView<'_> {
             let (Ok(tx), Ok(ty)) = (usize::try_from(tx), usize::try_from(ty)) else {
                 return None;
             };
-            (tx < usize::from(cols) && ty < usize::from(rows) && game.visible().is_visible(at))
-                .then_some((tx * n, ty * n))
+            (tx < usize::from(cols) && ty < usize::from(rows)).then_some((tx * n, ty * n))
+        };
+        // A root pixel shows only on a floor tile in sight, whichever tile
+        // its line wavers into.
+        let origin = drawn.origin;
+        let lit = |x: usize, y: usize| {
+            let (Ok(tx), Ok(ty)) = (i32::try_from(x / n), i32::try_from(y / n)) else {
+                return false;
+            };
+            let at = Pos::new(origin.x + tx, origin.y + ty);
+            tx < i32::from(cols)
+                && ty < i32::from(rows)
+                && game.map().contains(at)
+                && game.visible().is_visible(at)
+                && game.map().tile(at).is_walkable()
         };
         let beat = self
             .effects
@@ -2411,8 +2424,16 @@ impl GameView<'_> {
                 };
                 roots::beat_at(fx.phase(1000), every)
             });
+        let slow = self.effects.is_some_and(|fx| fx.rate() == FrameRate::SSH);
         let sap = if matches!(state, root_cause_core::BossState::Exposed(_)) {
             Sap::Dry
+        } else if slow {
+            // Over SSH: one flash, on and off, every three seconds.
+            if beat.is_some_and(|since| since < roots::FLASH_MS) {
+                Sap::Flash
+            } else {
+                Sap::Alive(None)
+            }
         } else {
             Sap::Alive(beat)
         };
@@ -2421,10 +2442,10 @@ impl GameView<'_> {
         // far in pixels, the same in tiles.
         let grown = roots::grown(game.turns_on_depth()) * u32::try_from(n).unwrap_or(4)
             / u32::try_from(closeup::CLOSE.px).unwrap_or(4);
-        roots::paint(canvas, &paths, from, tile, n, grown, sap, game.seed());
+        roots::paint(canvas, &paths, from, tile, lit, n, grown, sap, game.seed());
         match sap {
             Sap::Alive(beat) => beat,
-            Sap::Dry => None,
+            Sap::Dry | Sap::Flash => None,
         }
     }
 
@@ -3874,18 +3895,86 @@ mod tests {
             (draw(&still), draw(&fx))
         }
 
-        /// Feature p8-boss: the Root Cause's floor beats, pulsing the
-        /// board's edge locally; over SSH only the roots light; still
-        /// motion keeps the roots and never beats.
-        #[test]
-        fn the_root_cause_floor_beats_locally_roots_only_over_ssh() {
-            use crate::fx::Motion;
+        /// The Root Cause's floor with the player walked up the corridor
+        /// until the Root Cause is in sight, so its roots have grown.
+        fn near_the_root_cause() -> Game {
             let mut game = Game::new_run(3);
             game.skip_to(root_cause_core::MAX_DEPTH);
-            assert!(game.boss().is_some());
-            let at = |rate: FrameRate, motion: Motion, ms: u64| {
+            for _ in 0..40 {
+                let (id, _) = game.boss().expect("the Root Cause's floor");
+                let boss = game.entity(id).unwrap().pos;
+                if game.visible().is_visible(boss) && game.player_pos().chebyshev(boss) <= 8 {
+                    break;
+                }
+                game.apply(root_cause_core::Action::Move(root_cause_core::Dir::E));
+            }
+            assert!(!game.is_over());
+            game
+        }
+
+        /// Feature p8-boss: the roots grow in sight, a beat lights them
+        /// over SSH too, and still motion keeps them unlit.
+        #[test]
+        fn the_roots_grow_in_sight_and_a_beat_lights_them() {
+            use crate::fx::Motion;
+            let game = near_the_root_cause();
+            assert!(game.turns_on_depth() > 10, "grown a while");
+            let area = Rect::new(0, 0, 100, 30);
+            let (cols, rows) = closeup::view_tiles(area, closeup::CLOSE);
+            let origin = closeup::follow(
+                None,
+                (game.map().width(), game.map().height()),
+                (i32::from(cols), i32::from(rows)),
+                game.player_pos(),
+            );
+            let drawn = Drawn {
+                depth: game.depth(),
+                origin,
+                area,
+                scale: closeup::CLOSE,
+            };
+            let roots = |rate: FrameRate, motion: Motion, ms: u64| {
                 let mut fx = Effects::new(rate);
                 fx.set_motion(motion);
+                fx.tick(0);
+                fx.tick(ms);
+                let view =
+                    GameView::new(&game, Palette::new(ColorMode::TrueColor)).with_effects(&fx);
+                let (w, h) = (usize::from(cols) * 4, usize::from(rows) * 4);
+                let mut canvas = crate::pixels::Canvas::new(w, h);
+                view.paint_roots(&mut canvas, &drawn);
+                canvas
+            };
+            let pixels = |c: &crate::pixels::Canvas| {
+                (0..c.height())
+                    .flat_map(|y| (0..c.width()).map(move |x| (x, y)))
+                    .filter(|&(x, y)| c.get(x, y) != Rgb::BLACK)
+                    .count()
+            };
+            let unlit = roots(FrameRate::LOCAL, Motion::Still, 0);
+            assert!(pixels(&unlit) > 20, "roots in sight: {}", pixels(&unlit));
+            let ssh = crate::roots::SSH_BEAT_MS;
+            assert_ne!(
+                roots(FrameRate::SSH, Motion::Full, ssh + 60),
+                unlit,
+                "a beat lights the roots over SSH"
+            );
+            assert_eq!(
+                roots(FrameRate::LOCAL, Motion::Still, crate::roots::BEAT_MS + 60),
+                unlit,
+                "still: no beat"
+            );
+        }
+
+        /// Feature p8-boss: locally the beat pulses the board's edge; over
+        /// SSH it does not.
+        #[test]
+        fn the_beat_pulses_the_edge_locally_only() {
+            use crate::fx::Motion;
+            let game = near_the_root_cause();
+            let at = |rate: FrameRate, ms: u64| {
+                let mut fx = Effects::new(rate);
+                fx.set_motion(Motion::Full);
                 fx.tick(0);
                 fx.tick(ms);
                 let mut t = Terminal::new(TestBackend::new(100, 30)).unwrap();
@@ -3895,27 +3984,17 @@ mod tests {
                     f.render_widget(view, f.area());
                 })
                 .unwrap();
-                cells(&t)
+                cells(&t)[0].clone()
             };
-            let corner = |c: &[Cell]| c[0].clone();
-            let (beat, calm) = (crate::roots::BEAT_MS, crate::roots::BEAT_MS + 1_500);
-            let (lit, dark) = (
-                at(FrameRate::LOCAL, Motion::Full, beat + 60),
-                at(FrameRate::LOCAL, Motion::Full, calm),
+            let beat = crate::roots::BEAT_MS;
+            assert_ne!(
+                at(FrameRate::LOCAL, beat + 60),
+                at(FrameRate::LOCAL, beat + 1_500)
             );
-            assert_ne!(lit, dark, "a beat shows");
-            assert_ne!(corner(&lit), corner(&dark), "and pulses the edge");
             let ssh = crate::roots::SSH_BEAT_MS;
-            let (lit, dark) = (
-                at(FrameRate::SSH, Motion::Full, ssh + 60),
-                at(FrameRate::SSH, Motion::Full, ssh + 1_500),
-            );
-            assert_ne!(lit, dark, "the roots light over SSH");
-            assert_eq!(corner(&lit), corner(&dark), "the edge stays still");
             assert_eq!(
-                at(FrameRate::LOCAL, Motion::Still, beat + 60),
-                at(FrameRate::LOCAL, Motion::Still, calm),
-                "still: no beat"
+                at(FrameRate::SSH, ssh + 60),
+                at(FrameRate::SSH, ssh + 1_500)
             );
         }
 
