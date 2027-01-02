@@ -22,7 +22,7 @@ use ratatui::backend::TestBackend;
 use ratatui::layout::Rect;
 use ratatui::style::{Color, Modifier};
 use root_cause_core::cli::{Parsed, version_line};
-use root_cause_core::{Action, Dir, Game, Kind, MAX_DEPTH, Outcome, Pos};
+use root_cause_core::{Action, BossState, Dir, Game, Kind, MAX_DEPTH, Outcome, Pos};
 use root_cause_ui::pixels::{DepthPalette, Grade, sample};
 use root_cause_ui::{ColorMode, Command, Effect, GameView, Key, Motion, Options, Palette, Play};
 
@@ -141,6 +141,15 @@ fn scenes() -> Vec<(&'static str, Scene)> {
         ("16-depth-6", || play(layer(6))),
         ("17-depth-7", || play(layer(7))),
         ("18-root-cause", || play(boss())),
+        ("18a-root-heartbeat", || {
+            // The roots with a heartbeat running out along them (p8-boss).
+            let mut play = boss()?;
+            play.set_options(Options::default());
+            play.tick(0);
+            play.tick(roots_beat_ms());
+            Some(Shot::Play(Box::new(play)))
+        }),
+        ("18b-root-exposed", || play(exposed())),
         ("19-overview-depth-3", || {
             let mut play = layer(3)?;
             play.key(Key::Char('z'), || 0);
@@ -331,6 +340,41 @@ fn boss() -> Option<Play> {
             } else {
                 break;
             }
+        }
+    }
+    None
+}
+
+/// A moment into the Root Cause's heartbeat, in milliseconds.
+const fn roots_beat_ms() -> u64 {
+    root_cause_ui::ROOT_BEAT_MS + 300
+}
+
+/// The Root Cause with its symptoms fixed, exposed: dry roots and a white
+/// outline.
+fn exposed() -> Option<Play> {
+    for seed in 0..200 {
+        let mut play = start(seed, '2', MAX_DEPTH);
+        for _ in 0..5_000 {
+            let game = play.game();
+            if game.is_over() {
+                break;
+            }
+            if matches!(game.boss(), Some((_, BossState::Exposed(_)))) {
+                return Some(play);
+            }
+            let me = game.player_pos();
+            let symptom = game
+                .entities()
+                .filter(|(_, e)| {
+                    e.pos != me && !matches!(e.kind, Kind::LeakedBlock | Kind::RootCause)
+                })
+                .min_by_key(|(_, e)| e.pos.chebyshev(me))
+                .map(|(_, e)| e.pos);
+            let action = symptom
+                .and_then(|at| step(game, me, at))
+                .map_or(Action::Wait, Action::Move);
+            act(&mut play, action);
         }
     }
     None

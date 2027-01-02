@@ -532,6 +532,27 @@ fn budget(sizes: &[(u16, u16)]) -> Worst {
             "idle: fire, water, fog"
         );
         worst.idle = worst.idle.max(idle);
+        // Idle on the Root Cause's floor: the second with a heartbeat in it
+        // (feature p8-boss).
+        let mut play = Play::new(42);
+        play.skip_to(root_cause_core::MAX_DEPTH);
+        play.effects_mut().set_rate(rate);
+        let start = root_cause_ui::ROOT_SSH_BEAT_MS - 100;
+        play.tick(start);
+        let (mut term, out) = terminal_sized(w, h);
+        draw(&mut term, &play);
+        out.take();
+        let mut beating = 0;
+        for f in 1..=frames_a_second {
+            play.tick(start + f * step);
+            draw(&mut term, &play);
+            beating += out.take();
+        }
+        println!(
+            "  {w}x{h} {:<30} {beating:>6} bytes in a second",
+            "idle: the Root Cause's floor"
+        );
+        worst.idle = worst.idle.max(beating);
         // The pixel sample with its light moving every frame: a lit scene
         // with no camera, for comparison. Printed, not held to the limits.
         let colors = DepthPalette::for_depth(3);

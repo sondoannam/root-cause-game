@@ -24,6 +24,7 @@ mod palette;
 pub mod passes;
 pub mod pixels;
 mod play;
+mod roots;
 mod skillfx;
 mod sprites;
 pub mod style;
@@ -44,6 +45,7 @@ pub use play::{
     Daily, END_QUIET_MS, Flow, Goal, MenuPurpose, Mode, Play, PlaybackState, SPEEDS_MS, Seat,
     TitleItem, slot_letter,
 };
+pub use roots::{BEAT_MS as ROOT_BEAT_MS, SSH_BEAT_MS as ROOT_SSH_BEAT_MS};
 pub use telemetry::{
     COLLECTOR, KEEP_SUMMARIES, QUESTION, Summary, append as append_summary, destination,
 };

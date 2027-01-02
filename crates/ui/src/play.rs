@@ -941,14 +941,13 @@ impl Play {
         if self.effects.motion() == crate::fx::Motion::Still || self.game.is_over() {
             return false;
         }
-        // The title's log scrolls; the Root Cause in sight glitches, and
+        // The title's log scrolls; the Root Cause's floor beats, and
         // water in sight shimmers (in the crafted look; the view checks).
         if matches!(self.mode, Mode::Title { .. }) {
             return true;
         }
-        if self.options.look != crate::options::Look::Plain
-            && self.game.boss().is_some_and(|(id, _)| self.game.shows(id))
-        {
+        // On the Root Cause's floor its roots beat too, in or out of sight.
+        if self.options.look != crate::options::Look::Plain && self.game.boss().is_some() {
             return true;
         }
         let fields = self.game.fields();
