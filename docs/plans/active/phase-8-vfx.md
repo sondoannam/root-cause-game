@@ -4,9 +4,9 @@ Date: 2027-01-01
 
 ## Status
 
-Proposed. The owner asked for concepts for all six effect ideas from the
-phase 7 final check, saw mockups of each, and asked for this plan in the
-suggested order. Waiting for the owner's approval of the features below.
+Approved by the owner on 2027-01-02 (all seven features, with the defaults
+below), after concepts and mockups of all six effect ideas from the phase 7
+final check.
 
 ## Outcome
 
@@ -24,8 +24,8 @@ form over SSH.
 | id | What | Verify |
 | --- | --- | --- |
 | `p8-fx-kit` | Board-wide passes for the close-up, shared by the effects below: tint and desaturate, shift rows sideways, split color channels, let pixels fall, draw sparse particles, a wave front; each takes a fixed clock and the cosmetic random stream, and knows its SSH and still forms | Pass tests with a fixed clock (same input, same cells); still motion gives the still form; the bench reports bytes a frame for each pass at 80x24 and 120x40 |
-| `p8-death` | Death as a kernel panic, about 1.2 s: the frame freezes and splits its colors, rows slip sideways while memory garbage (`0xDEADBEEF`, `SIGSEGV`) flickers, the board shatters and falls into a pile, then the panic screen types its stack trace line by line over the shards | Effect tests with a fixed clock; any key skips to the finished panic screen; still motion and SSH go straight to the panic screen; the run's replay and score are unchanged; gallery frames of each stage |
-| `p8-win` | Winning as a green build, about 2 s: the Root Cause comes apart into pixels that rise and turn green, a green wave sweeps the floor from the bottom up, a pipeline (build, test, lint, deploy) ticks green across the top while checks fall, then the `exit 0` screen | Effect tests with a fixed clock; any key skips; still motion shows the green floor for one frame, then `exit 0`; over SSH the pipeline strip and `exit 0` without the wave; gallery frames |
+| `p8-death` | Death as a kernel panic, about 1.2 s: the frame freezes and splits its colors, rows slip sideways while memory garbage (`0xDEADBEEF`, `SIGSEGV`) flickers, the board shatters and falls into a pile, then the panic screen types its stack trace line by line over the shards | Effect tests with a fixed clock; any key skips to the finished panic screen; a held key neither skips twice nor starts a new run; still motion and SSH go straight to the panic screen; the run's replay and score are unchanged; gallery frames of each stage |
+| `p8-win` | Winning as a green build, about 2 s: the Root Cause comes apart into pixels that rise and turn green, a green wave sweeps the floor from the bottom up, a pipeline (build, test, lint, deploy) ticks green across the top while checks fall, then the `exit 0` screen | Effect tests with a fixed clock; any key skips; a held key neither skips twice nor starts a new run; still motion shows the green floor for one frame, then `exit 0`; over SSH the pipeline strip and `exit 0` without the wave; gallery frames |
 | `p8-skills` | An effect per role skill: Rollback rewinds like tape (the board turns cyan with torn rows, ghosts of the last three steps, HP counting back), Query sends a ring through walls that outlines every bug until the next turn, Hot Reload flies both sprites' pixels across on a curve, Retry shows two orbiting sparks while armed and an orange echo that strikes again with a pixel "x2" | Effect tests per skill with a fixed clock; still forms (Rollback's ring, Query's outlines, the swap with a flash, the sparks still); over SSH no board-wide tint; each under decision 0008's effect limits in the bench |
 | `p8-boss` | The Root Cause's floor: roots grow from it a little each turn along the floor (drawn only, they block nothing), a heartbeat every few seconds lights the roots and pulses the screen's edge; once its symptoms are fixed the roots dry to grey and the Root Cause gets a white outline for its six exposed turns | Root growth depends on the seed and the turn only (same run, same roots on every surface); tests that roots never change what is walkable; still motion keeps the roots without the heartbeat; over SSH the heartbeat lights the roots only, every three seconds; snapshots |
 | `p8-atmosphere` | Air in the light: dust motes drift and twinkle only where fire or a torch lights the floor, air above fire ripples, embers rise and die; nothing moves in the dark | Effect tests with a fixed clock; off under still motion and over SSH; the bench's idle second with fire stays under decision 0008's 16 KB over SSH (the effect is off there) and within the 4 ms CPU a frame locally |
@@ -63,9 +63,13 @@ letters and plain looks (they keep today's effects), new bugs or items.
 - **Roots are drawn only:** they show pressure on the boss floor and block
   nothing. Giving them an effect would be a rule change and a new balance
   pass.
-- **Any key skips** death and win straight to their final screen; neither
-  takes input until it ends or is skipped, so a held key cannot start a new
-  run by accident (the panic screen's "any key: new run" needs a fresh key).
+- **Any key skips** death and win straight to their final screen, and a key
+  held from the last turn cannot also start a new run. No front end reports
+  key repeats today (SSH input is bytes, the terminal and web front ends do
+  not read repeat flags), so a fresh key is defined per surface: in the
+  terminal and over SSH, the final screen ignores keys until input has been
+  quiet for longer than a usual key-repeat delay (half a second); on the web,
+  keydown events with `repeat` set are ignored.
 - **Lengths:** death about 1.2 s, win about 2 s, skills 0.4 to 0.6 s,
   heartbeat every 4 s locally.
 - **Portraits:** drawn by hand as masks in code beside the sprites
@@ -99,7 +103,8 @@ One PR per feature, each with gallery frames before and after.
 
 ## Progress
 
-- [ ] Owner approval
+- [x] Owner approval (2027-01-02). Review note folded in: how a fresh key
+  is told apart from a held one on each surface.
 - [ ] `p8-fx-kit`
 - [ ] `p8-death`
 - [ ] `p8-win`

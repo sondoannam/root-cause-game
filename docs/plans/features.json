@@ -780,6 +780,7 @@
       "verify": [
         "Effect tests with a fixed clock",
         "Any key skips to the finished panic screen",
+        "A key held through the effect neither skips twice nor starts a new run: terminal and SSH wait for half a second of quiet, the web ignores repeats",
         "Still motion and SSH go straight to the panic screen",
         "Replay and score unchanged",
         "Gallery frames of each stage"
@@ -794,6 +795,7 @@
       "verify": [
         "Effect tests with a fixed clock",
         "Any key skips",
+        "A key held through the effect neither skips twice nor starts a new run: terminal and SSH wait for half a second of quiet, the web ignores repeats",
         "Still motion: one green frame, then exit 0",
         "Over SSH: pipeline strip and exit 0 without the wave",
         "Gallery frames"
