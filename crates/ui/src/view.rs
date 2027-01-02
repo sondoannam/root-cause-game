@@ -2382,6 +2382,66 @@ impl GameView<'_> {
         self.paint_skills(canvas, drawn);
     }
 
+    /// Dust in the light of fire, the air rippling above it and its embers
+    /// (feature `p8-atmosphere`): locally only, and never under still
+    /// motion.
+    #[allow(clippy::cast_precision_loss)]
+    fn paint_air(&self, canvas: &mut crate::pixels::Canvas, drawn: &Drawn) {
+        use crate::air::{self, Light};
+        let Some(effects) = self
+            .effects
+            .filter(|fx| fx.motion() == crate::fx::Motion::Full && fx.rate() != FrameRate::SSH)
+        else {
+            return;
+        };
+        let game = self.game;
+        let n = drawn.scale.px;
+        let (cols, rows) = closeup::view_tiles(drawn.area, drawn.scale);
+        let in_view = |at: Pos| {
+            let (tx, ty) = (at.x - drawn.origin.x, at.y - drawn.origin.y);
+            let (Ok(tx), Ok(ty)) = (usize::try_from(tx), usize::try_from(ty)) else {
+                return None;
+            };
+            (tx < usize::from(cols) && ty < usize::from(rows)).then_some((tx * n, ty * n))
+        };
+        let key = |at: Pos| (u64::from(at.x.unsigned_abs()) << 32) | u64::from(at.y.unsigned_abs());
+        let light = |at: Pos, tiles: f32, fire: bool| {
+            in_view(at).map(|(x, y)| Light {
+                x: (x + n / 2) as f32,
+                y: (y + n / 2) as f32,
+                radius: tiles * n as f32,
+                fire,
+                key: key(at) ^ u64::from(fire),
+            })
+        };
+        // Fire only: the torch's light stays still, so a screen at rest
+        // does not redraw.
+        let mut lights: Vec<Light> = Vec::new();
+        let fields = game.fields();
+        let visible = game.visible();
+        for ty in 0..i32::from(rows) {
+            for tx in 0..i32::from(cols) {
+                let at = Pos::new(drawn.origin.x + tx, drawn.origin.y + ty);
+                if game.map().contains(at) && visible.is_visible(at) && fields.is_burning(at) {
+                    lights.extend(light(at, 2.5, true));
+                }
+            }
+        }
+        let origin = drawn.origin;
+        let lit = |x: usize, y: usize| {
+            let (Ok(tx), Ok(ty)) = (i32::try_from(x / n), i32::try_from(y / n)) else {
+                return false;
+            };
+            let at = Pos::new(origin.x + tx, origin.y + ty);
+            tx < i32::from(cols)
+                && ty < i32::from(rows)
+                && game.map().contains(at)
+                && visible.is_visible(at)
+                && game.map().tile(at).is_walkable()
+        };
+        air::paint(canvas, &lights, effects.phase(1000), lit);
+    }
+
     /// The Root Cause's roots on its floor (feature `p8-boss`), under
     /// everything that stands there; returns how long ago the heartbeat
     /// began, while one runs.
@@ -2583,6 +2643,7 @@ impl GameView<'_> {
             }
         }
         let sprited = self.stamp_sprites(&mut canvas, drawn, phase);
+        self.paint_air(&mut canvas, &drawn);
         // The heartbeat pulses the board's edge, locally (over SSH it
         // lights the roots only).
         if let Some(since) = beat
@@ -3872,6 +3933,44 @@ mod tests {
                 })
                 .unwrap();
             terminal
+        }
+
+        /// Feature p8-atmosphere: over fire the air moves between the
+        /// fields' own steps, locally only.
+        #[test]
+        fn the_air_over_fire_moves_locally_only() {
+            use crate::fx::Motion;
+            let mut game = Game::sandbox(42).unwrap();
+            let me = game.player_pos();
+            for dy in -1..=1 {
+                game.fields_mut().ignite(Pos::new(me.x + 3, me.y + dy), 9);
+            }
+            let at = |rate: FrameRate, motion: Motion, ms: u64| {
+                let mut fx = Effects::new(rate);
+                fx.set_motion(motion);
+                fx.tick(0);
+                fx.tick(ms);
+                let mut t = Terminal::new(TestBackend::new(100, 30)).unwrap();
+                t.draw(|f| {
+                    let view =
+                        GameView::new(&game, Palette::new(ColorMode::TrueColor)).with_effects(&fx);
+                    f.render_widget(view, f.area());
+                })
+                .unwrap();
+                cells(&t)
+            };
+            // Both inside one step of the fire's own flicker.
+            let (a, b) = (30, 200);
+            assert_ne!(
+                at(FrameRate::LOCAL, Motion::Full, a),
+                at(FrameRate::LOCAL, Motion::Full, b),
+                "embers rise, the air ripples"
+            );
+            assert_eq!(
+                at(FrameRate::SSH, Motion::Full, a),
+                at(FrameRate::SSH, Motion::Full, b),
+                "over SSH the air stays still"
+            );
         }
 
         /// The sandbox close up at 100x30 with `effect` on `frame`, and

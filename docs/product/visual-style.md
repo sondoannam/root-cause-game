@@ -137,6 +137,10 @@ and `scripts/gallery` shows the result.
    and the Root Cause is outlined in white while exposed. Over SSH the beat
    lights the roots only, in one flash every 3 s; still motion keeps the
    roots, unlit.
+26. **Fire moves the air** close up: dust motes drift and twinkle in its
+   light, the air above it ripples a pixel either way, and embers rise and
+   die. Only over fire, so a screen at rest stays still and costs nothing;
+   off over SSH and under still motion.
 
 ## Layers
 

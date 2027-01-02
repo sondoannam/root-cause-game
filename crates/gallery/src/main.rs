@@ -181,6 +181,14 @@ fn scenes() -> Vec<(&'static str, Scene)> {
         ("3d-rollback-ring", || skill('3', 12)),
         ("3e-query", || skill('4', 8)),
         ("3f-query-after", || skill('4', 40)),
+        ("3g-air-over-fire", || {
+            // Dust, ripples and embers over a fire (p8-atmosphere).
+            let mut play = fire()?;
+            play.set_options(Options::default());
+            play.tick(0);
+            play.tick(430);
+            Some(Shot::Play(Box::new(play)))
+        }),
         ("40-keys", || {
             let mut play = start(7, '1', 1);
             play.key(Key::Char('?'), || 0);
@@ -343,6 +351,46 @@ fn boss() -> Option<Play> {
         }
     }
     None
+}
+
+/// A fire in sight: staging's malware, picked up and thrown a few tiles
+/// off.
+fn fire() -> Option<Play> {
+    use root_cause_core::items::{ItemKind, PackageKind};
+    let mut play = Play::choosing(7);
+    play.key(Key::Char('1'), || 0);
+    play.key(Key::Enter, || 0);
+    play.set_options(Options {
+        motion: Motion::Still,
+        ..Options::default()
+    });
+    let malware = root_cause_core::staging::MALWARE;
+    for _ in 0..80 {
+        let me = play.game().player_pos();
+        if me == malware {
+            break;
+        }
+        let d = step(play.game(), me, malware)?;
+        act(&mut play, Action::Move(d));
+    }
+    act(&mut play, Action::PickUp);
+    let slot = play
+        .game()
+        .inventory()
+        .iter()
+        .position(|i| *i == ItemKind::Package(PackageKind::Malware))?;
+    let me = play.game().player_pos();
+    let at = [(-3, 0), (3, 0), (0, 3), (0, -3), (-3, 2), (3, 2)]
+        .into_iter()
+        .map(|(dx, dy)| Pos::new(me.x + dx, me.y + dy))
+        .find(|p| {
+            play.game().map().contains(*p)
+                && play.game().map().tile(*p).is_walkable()
+                && play.game().visible().is_visible(*p)
+        })?;
+    act(&mut play, Action::Throw { slot, at });
+    play.effects_mut().skip();
+    Some(play)
 }
 
 /// A moment into the Root Cause's heartbeat, in milliseconds.

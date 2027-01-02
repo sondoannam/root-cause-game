@@ -281,6 +281,35 @@ fn main() {
             over_ssh |= bytes > SSH_FRAME_BUDGET;
         }
     }
+    // 6b. Fire close up, locally: the fields flicker and the air moves
+    // over it, dust, ripples and embers (feature p8-atmosphere).
+    {
+        let palette = Palette::new(ColorMode::TrueColor);
+        let (mut term, out) = terminal();
+        let mut play = Play::new(42);
+        let me = play.game().player_pos();
+        for dy in -1..=1 {
+            play.game_mut()
+                .fields_mut()
+                .ignite(root_cause_core::Pos::new(me.x + 3, me.y + dy), 50);
+        }
+        let step = FrameRate::LOCAL.interval_ms();
+        play.tick(0);
+        term.draw(|f| f.render_widget(GameView::of(&play, palette), f.area()))
+            .unwrap();
+        let mut samples = Vec::with_capacity(iterations);
+        let mut bytes = 0;
+        for i in 0..iterations {
+            play.tick((i as u64 + 1) * step);
+            out.take();
+            let t = Instant::now();
+            term.draw(|f| f.render_widget(GameView::of(&play, palette), f.area()))
+                .unwrap();
+            samples.push(t.elapsed());
+            bytes = bytes.max(out.take());
+        }
+        within &= report("idle frame: fire close up (local)", samples, Some(bytes));
+    }
     // 7. Motion over SSH (feature p45-motion): each frame of the sweep into
     // a new depth, and the title's log stepping a line.
     let ssh_frames = |name: &str, mut play: Play, ms: &[u64]| -> usize {
