@@ -3,6 +3,13 @@
 One entry per session, newest first, five lines at most: what changed, what was
 verified and how, what is next.
 
+## 2027-01-02: phase 8, effects kit
+
+- Plan approved (#86). `p8-fx-kit`: `ui::passes`, eight board-wide passes
+  the death, win and skill effects share; none reads a clock, each says
+  where it may run. Fixed a race in the web smoke test (#87). Verified:
+  pass tests, bench prints each pass's bytes at 80x24 and 120x40.
+
 ## 2026-12-24: phase 7, final check
 
 - Audit of every depth close up and on the whole floor. Fixed: hit flashes

@@ -770,7 +770,7 @@
         "Still motion gives the still form",
         "Bench reports bytes a frame for each pass at 80x24 and 120x40"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "p8-death",
