@@ -6,6 +6,7 @@
 //! here touches a real terminal, so the same code runs over crossterm, an SSH
 //! channel, or Ratzilla in a browser.
 
+mod air;
 mod board;
 mod closeup;
 mod codex;

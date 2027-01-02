@@ -840,7 +840,7 @@
         "Idle second with fire stays within decision 0008 over SSH",
         "CPU within 4 ms a frame locally"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "p8-roles",

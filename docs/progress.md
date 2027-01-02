@@ -3,6 +3,14 @@
 One entry per session, newest first, five lines at most: what changed, what was
 verified and how, what is next.
 
+## 2027-01-02: phase 8, atmosphere
+
+- `p8-atmosphere`: over fire, dust, rippling air and embers (`ui::air`),
+  locally only; no dust in the torch's light, which would keep a screen at
+  rest redrawing 30 times a second. Verified: fixed-clock air tests, local
+  and SSH view test, bench (a fire frame 0.3 ms), gallery 3g. Next:
+  `p8-roles`.
+
 ## 2027-01-02: phase 8, boss
 
 - `p8-boss`: roots grow from the Root Cause each turn (`ui::roots`, drawn

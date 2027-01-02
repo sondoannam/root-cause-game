@@ -121,5 +121,7 @@ One PR per feature, each with gallery frames before and after.
 - [x] `p8-boss` (`ui::roots`; seven roots of up to 22 tiles, 3 pixels a
   turn; a beat every 2.4 s locally and 3 s over SSH; `Game::turns_on_depth`
   is a new read-only getter, no rule change)
-- [ ] `p8-atmosphere`
+- [x] `p8-atmosphere` (`ui::air`; over fire only: dust in the torch's light
+  was dropped, since it would keep a screen at rest redrawing at 30 frames
+  a second; a fire frame close up takes 0.3 ms in the bench)
 - [ ] `p8-roles`
