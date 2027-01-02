@@ -671,7 +671,13 @@ impl Handler for Connection {
             let now = (s.clock)();
             s.play.set_now(now);
             let flow = match input {
-                Input::Key(key) => s.play.key(key, fresh_seed),
+                Input::Key(key) => {
+                    // The clock lets the end of a run tell a fresh key from
+                    // the repeats of a held one, which SSH cannot mark.
+                    let ms = s.now_ms();
+                    s.play.set_clock_ms(ms);
+                    s.play.key(key, fresh_seed)
+                }
                 Input::Mouse(mouse) => {
                     let Some(area) = s.terminal.as_ref().and_then(|t| t.size().ok()) else {
                         continue;

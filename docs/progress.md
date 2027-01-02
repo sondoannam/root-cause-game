@@ -3,6 +3,14 @@
 One entry per session, newest first, five lines at most: what changed, what was
 verified and how, what is next.
 
+## 2027-01-02: phase 8, death
+
+- `p8-death`: a death close up is a kernel panic (freeze and red split,
+  glitch with memory garbage, the board falls into a pile, the screen types
+  in); over SSH and still, the screen at once. Keys at the end wait for
+  half a second of quiet; the web drops repeats. Verified: stage, guard and
+  view tests, gallery 32 to 35.
+
 ## 2027-01-02: phase 8, effects kit
 
 - Plan approved (#86). `p8-fx-kit`: `ui::passes`, eight board-wide passes

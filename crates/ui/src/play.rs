@@ -331,6 +331,21 @@ pub enum Flow {
     Quit,
 }
 
+/// How long keys must be quiet at the end of a run before one starts the
+/// next: longer than a keyboard's repeat delay, so a key held when the run
+/// ended cannot also start a new one. No front end reports repeats (SSH
+/// input is bytes), so quiet is the test; the browser also drops repeats.
+pub const END_QUIET_MS: u64 = 500;
+
+/// When a run ended and when the last key came since.
+#[derive(Clone, Copy, Debug)]
+struct EndGuard {
+    /// The last key's time.
+    last: u64,
+    /// When the ending's effect is over, on the same clock.
+    ends: u64,
+}
+
 /// One player's session. Every front end drives the game through this, so
 /// they all log and restart the same way.
 #[derive(Clone, Debug)]
@@ -341,6 +356,11 @@ pub struct Play {
     effects: Effects,
     travel: Option<Travel>,
     hover: Option<Pos>,
+    /// The front end's clock in milliseconds as of the last key, when it
+    /// gives one (see [`Play::set_clock_ms`]).
+    clock_ms: Option<u64>,
+    /// Set when the run ends: keys held from the last turn wait here.
+    end_guard: Option<EndGuard>,
     /// Where the close-up was last drawn: its camera stays put between
     /// frames, and a click is read against it.
     drawn: std::cell::Cell<Option<crate::closeup::Drawn>>,
@@ -432,6 +452,8 @@ impl Play {
             effects,
             travel: None,
             hover: None,
+            clock_ms: None,
+            end_guard: None,
             drawn: std::cell::Cell::new(None),
             overview: false,
             slow_link: false,
@@ -671,6 +693,15 @@ impl Play {
     /// The severity level the next run starts at, within those open.
     pub fn severity(&self) -> Severity {
         self.severity.min(self.history.unlocked())
+    }
+
+    /// The front end's clock in milliseconds, given before each key. With
+    /// it, the end of a run ignores a key held from the last turn: its
+    /// repeats skip the ending once at most, and start nothing until keys
+    /// have been quiet for [`END_QUIET_MS`] (the phase 8 plan). Without it
+    /// every key counts, as in tests.
+    pub const fn set_clock_ms(&mut self, ms: u64) {
+        self.clock_ms = Some(ms);
     }
 
     /// The front end's wall clock, in seconds since 1970 (UTC). The daily
@@ -1247,9 +1278,38 @@ impl Play {
         self.mode
     }
 
+    /// Whether a key at the end of a run only finishes the ending or is a
+    /// repeat of the key held when the run ended: see
+    /// [`Play::set_clock_ms`].
+    fn holds_end_key(&mut self) -> bool {
+        let Some(now) = self.clock_ms else {
+            return false;
+        };
+        if !self.game.is_over() || self.mode != Mode::Play || self.playback.is_some() {
+            self.end_guard = None;
+            return false;
+        }
+        let Some(guard) = self.end_guard.as_mut() else {
+            return false;
+        };
+        let playing = now < guard.ends;
+        let quiet = now.saturating_sub(guard.last) >= END_QUIET_MS;
+        guard.last = now;
+        guard.ends = guard.ends.min(now);
+        if playing || !quiet {
+            self.effects.skip();
+            return true;
+        }
+        self.end_guard = None;
+        false
+    }
+
     /// Handles one key press. In menus, letters pick a slot and Esc backs
     /// out; everywhere else the [`Keymap`] applies.
     pub fn key(&mut self, key: Key, fresh_seed: impl FnOnce() -> u64) -> Flow {
+        if self.holds_end_key() {
+            return Flow::Continue;
+        }
         // Input never waits for an animation (decision 0007).
         self.effects.skip();
         if self.playback.is_some() {
@@ -1509,9 +1569,20 @@ impl Play {
 
     fn act(&mut self, action: Action) {
         let turn = self.game.turn();
+        let was_over = self.game.is_over();
         let events = self.game.apply(action);
         self.log.record(&self.game, &events);
         self.effects.record(&self.game, &events);
+        if !was_over
+            && self.game.is_over()
+            && let Some(now) = self.clock_ms
+        {
+            let ends = self
+                .effects
+                .ending()
+                .map_or(now, |e| now + self.effects.lasts_ms(e));
+            self.end_guard = Some(EndGuard { last: now, ends });
+        }
         self.open_codex_pages();
         if self.staging.is_some() {
             let took_a_turn = self.game.turn() != turn;
@@ -1698,6 +1769,7 @@ mod tests {
         play.options.welcomed = true;
         play
     }
+    use crate::fx::Effect;
     use root_cause_core::{Action, Dir, Pos};
 
     fn screen(play: &Play, w: u16, h: u16) -> ratatui::Terminal<ratatui::backend::TestBackend> {
@@ -1746,11 +1818,9 @@ mod tests {
         None
     }
 
-    #[test]
-    fn a_dead_run_restarts_on_the_next_key() {
-        // Seed 0 starts with an Infinite Loop on depth 1.
-        let mut play = Play::new(0);
-        // Stand on a tile the loop walks over and wait for it to come round.
+    /// Walks into the path of seed 0's Infinite Loop on depth 1 and waits
+    /// for it to come round: the run ends.
+    fn walk_into_the_loop(play: &mut Play) {
         let mut target: Option<(root_cause_core::EntityId, Pos)> = None;
         for _ in 0..5_000 {
             if play.game().is_over() {
@@ -1770,6 +1840,129 @@ mod tests {
             };
             play.handle(Command::Act(action), || unreachable!());
         }
+    }
+
+    #[test]
+    fn a_held_key_at_death_skips_the_panic_once_and_starts_nothing() {
+        let mut play = Play::new(0);
+        play.set_clock_ms(0);
+        walk_into_the_loop(&mut play);
+        assert!(play.game().is_over());
+        let panic = play.effects().ending().expect("the panic plays");
+        assert!(matches!(panic, Effect::Panic { .. }));
+        let lasts = play.effects().lasts_ms(panic);
+        assert_eq!(lasts, 1200, "36 frames at 30 a second");
+        // The key that ended the run is still held: it repeats every 30 ms
+        // for two seconds, well past the panic.
+        let mut ms = 30;
+        while ms < 2_000 {
+            play.set_clock_ms(ms);
+            let flow = play.key(Key::Char('l'), || unreachable!("a held key starts nothing"));
+            assert_eq!(flow, Flow::Continue);
+            assert!(
+                play.effects().ending().is_none(),
+                "the first repeat skipped the panic"
+            );
+            ms += 30;
+        }
+        assert!(play.game().is_over(), "still on the panic screen");
+        // Let go, then press again half a second later: a new run.
+        play.set_clock_ms(ms + END_QUIET_MS);
+        play.key(Key::Char('l'), || 77);
+        assert!(!play.game().is_over());
+        assert_eq!(play.game().seed(), 77);
+    }
+
+    #[test]
+    fn a_key_during_the_panic_only_skips_it() {
+        let mut play = Play::new(0);
+        play.set_clock_ms(0);
+        walk_into_the_loop(&mut play);
+        // Long after the fatal key, during the panic: it skips to the screen.
+        play.set_clock_ms(600);
+        play.key(Key::Char('x'), || {
+            unreachable!("the panic is still playing")
+        });
+        assert!(play.effects().ending().is_none());
+        assert!(play.game().is_over());
+        // A fresh key once the screen is up starts the next run.
+        play.set_clock_ms(600 + END_QUIET_MS);
+        play.key(Key::Char('x'), || 5);
+        assert_eq!(play.game().seed(), 5);
+    }
+
+    #[test]
+    fn the_panic_breaks_the_board_then_types_the_screen() {
+        let mut play = Play::new(0);
+        walk_into_the_loop(&mut play);
+        let draw = |play: &Play| {
+            let palette = crate::Palette::new(crate::ColorMode::TrueColor);
+            let mut t =
+                ratatui::Terminal::new(ratatui::backend::TestBackend::new(120, 40)).unwrap();
+            t.draw(|f| f.render_widget(crate::GameView::of(play, palette), f.area()))
+                .unwrap();
+            format!("{}", t.backend())
+        };
+        let at = |play: &mut Play, frame: u64| {
+            play.tick(0);
+            play.tick(frame * 1000 / 30 + 10);
+        };
+        at(&mut play, 2);
+        let frozen = draw(&play);
+        assert!(!frozen.contains("panicked"), "the board shows first");
+        assert!(frozen.contains('\u{2580}'), "as pixels");
+        let mut glitching = play.clone();
+        glitching.effects_mut().skip();
+        glitching
+            .effects_mut()
+            .push(play.effects().ending().unwrap());
+        at(&mut glitching, 8);
+        let text = draw(&glitching);
+        assert!(
+            [
+                "0xDEADBEEF",
+                "SIGSEGV",
+                "0x7ffe3a10",
+                "core dumped",
+                "0000",
+                "FFFF",
+                "0xBAD",
+                "segfault"
+            ]
+            .iter()
+            .any(|w| text.contains(w)),
+            "memory garbage while it glitches"
+        );
+        let mut typing = play.clone();
+        typing.effects_mut().skip();
+        typing.effects_mut().push(play.effects().ending().unwrap());
+        at(&mut typing, crate::fx::PANIC_BREAK + 3);
+        let typed = draw(&typing);
+        assert!(
+            typed.contains("panicked at depth"),
+            "the first lines are typed"
+        );
+        assert!(typed.contains('\u{2588}'), "a cursor where the typing is");
+        assert!(
+            !typed.contains("watches it again"),
+            "the last line is not typed yet"
+        );
+        let mut done = play.clone();
+        done.effects_mut().skip();
+        let screen = draw(&done);
+        assert!(screen.contains("watches it again") && !screen.contains('\u{2588}'));
+        // Still motion goes straight to the screen.
+        let mut still = play.clone();
+        still.effects_mut().set_motion(crate::fx::Motion::Still);
+        assert!(draw(&still).contains("panicked at depth"));
+    }
+
+    #[test]
+    fn a_dead_run_restarts_on_the_next_key() {
+        // Seed 0 starts with an Infinite Loop on depth 1.
+        let mut play = Play::new(0);
+        // Stand on a tile the loop walks over and wait for it to come round.
+        walk_into_the_loop(&mut play);
         assert!(play.game().is_over(), "waiting in a loop's path is fatal");
         assert!(play.log().recent(1)[0].text.starts_with("You crash."));
         insta::assert_snapshot!("death_screen", screen(&play, 80, 24).backend());

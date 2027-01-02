@@ -201,6 +201,13 @@ mod browser {
             let play = Rc::clone(&play);
             move |event: KeyboardEvent| {
                 let mut play = play.borrow_mut();
+                // At the end of a run a held key's repeats do nothing: the
+                // browser marks them, so they cannot skip the ending twice
+                // or start a new run.
+                if event.repeat() && play.game().is_over() {
+                    event.prevent_default();
+                    return;
+                }
                 // Any key press skips effects, even one that means nothing.
                 play.effects_mut().skip();
                 let Some(key) = decode(&event) else { return };
@@ -217,6 +224,7 @@ mod browser {
                 // The date as of this key, so a Daily picked just after
                 // midnight is the new day's.
                 play.set_now((web_sys::js_sys::Date::now() / 1000.0) as u64);
+                play.set_clock_ms(now_ms());
                 play.key(key, fresh_seed);
                 if let Some(text) = play.take_keymap_change() {
                     let saved = keys_kept
