@@ -1,11 +1,12 @@
-//! How a run ends on the pixel board (phase 8): a death as a kernel panic.
+//! How a run ends on the pixel board (phase 8): a death as a kernel panic,
+//! a win as a green build.
 //!
 //! Each stage is a few of the board-wide passes in [`crate::passes`], picked
 //! by the frame the effect is on, so a frame looks the same on every surface
 //! and in every test.
 
 use crate::floors::mix;
-use crate::fx::PANIC_BREAK;
+use crate::fx::{BUILD_FRAMES, PANIC_BREAK};
 use crate::passes;
 use crate::pixels::{Canvas, Rgb};
 
@@ -108,6 +109,132 @@ pub fn garbage(frame: u64, seed: u64, cols: u16, rows: u16) -> Vec<(u16, u16, &'
     words
 }
 
+/// Where the green build is on a frame.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Build {
+    /// The Root Cause rises apart in pixels, this far along (0 to 1).
+    Rise(f32),
+    /// A green wave sweeps the floor from the bottom, this far along.
+    Sweep(f32),
+    /// The floor is green; the pipeline ticks and checks fall, this many
+    /// frames in.
+    Pipeline(u64),
+}
+
+/// The first frame of the sweep.
+const SWEEP_FROM: u64 = 12;
+/// The first frame of the pipeline.
+const PIPELINE_FROM: u64 = 36;
+
+/// The stage of the build on `frame`.
+#[allow(clippy::cast_precision_loss)]
+pub fn build_stage(frame: u64) -> Build {
+    if frame < SWEEP_FROM {
+        Build::Rise((frame + 1) as f32 / SWEEP_FROM as f32)
+    } else if frame < PIPELINE_FROM {
+        Build::Sweep((frame - SWEEP_FROM + 1) as f32 / (PIPELINE_FROM - SWEEP_FROM) as f32)
+    } else {
+        Build::Pipeline(frame - PIPELINE_FROM)
+    }
+}
+
+/// A number from 0 to 1, from `h`.
+#[allow(clippy::cast_precision_loss)]
+fn unit_of(h: u64) -> f32 {
+    (h & 0xFFFF) as f32 / 65_536.0
+}
+
+/// The build's green.
+pub const GREEN: Rgb = Rgb::new(0.3, 0.95, 0.5);
+
+/// The board on `frame` of a build seeded `seed`, the Root Cause's middle
+/// at pixel `center` if it is on the board. `still` is the still form: the
+/// floor green, nothing moving.
+#[allow(
+    clippy::cast_precision_loss,
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss
+)]
+pub fn paint_build(
+    canvas: &mut Canvas,
+    frame: u64,
+    seed: u64,
+    center: Option<(usize, usize)>,
+    still: bool,
+) {
+    if still {
+        passes::tint(canvas, GREEN, 0.85);
+        return;
+    }
+    match build_stage(frame) {
+        Build::Rise(t) => {
+            if let Some((cx, cy)) = center {
+                let body = Rgb::from_bytes(crate::sprites::ROOT_CAUSE_BODY);
+                let points = (0..48u64).map(|i| {
+                    let h = mix(seed ^ i.wrapping_mul(0x9E37_79B9));
+                    let dx = (h % 9) as f32 - 4.0;
+                    let dy = ((h >> 8) % 9) as f32 - 4.0;
+                    let speed = 4.0 + ((h >> 16) % 8) as f32;
+                    let drift = ((h >> 24) % 5) as f32 - 2.0;
+                    let x = cx as f32 + dx + drift * t;
+                    let y = cy as f32 + dy - speed * t * 2.0;
+                    // Each pixel turns from the Root Cause's violet to green
+                    // at its own moment.
+                    let turned = t > unit_of(h >> 32);
+                    let color = if turned { GREEN * 1.2 } else { body * 1.1 };
+                    (x, y, color, 1.0 - t * 0.5)
+                });
+                passes::sparks(canvas, points);
+            }
+        }
+        Build::Sweep(t) => passes::wave(canvas, t, GREEN, seed),
+        // The wave has passed: the same green, with no front left.
+        Build::Pipeline(_) => passes::tint(canvas, GREEN, 0.9),
+    }
+}
+
+/// The pipeline's stages, as the strip across the top shows them.
+pub const PIPELINE: [&str; 4] = ["build", "test", "lint", "deploy"];
+
+/// How many of the pipeline's stages have ticked green on `frame`; over
+/// SSH (`light`) the strip is all there is, so it ticks across the whole
+/// build.
+pub fn ticked(frame: u64, light: bool) -> usize {
+    let n = PIPELINE.len() as u64;
+    let done = if light {
+        (frame + 1) * n / BUILD_FRAMES
+    } else {
+        match build_stage(frame) {
+            Build::Pipeline(f) => (f / 5 + 1).min(n),
+            _ => 0,
+        }
+    };
+    usize::try_from(done.min(n)).unwrap_or(0)
+}
+
+/// The checks falling on `frame`, on a board of `cols` by `rows` cells:
+/// each one's column and row. Only while the pipeline ticks.
+#[allow(clippy::cast_possible_truncation)]
+pub fn checks(frame: u64, seed: u64, cols: u16, rows: u16) -> Vec<(u16, u16)> {
+    let Build::Pipeline(f) = build_stage(frame) else {
+        return Vec::new();
+    };
+    if cols == 0 || rows < 3 {
+        return Vec::new();
+    }
+    let count = (u64::from(cols) / 4).clamp(4, 24);
+    (0..count)
+        .map(|i| {
+            let h = mix(seed ^ 0xC4EC ^ i.rotate_left(7));
+            let x = (h % u64::from(cols)) as u16;
+            let start = (h >> 16) % u64::from(rows);
+            let speed = 1 + (h >> 32) % 2;
+            let y = 2 + (start + f * speed) % u64::from(rows - 2);
+            (x, y as u16)
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -191,5 +318,41 @@ mod tests {
         for (x, y, word, _) in words {
             assert!(usize::from(x) + word.len() <= 80 && y < 20, "{word} fits");
         }
+    }
+
+    #[test]
+    fn the_build_rises_sweeps_then_ticks() {
+        assert!(matches!(build_stage(0), Build::Rise(_)));
+        assert!(matches!(build_stage(SWEEP_FROM), Build::Sweep(_)));
+        assert!(matches!(build_stage(BUILD_FRAMES - 1), Build::Pipeline(_)));
+        assert_eq!(ticked(0, false), 0);
+        assert_eq!(ticked(PIPELINE_FROM, false), 1);
+        assert_eq!(ticked(BUILD_FRAMES - 1, false), PIPELINE.len());
+        assert_eq!(ticked(BUILD_FRAMES - 1, true), PIPELINE.len());
+        assert!(
+            ticked(0, true) < PIPELINE.len(),
+            "over SSH it ticks from the start"
+        );
+    }
+
+    #[test]
+    fn the_floor_turns_green_and_checks_fall() {
+        let mut swept = board();
+        paint_build(&mut swept, PIPELINE_FROM, 2, Some((20, 12)), false);
+        let p = swept.get(20, 11);
+        assert!(p.g > p.r && p.g > p.b, "green: {p:?}");
+        let mut still = board();
+        paint_build(&mut still, 0, 2, Some((20, 12)), true);
+        let q = still.get(20, 11);
+        assert!(q.g > q.r, "the still form is green too: {q:?}");
+        let mut rising = board();
+        paint_build(&mut rising, 3, 2, Some((20, 12)), false);
+        assert_ne!(rising, board(), "pixels rise from the Root Cause");
+        assert!(checks(0, 2, 80, 20).is_empty());
+        let a = checks(PIPELINE_FROM, 2, 80, 20);
+        let b = checks(PIPELINE_FROM + 1, 2, 80, 20);
+        assert!(!a.is_empty());
+        assert_ne!(a, b, "the checks fall");
+        assert!(a.iter().all(|&(x, y)| x < 80 && (2..20).contains(&y)));
     }
 }

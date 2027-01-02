@@ -3,6 +3,13 @@
 One entry per session, newest first, five lines at most: what changed, what was
 verified and how, what is next.
 
+## 2027-01-02: phase 8, win
+
+- `p8-win`: a win close up is a green build (the Root Cause rises apart,
+  a green wave, a pipeline ticking while checks fall, then `exit 0`); over
+  SSH the pipeline alone, still motion a green floor for half a second.
+  Verified: stage, record and view tests, gallery 36 to 38.
+
 ## 2027-01-02: phase 8, death
 
 - `p8-death`: a death close up is a kernel panic (freeze and red split,

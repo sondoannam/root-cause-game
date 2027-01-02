@@ -112,7 +112,9 @@ One PR per feature, each with gallery frames before and after.
 - [x] `p8-death` (`ui::ending`; the panic is 36 frames: freeze 5, glitch 8,
   fall 14, typing 9. `Play::set_clock_ms` from each front end arms the
   held-key guard; without it, as in tests, every key counts)
-- [ ] `p8-win`
+- [x] `p8-win` (60 frames: rise 12, sweep 24, pipeline 24; the Root
+  Cause's fall in the same events places the rise. The still form holds the
+  green floor 15 frames, half a second)
 - [ ] `p8-skills`
 - [ ] `p8-boss`
 - [ ] `p8-atmosphere`

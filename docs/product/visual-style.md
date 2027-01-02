@@ -103,7 +103,8 @@ and `scripts/gallery` shows the result.
    with a red edge, a thrown item flies as its sprite with a two-tile wake,
    a jump leaves a dotted line and a broken package throws shards. No
    letter is drawn over the pixel board for an effect, except the memory
-   garbage of a panic (rule 22).
+   garbage of a panic (rule 22) and the pipeline and checks of a win
+   (rule 23).
 21. **A sprite never reads as a letter**: a bug's 4x4 shape is a creature,
    not its glyph (the letters look keeps the glyphs).
 22. **A death is a kernel panic** close up, about 1.2 s: the board freezes,
@@ -114,6 +115,12 @@ and `scripts/gallery` shows the result.
    key held from the last turn starts nothing until keys have been quiet
    for half a second. Over SSH and under still motion, the panic screen
    comes at once.
+23. **A win is a green build** close up, 2 s: the Root Cause rises apart,
+   each pixel turning from violet to green; a green wave sweeps the floor
+   from the bottom; a pipeline (build, test, lint, deploy) ticks green
+   across the top while checks fall; then `exit 0`. Over SSH the pipeline
+   alone ticks over the board; under still motion the floor shows green,
+   unmoving, for half a second. Keys at the end work as after a panic.
 
 ## Layers
 

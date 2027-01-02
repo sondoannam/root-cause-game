@@ -800,7 +800,7 @@
         "Over SSH: pipeline strip and exit 0 without the wave",
         "Gallery frames"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "p8-skills",
