@@ -92,7 +92,12 @@ async function playerColumn(page) {
     for (let i = 0; i < 3; i++) await page.keyboard.press("ArrowDown");
     await page.keyboard.press("ArrowRight");
     await page.keyboard.press("Escape");
-    await page.waitForFunction(() => document.body.innerText.includes("@"), null, { timeout: 15000 });
+    // The options screen has its own "@ you" sample, so wait for it to close
+    // as well as for the player to show.
+    await page.waitForFunction(() => {
+      const text = document.body.innerText;
+      return text.includes("@") && !text.includes("@ you");
+    }, null, { timeout: 15000 });
   } catch (e) {
     await page.screenshot({ path: path.join(outDir, "0-failure.png") });
     const text = await page.evaluate(() => document.body.innerText.slice(0, 1500));
