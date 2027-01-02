@@ -20,6 +20,7 @@ mod light;
 mod log;
 mod options;
 mod palette;
+pub mod passes;
 pub mod pixels;
 mod play;
 mod sprites;

@@ -105,7 +105,10 @@ One PR per feature, each with gallery frames before and after.
 
 - [x] Owner approval (2027-01-02). Review note folded in: how a fresh key
   is told apart from a held one on each surface.
-- [ ] `p8-fx-kit`
+- [x] `p8-fx-kit` (`ui::passes`: tint, glitch, color split, fall, sparks,
+  wave, edge glow, scanlines; `Pass::allowed` keeps all off under still
+  motion and the board-wide ones off over SSH. A frame of each in 256
+  colors: 4 to 8 KB, the fall 14 to 17 KB, sparks under 1 KB)
 - [ ] `p8-death`
 - [ ] `p8-win`
 - [ ] `p8-skills`

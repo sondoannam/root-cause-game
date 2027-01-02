@@ -36,6 +36,7 @@ use ratatui::style::Color;
 use ratatui::widgets::Widget;
 use ratatui::{Terminal, TerminalOptions, Viewport};
 use root_cause_core::{Action, Dir, Game};
+use root_cause_ui::passes::{Pass, Reach};
 use root_cause_ui::pixels::{DepthPalette, Grade, sample};
 use root_cause_ui::{ColorMode, Effect, FrameRate, GameView, Palette, Play, SSH_FRAME_BUDGET};
 
@@ -523,6 +524,29 @@ fn budget(sizes: &[(u16, u16)]) -> Worst {
             "  {w}x{h} {:<30} {frame:>6} bytes a frame at most, {second:>6} in a second, {full} full",
             "pixels, light moving (info)"
         );
+        // Each board-wide pass of phase 8, halfway through, over that lit
+        // scene: what one frame of it would send. Printed, not held to the
+        // limits: a pass that touches the whole board never runs over SSH
+        // (`Pass::allowed`), and each effect is measured on its own.
+        for pass in Pass::ALL {
+            let (mut term, out) = terminal_sized(w, h);
+            term.draw(|f| sample(3, pw, ph, 0.0).blit(f.area(), f.buffer_mut(), grade))
+                .unwrap();
+            out.take();
+            let mut canvas = sample(3, pw, ph, 0.0);
+            pass.sample(&mut canvas, 42);
+            term.draw(|f| canvas.blit(f.area(), f.buffer_mut(), grade))
+                .unwrap();
+            let bytes = out.take();
+            let reach = match pass.reach() {
+                Reach::Sparse => "runs over SSH",
+                Reach::Board => "local only",
+            };
+            println!(
+                "  {w}x{h} {:<30} {bytes:>6} bytes a frame ({reach}, info)",
+                format!("pass: {}", pass.name())
+            );
+        }
     }
     worst
 }
