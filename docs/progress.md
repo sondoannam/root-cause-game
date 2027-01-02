@@ -3,6 +3,14 @@
 One entry per session, newest first, five lines at most: what changed, what was
 verified and how, what is next.
 
+## 2027-01-02: phase 8, roles
+
+- `p8-roles`: the picker shows the chosen role's 24x24 portrait with its
+  idle and a looping skill preview (`ui::portraits`); phase 8 is built.
+  Verified: portrait and preview tests, a picker test per look and motion,
+  the bench's picker second over SSH (3.4 KB at 120x40), gallery 01a-01d.
+  Next: the owner plays phase 8; release steps wait on the owner.
+
 ## 2027-01-02: phase 8, atmosphere
 
 - `p8-atmosphere`: over fire, dust, rippling air and embers (`ui::air`),

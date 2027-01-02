@@ -946,6 +946,12 @@ impl Play {
         if matches!(self.mode, Mode::Title { .. }) {
             return true;
         }
+        // The role picker's portrait and skill preview move (p8-roles).
+        if matches!(self.mode, Mode::PickRole { .. })
+            && self.options.look == crate::options::Look::Crafted
+        {
+            return true;
+        }
         // The Root Cause in sight glitches in the letters look; in pixels its
         // roots beat across the floor, in or out of sight.
         let boss_seen = self.game.boss().is_some_and(|(id, _)| self.game.shows(id));
@@ -1843,6 +1849,48 @@ mod tests {
                 None => Action::Wait,
             };
             play.handle(Command::Act(action), || unreachable!());
+        }
+    }
+
+    /// Feature p8-roles: the picker shows the chosen role's portrait and
+    /// skill preview close up, moving unless motion is still, and the
+    /// letters and plain looks keep the picker as it was.
+    #[test]
+    fn the_role_picker_shows_a_moving_portrait_in_the_crafted_look() {
+        use crate::options::Look;
+        let draw = |look: Look, motion: crate::fx::Motion, ms: u64| {
+            let mut play = Play::choosing(7);
+            play.set_options(crate::Options {
+                look,
+                motion,
+                ..crate::Options::default()
+            });
+            play.tick(0);
+            play.tick(ms);
+            let palette = crate::Palette::new(crate::ColorMode::TrueColor);
+            let mut t =
+                ratatui::Terminal::new(ratatui::backend::TestBackend::new(120, 40)).unwrap();
+            t.draw(|f| f.render_widget(crate::GameView::of(&play, palette), f.area()))
+                .unwrap();
+            (format!("{}", t.backend()), t.backend().buffer().clone())
+        };
+        use crate::fx::Motion;
+        let (text, a) = draw(Look::Crafted, Motion::Full, 300);
+        assert!(
+            text.contains("Frontend  Hot Reload"),
+            "the portrait's caption"
+        );
+        assert!(text.contains("skill preview"));
+        let (_, b) = draw(Look::Crafted, Motion::Full, 900);
+        assert_ne!(a, b, "the preview plays");
+        assert_eq!(
+            draw(Look::Crafted, Motion::Still, 300).1,
+            draw(Look::Crafted, Motion::Still, 900).1,
+            "still: one frame"
+        );
+        for look in [Look::Letters, Look::Plain] {
+            let (text, _) = draw(look, Motion::Full, 300);
+            assert!(!text.contains("skill preview"), "{look:?} keeps the picker");
         }
     }
 

@@ -853,7 +853,7 @@
         "Over SSH: still portrait, preview at 10 frames a second",
         "Letters and plain looks keep today's picker"
       ],
-      "passes": false
+      "passes": true
     }
   ]
 }

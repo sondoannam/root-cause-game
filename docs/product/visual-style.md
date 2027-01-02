@@ -141,6 +141,12 @@ and `scripts/gallery` shows the result.
    light, the air above it ripples a pixel either way, and embers rise and
    die. Only over fire, so a screen at rest stays still and costs nothing;
    off over SSH and under still motion.
+27. **The role picker shows who you are**, in the crafted look: the chosen
+   role's 24x24 portrait on the right, each with an idle of its own (the
+   Frontend blinks, the Backend types, the SRE's lamp blinks, the Data
+   role's chart jumps), and a looping preview of its skill under the list.
+   Over SSH the portrait is still and the preview steps ten times a second;
+   still motion shows one frame of each; letters and plain keep the list.
 
 ## Layers
 

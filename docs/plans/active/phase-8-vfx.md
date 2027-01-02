@@ -6,7 +6,8 @@ Date: 2027-01-01
 
 Approved by the owner on 2027-01-02 (all seven features, with the defaults
 below), after concepts and mockups of all six effect ideas from the phase 7
-final check.
+final check. All seven built on 2027-01-02 (PRs #88 to #91 and
+the three after them).
 
 ## Outcome
 
@@ -124,4 +125,5 @@ One PR per feature, each with gallery frames before and after.
 - [x] `p8-atmosphere` (`ui::air`; over fire only: dust in the torch's light
   was dropped, since it would keep a screen at rest redrawing at 30 frames
   a second; a fire frame close up takes 0.3 ms in the bench)
-- [ ] `p8-roles`
+- [x] `p8-roles` (`ui::portraits`; the faces are the mockup's 12x12 drawn at
+  two pixels a dot; previews loop every 2.4 s)

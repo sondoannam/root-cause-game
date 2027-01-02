@@ -955,8 +955,23 @@ impl<'a> GameView<'a> {
         } else {
             area
         };
-        let width = usize::from(area.width);
-        let height = usize::from(area.height);
+        // Close up, in color: the chosen role's portrait on the right and
+        // its skill's preview under the list (feature p8-roles).
+        let pixels = self.style_look == Look::Crafted
+            && self.palette.crafted
+            && self.palette.mode != crate::palette::ColorMode::Ansi16
+            && area.width >= 80
+            && area.height >= 16;
+        let list = if pixels {
+            Rect {
+                width: area.width - 28,
+                ..area
+            }
+        } else {
+            area
+        };
+        let width = usize::from(list.width);
+        let height = usize::from(list.height);
         let (mut lines, mut at) = self.role_lines(selected, width, false);
         if lines.len() > height {
             (lines, at) = self.role_lines(selected, width, true);
@@ -965,9 +980,84 @@ impl<'a> GameView<'a> {
         // first if it can't all fit.
         let (first, last) = at;
         let scroll = last.saturating_sub(height).min(first);
+        let shown = lines.len().saturating_sub(scroll).min(height);
         Paragraph::new(lines)
             .scroll((u16::try_from(scroll).unwrap_or(u16::MAX), 0))
-            .render(area, buf);
+            .render(list, buf);
+        if pixels && let Some(role) = root_cause_core::Role::ALL.get(selected) {
+            self.render_role_art(*role, area, shown, buf);
+        }
+    }
+
+    /// The chosen role's portrait at the right of `area` and, below the
+    /// `listed` rows of the list when there is room, its skill's preview.
+    fn render_role_art(
+        &self,
+        role: root_cause_core::Role,
+        area: Rect,
+        listed: usize,
+        buf: &mut Buffer,
+    ) {
+        use crate::portraits;
+        let p = self.palette;
+        let slow = self.effects.is_some_and(|fx| fx.rate() == FrameRate::SSH);
+        let moving = self
+            .effects
+            .filter(|fx| fx.motion() == crate::fx::Motion::Full)
+            .map(|fx| fx.phase(1000));
+        let colors = crate::pixels::DepthPalette::for_depth(1);
+        let grade = Grade::for_mode(p.mode, slow, &colors);
+        let side = u16::try_from(portraits::SIDE).unwrap_or(24);
+        let face = Rect {
+            x: area.right().saturating_sub(side + 2),
+            y: area.y + 1,
+            width: side,
+            height: side / 2,
+        };
+        portraits::portrait(role, moving.unwrap_or(0), moving.is_some() && !slow)
+            .blit(face, buf, grade);
+        let caption = format!("{}  {}", role.name(), role.skill());
+        let caption_at = Rect {
+            y: face.bottom() + 1,
+            height: 1,
+            width: area.right().saturating_sub(face.x).min(28),
+            ..face
+        };
+        Paragraph::new(Line::styled(
+            caption,
+            Style::new().fg(p.player).add_modifier(Modifier::BOLD),
+        ))
+        .render(caption_at, buf);
+        // The preview: a caption, then ten tiles by four.
+        let (w, h) = portraits::PREVIEW;
+        let (w, h) = (
+            u16::try_from(w).unwrap_or(40),
+            u16::try_from(h / 2).unwrap_or(8),
+        );
+        let top = area.y + u16::try_from(listed).unwrap_or(u16::MAX).saturating_add(1);
+        if top + 1 + h > area.bottom() || area.width < w + 2 {
+            return;
+        }
+        Paragraph::new(Line::styled(
+            "skill preview, loops:",
+            Style::new().fg(p.dim),
+        ))
+        .render(
+            Rect {
+                x: area.x + 2,
+                y: top,
+                width: w,
+                height: 1,
+            },
+            buf,
+        );
+        let spot = Rect {
+            x: area.x + 2,
+            y: top + 1,
+            width: w,
+            height: h,
+        };
+        portraits::preview(role, moving, slow).blit(spot, buf, grade);
     }
 
     /// The codex: the pages down the left, `???` for the ones not opened,
