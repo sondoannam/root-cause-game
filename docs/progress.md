@@ -3,6 +3,14 @@
 One entry per session, newest first, five lines at most: what changed, what was
 verified and how, what is next.
 
+## 2027-01-02: phase 8, skills
+
+- `p8-skills`: Rollback rewinds like tape, Query's ring outlines bugs
+  through walls, Hot Reload flies both sprites across, Retry's sparks and
+  orange "x2" echo (`ui::skillfx`). Verified: a fixed-clock record test per
+  skill with still forms, no board tint over SSH, the bench's SSH limits
+  (Query thinned to one ring there), gallery 39 and 3a to 3f.
+
 ## 2027-01-02: phase 8, win
 
 - `p8-win`: a win close up is a green build (the Root Cause rises apart,

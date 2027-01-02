@@ -1757,6 +1757,11 @@ impl GameView<'_> {
                 // The ends of a run are drawn on the pixel board or not at
                 // all.
                 Effect::Dissolve { .. } | Effect::Panic { .. } | Effect::Build { .. } => {}
+                // The skills show on the pixel board only.
+                Effect::Rewind { .. }
+                | Effect::Scan { .. }
+                | Effect::Swap { .. }
+                | Effect::Echo { .. } => {}
                 Effect::DepthCard { depth } => {
                     if p.crafted {
                         // The new map sweeps in from the left, then the
@@ -2374,6 +2379,87 @@ impl GameView<'_> {
                 _ => {}
             }
         }
+        self.paint_skills(canvas, drawn);
+    }
+
+    /// The role skills' effects (feature `p8-skills`), and Retry's sparks
+    /// while it is armed.
+    #[allow(clippy::cast_precision_loss)]
+    fn paint_skills(&self, canvas: &mut crate::pixels::Canvas, drawn: &Drawn) {
+        use crate::skillfx;
+        let Some(effects) = self.effects else { return };
+        let p = self.palette;
+        let game = self.game;
+        let n = drawn.scale.px;
+        let close = n == closeup::CLOSE.px;
+        let slow = effects.rate() == FrameRate::SSH;
+        let still = effects.motion() == crate::fx::Motion::Still;
+        let rgb =
+            |c: Color| crate::light::to_rgb(c).map_or(Rgb::new(1.0, 1.0, 1.0), Rgb::from_bytes);
+        // A tile's top-left pixel, on the board or not.
+        let tile = |at: Pos| -> Option<skillfx::At> {
+            let (tx, ty) = (at.x - drawn.origin.x, at.y - drawn.origin.y);
+            let n = isize::try_from(n).ok()?;
+            Some((isize::try_from(tx).ok()? * n, isize::try_from(ty).ok()? * n))
+        };
+        let me = crate::sprites::of_kind(Kind::Player, game.role());
+        let me_rows: &[&str] = &me.rows;
+        let me_body = rgb(p.player);
+        for (effect, frame) in effects.active() {
+            match effect {
+                Effect::Rewind { from, to, .. } => {
+                    if !slow && !still {
+                        skillfx::rewind_board(canvas, frame, game.seed() ^ 0x5EED);
+                    }
+                    if let (Some(a), Some(b)) = (tile(from), tile(to)) {
+                        skillfx::rewind_trail(canvas, me_rows, a, b, frame, still || !close);
+                    }
+                }
+                Effect::Scan { at } => {
+                    if still {
+                        continue;
+                    }
+                    if let Some((x, y)) = tile(at) {
+                        let half = (n / 2).cast_signed();
+                        let c = ((x + half) as f32, (y + half) as f32);
+                        let reach = scan_reach(canvas, c);
+                        skillfx::scan(canvas, c, reach, frame, n, !slow);
+                    }
+                }
+                Effect::Swap { from, to, bug } => {
+                    let (Some(a), Some(b)) = (tile(from), tile(to)) else {
+                        continue;
+                    };
+                    let them = crate::sprites::of_kind(bug, game.role());
+                    skillfx::swap(
+                        canvas,
+                        (a, me_rows, me_body),
+                        (b, &them.rows, Rgb::from_bytes(them.body)),
+                        frame,
+                        game.seed(),
+                        still || !close,
+                    );
+                }
+                Effect::Echo { from, at } => {
+                    if let (Some(a), Some(b)) = (tile(from), tile(at))
+                        && close
+                    {
+                        let frame = if still {
+                            skillfx::ECHO_FRAMES - 1
+                        } else {
+                            frame
+                        };
+                        skillfx::echo(canvas, me_rows, a, b, frame);
+                    }
+                }
+                _ => {}
+            }
+        }
+        if game.retry_armed()
+            && let Some(at) = tile(game.player_pos())
+        {
+            skillfx::armed(canvas, at, n, effects.phase(if slow { 1 } else { 8 }));
+        }
     }
 
     /// The close-up board in `area`: the tiles painted as pixels, then
@@ -2710,6 +2796,24 @@ impl GameView<'_> {
             }
         }
         let bob = phase % 2 == 1;
+        // Query's ring, if it is running: its center in pixels, how far it
+        // runs, and its frame.
+        let (cols_px, rows_px) = (usize::from(cols) * n, usize::from(rows) * n);
+        let scan_at = self.effects.and_then(|fx| {
+            fx.active().find_map(|(effect, frame)| match effect {
+                Effect::Scan { at } if fx.motion() != crate::fx::Motion::Still => Some((at, frame)),
+                _ => None,
+            })
+        });
+        let scan_frame = scan_at.map(|(_, frame)| frame);
+        let scan = scan_at.and_then(|(at, _)| {
+            let t = tile_of(at)?;
+            let (x, y) = px(t);
+            let c = ((x + n / 2) as f32, (y + n / 2) as f32);
+            let (w, h) = (cols_px as f32, rows_px as f32);
+            let (dx, dy) = (c.0.max(w - c.0), c.1.max(h - c.1));
+            Some((c, (dx * dx + dy * dy).sqrt()))
+        });
         for (id, e) in game.entities() {
             if !game.shows(id) {
                 continue;
@@ -2720,8 +2824,25 @@ impl GameView<'_> {
                 // The player keeps the scheme's own color.
                 s.body = crate::light::to_rgb(p.player).unwrap_or(s.body);
             }
+            // A bug Query (or telemetry) shows out of sight: outlined in
+            // teal, appearing as the ring reaches it.
+            let sensed = !game.visible().is_visible(e.pos);
+            let glow = if sensed {
+                let (x, y) = px(t);
+                let (cx, cy) = scan.map_or((0.0, 0.0), |(c, _)| c);
+                let (dx, dy) = (x as f32 + 2.0 - cx, y as f32 + 2.0 - cy);
+                let reach = scan.map_or(0.0, |(_, r)| r);
+                crate::skillfx::scan_outline((dx * dx + dy * dy).sqrt(), reach, scan_frame)
+            } else {
+                0.0
+            };
+            if sensed && glow <= 0.0 {
+                continue;
+            }
             let edge = if e.kind == Kind::Player && threatened || e.out_of_depth {
                 Edge::Colored(danger)
+            } else if sensed {
+                Edge::Colored(crate::skillfx::TEAL * glow)
             } else if !e.is_present() {
                 Edge::None
             } else {
@@ -2771,6 +2892,16 @@ impl GameView<'_> {
         }
         sprited
     }
+}
+
+/// How far Query's ring must run from `c` (pixels) to cross the whole
+/// canvas: the distance to its farthest corner.
+#[allow(clippy::cast_precision_loss)]
+fn scan_reach(canvas: &crate::pixels::Canvas, (cx, cy): (f32, f32)) -> f32 {
+    let (w, h) = (canvas.width() as f32, canvas.height() as f32);
+    let dx = cx.max(w - cx);
+    let dy = cy.max(h - cy);
+    (dx * dx + dy * dy).sqrt()
 }
 
 impl Widget for GameView<'_> {
@@ -3677,6 +3808,44 @@ mod tests {
             fx.tick(0);
             fx.tick((2 * frame + 1) * 500 / u64::from(FrameRate::LOCAL.fps()));
             (draw(&still), draw(&fx))
+        }
+
+        /// Feature p8-skills: Rollback turns the whole board to tape
+        /// locally; over SSH only its trail and ring show, near the player.
+        #[test]
+        fn rollback_tints_the_board_locally_but_not_over_ssh() {
+            let game = Game::sandbox(42).unwrap();
+            let me = game.player_pos();
+            let rewind = Effect::Rewind {
+                from: Pos::new(me.x + 3, me.y),
+                to: me,
+                hp: 5,
+            };
+            let changed = |rate: FrameRate| {
+                let draw = |fx: &Effects| {
+                    let mut t = Terminal::new(TestBackend::new(100, 30)).unwrap();
+                    t.draw(|f| {
+                        let view = GameView::new(&game, Palette::new(ColorMode::TrueColor))
+                            .with_effects(fx);
+                        f.render_widget(view, f.area());
+                    })
+                    .unwrap();
+                    cells(&t)
+                };
+                let calm = Effects::new(rate);
+                let mut fx = Effects::new(rate);
+                fx.push(rewind);
+                fx.tick(0);
+                fx.tick(2 * 1000 / u64::from(rate.fps()) + 5);
+                let (a, b) = (draw(&calm), draw(&fx));
+                // The top left of the board, far from the player.
+                (0..6usize)
+                    .flat_map(|y| (0..12usize).map(move |x| y * 100 + x))
+                    .filter(|&i| a[i] != b[i])
+                    .count()
+            };
+            assert!(changed(FrameRate::LOCAL) > 20, "the whole board, locally");
+            assert_eq!(changed(FrameRate::SSH), 0, "no board-wide tint over SSH");
         }
 
         /// Close up, a hit and a throw show in pixels, not as letters.

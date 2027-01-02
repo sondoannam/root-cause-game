@@ -121,6 +121,15 @@ and `scripts/gallery` shows the result.
    across the top while checks fall; then `exit 0`. Over SSH the pipeline
    alone ticks over the board; under still motion the floor shows green,
    unmoving, for half a second. Keys at the end work as after a panic.
+24. **Each skill has its own look** close up, under a second: Rollback
+   turns the board to cyan tape (torn rows, scanlines) while ghosts slide
+   the player back and the HP counts back; Query's teal ring runs out
+   through walls and outlines each bug out of sight as it passes, for as
+   long as telemetry lasts; Hot Reload flies both sprites' pixels across
+   on curves and flashes both tiles; Retry circles the player with two
+   orange sparks while armed, and its second blow echoes in orange with a
+   pixel "x2". Over SSH no skill tints the whole board; still motion keeps
+   Rollback's ring, the swap's flash, the "x2" and the outlines.
 
 ## Layers
 

@@ -1570,6 +1570,7 @@ impl Play {
     fn act(&mut self, action: Action) {
         let turn = self.game.turn();
         let was_over = self.game.is_over();
+        self.effects.note_hp(self.game.player_hp().0);
         let events = self.game.apply(action);
         self.log.record(&self.game, &events);
         self.effects.record(&self.game, &events);

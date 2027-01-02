@@ -115,7 +115,9 @@ One PR per feature, each with gallery frames before and after.
 - [x] `p8-win` (60 frames: rise 12, sweep 24, pipeline 24; the Root
   Cause's fall in the same events places the rise. The still form holds the
   green floor 15 frames, half a second)
-- [ ] `p8-skills`
+- [x] `p8-skills` (`ui::skillfx`; Rollback 15 frames, Query 16, Hot
+  Reload 10, Retry's echo 8. Over SSH Query draws one ring and no grid;
+  Rollback, Hot Reload and Retry stay under 1.2 KB a frame)
 - [ ] `p8-boss`
 - [ ] `p8-atmosphere`
 - [ ] `p8-roles`

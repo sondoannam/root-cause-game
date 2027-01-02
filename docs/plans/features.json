@@ -813,7 +813,7 @@
         "No board-wide tint over SSH",
         "Each under decision 0008's effect limits in the bench"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "p8-boss",
